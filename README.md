@@ -7,16 +7,18 @@
 Built in [Blood](https://github.com/anomalyco/blood) with Apple's native `AVFoundation`, `Metal`, and `NSURLSession`, plus a pure-Blood local MPEG-TS → Live HLS relay.
 
 <p>
-  <a href="https://github.com/isbkch/bloodtv/releases/latest"><img src="https://img.shields.io/github/v/release/isbkch/bloodtv?label=download&amp;labelColor=1A1A22&amp;color=C82342" alt="Latest release"></a>
-  <img src="https://img.shields.io/badge/macOS-15%2B_Apple_Silicon-C82342?labelColor=1A1A22" alt="macOS 15+ Apple Silicon">
-  <img src="https://img.shields.io/badge/bundle_size-2.1_MB-C82342?labelColor=1A1A22" alt="2.1 MB app bundle">
-  <img src="https://img.shields.io/badge/external_dylibs-0-2ECC71?labelColor=1A1A22" alt="Zero external dylibs">
-  <img src="https://img.shields.io/badge/test_coverage-99%25-2ECC71?labelColor=1A1A22" alt="99% LLVM PGO test coverage">
-  <img src="https://img.shields.io/badge/made_in-Blood_0.0.25-C82342?labelColor=1A1A22" alt="Made in Blood">
-  <a href="LICENSE"><img src="https://img.shields.io/badge/license-PolyForm_Noncommercial_1.0.0-3B82F6?labelColor=1A1A22" alt="PolyForm Noncommercial 1.0.0"></a>
+  <a href="https://github.com/isbkch/bloodtv/releases/latest"><img src="docs/images/download.svg" width="290" height="46" alt="Download BloodTV for macOS (Apple Silicon)"></a>
 </p>
 
-**[⬇ Download BloodTV for macOS (Apple Silicon)](https://github.com/isbkch/bloodtv/releases/latest)**
+<p>
+  <a href="https://github.com/isbkch/bloodtv/releases/latest"><img src="docs/images/badges/release.svg" alt="release: v0.1.0"></a>
+  <img src="docs/images/badges/platform.svg" alt="macOS: 15+ Apple Silicon">
+  <img src="docs/images/badges/size.svg" alt="bundle: 2.1 MB">
+  <img src="docs/images/badges/dylibs.svg" alt="external dylibs: 0">
+  <img src="docs/images/badges/coverage.svg" alt="coverage: 98.9%">
+  <a href="https://github.com/anomalyco/blood"><img src="docs/images/badges/blood.svg" alt="made in: Blood 0.0.25"></a>
+  <a href="LICENSE"><img src="docs/images/badges/license.svg" alt="license: PolyForm NC 1.0"></a>
+</p>
 
 <img src="docs/images/guide.png" width="880" alt="BloodTV channel guide showing playlists, channel groups, favorites, fuzzy search, and HLS / TS-to-HLS stream badges">
 
