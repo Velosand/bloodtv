@@ -1,0 +1,23 @@
+/// BloodTV executable entry point.
+///
+/// Usage:
+///   bloodtv                       Open the macOS IPTV app
+///   bloodtv <file.m3u | url>      Open and immediately load a playlist
+///   bloodtv look <page> <out.png> Render a headless screenshot (`guide`, `player`, `dialog`)
+namespace bloodtv
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let args = std.os.args()
+    if args.len() >= 3 && args[0] == "look" {
+        let ok = provide { ui.WindowHost } { render_look(args[1], args[2]) }
+        return if ok { 0 } else { 1 }
+    }
+    let initial: Option<str> = if args.len() >= 1 && !args[0].is_empty() {
+        .Some(args[0].clone())
+    } else {
+        .None
+    }
+    provide { std.tasks.PoolTasks, ui.WindowHost, bloodtv.sources.Net, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.Layers, bloodtv.window.Panels, mackit.base.Cf, mackit.base.Runtime } {
+        run_gui(initial)
+    }
+}

@@ -1,0 +1,311 @@
+/// macOS NSURLSession networking: one-shot HTTP GET (playlists, HLS proxying) and live byte streaming (MPEG-TS).
+namespace bloodtv.sources
+
+@derive(Eq, Show)
+pub enum NetError {
+    BadUrl
+    Offline
+    TimedOut
+    HttpStatus(u16)
+    TooLarge
+    Cancelled
+}
+
+pub struct FetchReply {
+    pub status: u16
+    pub final_url: str
+    pub content_type: str
+    pub body: Vec<u8>
+}
+
+pub struct RequestOpts {
+    pub user_agent: str = ""
+    pub referrer: str = ""
+    pub max_bytes: u64 = 67_108_864
+    pub timeout_secs: f64 = 30.0
+}
+
+@target(os: "macos")
+pub shareable extern service Net {
+    @objc_class("NSURLSessionConfiguration") priv fn c_settings() -> mackit.base.Ref
+    @objc("ephemeralSessionConfiguration") priv fn ephemeral(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("setTimeoutIntervalForRequest:") priv fn set_req_timeout(s: mackit.base.Ref, seconds: f64)
+    @objc("setTimeoutIntervalForResource:") priv fn set_res_timeout(s: mackit.base.Ref, seconds: f64)
+    @objc("setHTTPShouldSetCookies:") priv fn set_cookies(s: mackit.base.Ref, on: u8)
+    @objc("setHTTPCookieAcceptPolicy:") priv fn set_cookie_policy(s: mackit.base.Ref, policy: u64)
+    @objc("setURLCache:") priv fn set_cache(s: mackit.base.Ref, cache: Option<mackit.base.Ref>)
+    @objc("setHTTPAdditionalHeaders:") priv fn set_headers(s: mackit.base.Ref, headers: mackit.base.Ref)
+    @objc_class("NSURLSession") priv fn c_session() -> mackit.base.Ref
+    @objc("sessionWithConfiguration:") priv fn session(c: mackit.base.Ref, settings: mackit.base.Ref) -> mackit.base.Ref
+    @objc("invalidateAndCancel") priv fn invalidate(session: mackit.base.Ref)
+    @objc_class("NSMutableURLRequest") priv fn c_request() -> mackit.base.Ref
+    @objc("requestWithURL:") priv fn request(c: mackit.base.Ref, url: mackit.base.Ref) -> mackit.base.Ref
+    @objc("setValue:forHTTPHeaderField:") priv fn set_header(req: mackit.base.Ref, val: mackit.base.Ref, field: mackit.base.Ref)
+    @objc("dataTaskWithRequest:") priv fn task(session: mackit.base.Ref, request: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("setDelegate:") priv fn set_delegate(task: mackit.base.Ref, who: mackit.base.Ref)
+    @objc("response") priv fn response_of(task: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("resume") priv fn resume(task: mackit.base.Ref)
+    @objc("cancel") priv fn cancel(task: mackit.base.Ref)
+    @objc("countOfBytesReceived") priv fn received(task: mackit.base.Ref) -> i64
+    @objc("statusCode") priv fn status(resp: mackit.base.Ref) -> i64
+    @objc("URL") priv fn url_of(resp: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("absoluteString") priv fn abs_str(url: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("MIMEType") priv fn mime_type(resp: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("code") priv fn err_code(error: mackit.base.Ref) -> i64
+    @objc_class("NSMutableData") priv fn c_data() -> mackit.base.Ref
+    @objc("appendData:") priv fn append_data(all: mackit.base.Ref, more: mackit.base.Ref)
+    @objc("setLength:") priv fn set_length(all: mackit.base.Ref, len: u64)
+    @objc_class("NSLock") priv fn c_lock() -> mackit.base.Ref
+    @objc("lock") priv fn lock(l: mackit.base.Ref)
+    @objc("unlock") priv fn unlock(l: mackit.base.Ref)
+    @c_symbol("bloodtv_net_came") priv fn came_cb() -> std.ffi.CFn<fn(Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>) -> ()>
+    @c_symbol("bloodtv_net_ended") priv fn ended_cb() -> std.ffi.CFn<fn(Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>) -> ()>
+}
+
+pub bundle Native = { Net, mackit.base.Cf, mackit.base.Runtime }
+
+/// Memory layout for our Objective-C delegate object (32 bytes):
+/// [0]  NSMutableData* buffer
+/// [8]  NSLock* mutex
+/// [16] error code (u64, 0 = ok)
+/// [24] completed flag (u64, 0 = running, 1 = done)
+priv const EAR_BYTES: u64 = 32
+priv const TIMED_OUT_CODE: u64 = 1001
+
+priv fn ear_class() -> mackit.base.Ref needs { Net, mackit.base.Runtime } {
+    mackit.base.class(c"BloodTvNetEar", mackit.base.Runtime.c_object()) { made =>
+        made.answer(c"URLSession:dataTask:didReceiveData:", c"v@:@@@", Net.came_cb())
+        made.answer(c"URLSession:task:didCompleteWithError:", c"v@:@@@", Net.ended_cb())
+    }
+}
+
+@target(os: "macos")
+@c_fn("bloodtv_net_came")
+pub fn on_came(
+    me: Option<mackit.base.Ref>,
+    _sel: Option<mackit.base.Ref>,
+    _session: Option<mackit.base.Ref>,
+    _task: Option<mackit.base.Ref>,
+    data: Option<mackit.base.Ref>,
+) needs { Net, mackit.base.Cf, mackit.base.Runtime } {
+    let (.Some(ear), .Some(more)) = (me, data) else { return }
+    let mem = mackit.base.Runtime.memory(ear)
+    let .Some(lk) = mackit.base.ref_if(mem.offset(8).number()) else { return }
+    Net.lock(lk)
+    if mackit.base.ref_if(mem.number()) is .Some(buf) {
+        Net.append_data(buf, more)
+    }
+    Net.unlock(lk)
+}
+
+@target(os: "macos")
+@c_fn("bloodtv_net_ended")
+pub fn on_ended(
+    me: Option<mackit.base.Ref>,
+    _sel: Option<mackit.base.Ref>,
+    _session: Option<mackit.base.Ref>,
+    _task: Option<mackit.base.Ref>,
+    error: Option<mackit.base.Ref>,
+) needs { Net, mackit.base.Cf, mackit.base.Runtime } {
+    let .Some(ear) = me else { return }
+    let mem = mackit.base.Runtime.memory(ear)
+    let .Some(lk) = mackit.base.ref_if(mem.offset(8).number()) else { return }
+    Net.lock(lk)
+    if error is .Some(e) {
+        mem.offset(16).set_number(Net.err_code(e).unsigned_abs())
+    }
+    mem.offset(24).set_number(1)
+    Net.unlock(lk)
+}
+
+priv fn open_session(req_timeout: f64, res_timeout: f64) -> mackit.base.Ref needs { Net, mackit.base.Cf } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let cfg = Net.ephemeral(Net.c_settings())
+    Net.set_req_timeout(cfg, req_timeout)
+    Net.set_res_timeout(cfg, res_timeout)
+    Net.set_cookies(cfg, 0)
+    Net.set_cookie_policy(cfg, 1)
+    Net.set_cache(cfg, .None)
+    mackit.base.Cf.retain(Net.session(Net.c_session(), cfg))
+}
+
+priv fn build_request(url: str, user_agent: str, referrer: str) -> Option<mackit.base.Ref> needs { Net, mackit.base.Cf } {
+    let address = mackit.base.url(mackit.base.pooled(url))?
+    let req = Net.request(Net.c_request(), address)
+    let ua = if user_agent.is_empty() { "Mozilla/5.0 (Macintosh; Apple Silicon)" } else { user_agent }
+    Net.set_header(req, mackit.base.pooled(ua), mackit.base.pooled("User-Agent"))
+    if !referrer.is_empty() {
+        Net.set_header(req, mackit.base.pooled(referrer), mackit.base.pooled("Referer"))
+    }
+    .Some(req)
+}
+
+/// Performs a one-shot HTTP/HTTPS GET request via macOS NSURLSession.
+pub fn fetch_url(url: str, opts: RequestOpts, keep_going: () -> bool) -> FetchReply needs { Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } fails { NetError } {
+    if !url.starts_with("http://") && !url.starts_with("https://") { fail .BadUrl }
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+
+    let session = open_session(15.0, opts.timeout_secs)
+    defer { Net.invalidate(session); mackit.base.Cf.release(session) }
+    let .Some(req) = build_request(url, opts.user_agent, opts.referrer) else { fail .BadUrl }
+    let .Some(task) = Net.task(session, req) else { fail .Offline }
+
+    let ears = ear_class()
+    let ear = ears.object(EAR_BYTES)
+    let buf = mackit.base.Cf.new(Net.c_data())
+    let lk = mackit.base.Cf.new(Net.c_lock())
+    defer {
+        Net.cancel(task)
+        mackit.base.Cf.release(ear)
+        mackit.base.Cf.release(buf)
+        mackit.base.Cf.release(lk)
+    }
+
+    let mem = mackit.base.Runtime.memory(ear)
+    mem.set_number(buf.address())
+    mem.offset(8).set_number(lk.address())
+    mem.offset(16).set_number(0)
+    mem.offset(24).set_number(0)
+
+    Net.set_delegate(task, ear)
+    Net.resume(task)
+
+    let cancelled = false
+    let too_large = false
+    let nap: i64 = 4
+    loop {
+        Net.lock(lk)
+        let done = mem.offset(24).number() != 0
+        Net.unlock(lk)
+        if done { break }
+
+        if Net.received(task) > opts.max_bytes.to_i64() {
+            too_large = true
+            Net.cancel(task)
+            break
+        }
+        if !keep_going() {
+            cancelled = true
+            Net.cancel(task)
+            break
+        }
+        std.time.sleep(std.time.millis(nap))
+        if nap < 20 { nap += 2 }
+    }
+
+    if cancelled { fail .Cancelled }
+    if too_large { fail .TooLarge }
+
+    Net.lock(lk)
+    let err = mem.offset(16).number()
+    let body = copy_nsdata(buf)
+    Net.unlock(lk)
+
+    let .Some(resp) = Net.response_of(task) else {
+        fail if err == TIMED_OUT_CODE { NetError.TimedOut } else { NetError.Offline }
+    }
+    if err != 0 { fail if err == TIMED_OUT_CODE { NetError.TimedOut } else { NetError.Offline } }
+
+    let st = Net.status(resp)
+    if st < 200 || st > 299 { fail .HttpStatus(st.to_u16()) }
+    if body.len() > opts.max_bytes { fail .TooLarge }
+
+    let final_url = match Net.url_of(resp) {
+        .Some(u) => mackit.base.text_of(Net.abs_str(u)) ?? url.clone()
+        .None => url.clone()
+    }
+    let content_type = mackit.base.text_of(Net.mime_type(resp)) ?? ""
+    FetchReply { status: st.to_u16(), final_url, content_type, body }
+}
+
+/// Streams a live HTTP/HTTPS response chunk-by-chunk until `keep_going()` returns false or EOF.
+pub fn stream_url(
+    url: str,
+    user_agent: str,
+    referrer: str,
+    keep_going: () -> bool,
+    on_chunk: ([u8]) -> bool,
+) needs { Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } fails { NetError } {
+    if !url.starts_with("http://") && !url.starts_with("https://") { fail .BadUrl }
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+
+    // Long resource timeout (24h) for live TV streams; 20s stall timeout.
+    let session = open_session(20.0, 86_400.0)
+    defer { Net.invalidate(session); mackit.base.Cf.release(session) }
+    let .Some(req) = build_request(url, user_agent, referrer) else { fail .BadUrl }
+    let .Some(task) = Net.task(session, req) else { fail .Offline }
+
+    let ears = ear_class()
+    let ear = ears.object(EAR_BYTES)
+    let buf = mackit.base.Cf.new(Net.c_data())
+    let lk = mackit.base.Cf.new(Net.c_lock())
+    defer {
+        Net.cancel(task)
+        mackit.base.Cf.release(ear)
+        mackit.base.Cf.release(buf)
+        mackit.base.Cf.release(lk)
+    }
+
+    let mem = mackit.base.Runtime.memory(ear)
+    mem.set_number(buf.address())
+    mem.offset(8).set_number(lk.address())
+    mem.offset(16).set_number(0)
+    mem.offset(24).set_number(0)
+
+    Net.set_delegate(task, ear)
+    Net.resume(task)
+
+    let checked_status = false
+    loop {
+        if !keep_going() {
+            Net.cancel(task)
+            return
+        }
+
+        if !checked_status {
+            if Net.response_of(task) is .Some(resp) {
+                checked_status = true
+                let st = Net.status(resp)
+                if st < 200 || st > 299 {
+                    Net.cancel(task)
+                    fail .HttpStatus(st.to_u16())
+                }
+            }
+        }
+
+        Net.lock(lk)
+        let chunk = copy_nsdata(buf)
+        if !chunk.is_empty() { Net.set_length(buf, 0) }
+        let done = mem.offset(24).number() != 0
+        let err = mem.offset(16).number()
+        Net.unlock(lk)
+
+        if !chunk.is_empty() {
+            if !on_chunk(chunk.view_of()) {
+                Net.cancel(task)
+                return
+            }
+        }
+
+        if done {
+            if err != 0 && keep_going() {
+                fail if err == TIMED_OUT_CODE { NetError.TimedOut } else { NetError.Offline }
+            }
+            return
+        }
+
+        std.time.sleep(std.time.millis(12))
+    }
+}
+
+priv fn copy_nsdata(buf: mackit.base.Ref) -> Vec<u8> needs { mackit.base.Cf } {
+    let len = mackit.base.Cf.data_len(buf)
+    if len == 0 { return [] }
+    match mackit.base.Cf.data_at(buf) {
+        .Some(at) => at.bytes(len)
+        .None => []
+    }
+}

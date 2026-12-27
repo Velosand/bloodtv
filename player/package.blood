@@ -1,0 +1,19 @@
+/// Native macOS video playback via AVFoundation.
+Package {
+    name: "bloodtv.player"
+    caps: []
+    deps: [
+        Dep { name: "mackit.base", source: .Git { url: "https://github.com/erik-kroon/mackit.git", tag: "v0.1.0", path: "base" }, allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "AVPlayer", "AVPlayerItem", "NSProcessInfo", "playerItemWithURL:", "playerWithPlayerItem:"
+            "replaceCurrentItemWithPlayerItem:", "play", "playImmediatelyAtRate:", "pause"
+            "setVolume:", "setMuted:", "isMuted", "timeControlStatus", "status", "error"
+            "currentTime", "duration", "setPreferredForwardBufferDuration:", "setAllowsExternalPlayback:"
+            "setPreventsDisplaySleepDuringVideoPlayback:", "beginActivityWithOptions:reason:", "endActivity:"
+            "processInfo", "CFRunLoopRunInMode"
+        ]
+        macos: Link { frameworks: ["AVFoundation", "CoreFoundation", "CoreMedia", "Foundation"] }
+    }
+}

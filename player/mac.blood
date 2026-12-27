@@ -1,0 +1,161 @@
+/// Native macOS live TV playback using AVFoundation (AVPlayer + AVPlayerItem).
+namespace bloodtv.player
+
+@repr(C) @derive(Copy)
+pub struct Moment {
+    pub value: i64
+    pub scale: i32
+    pub flags: u32
+    pub epoch: i64
+}
+
+pub fn Moment.seconds(m: Moment) -> f64 {
+    if (m.flags & 1) == 0 || (m.flags & 0x1C) != 0 || m.scale <= 0 {
+        0.0
+    } else {
+        m.value.to_f64() / m.scale.to_f64()
+    }
+}
+
+@derive(Eq, Show)
+pub enum PlayState {
+    Loading
+    Playing
+    Buffering
+    Paused
+    Failed(str)
+}
+
+/// `NSActivityIdleDisplaySleepDisabled | NSActivityUserInitiated`
+priv const STAY_AWAKE: u64 = (1u64 << 40) | (1u64 << 20)
+
+@target(os: "macos")
+pub shareable extern service Av {
+    @objc_class("AVPlayer") fn c_player() -> mackit.base.Ref
+    @objc_class("AVPlayerItem") fn c_item() -> mackit.base.Ref
+    @objc("playerItemWithURL:") fn item_with_url(c: mackit.base.Ref, url: mackit.base.Ref) -> mackit.base.Ref
+    @objc("playerWithPlayerItem:") fn player_with_item(c: mackit.base.Ref, item: mackit.base.Ref) -> mackit.base.Ref
+    @objc("replaceCurrentItemWithPlayerItem:") fn replace(p: mackit.base.Ref, item: Option<mackit.base.Ref>)
+    @objc("setPreferredForwardBufferDuration:") fn set_buffer(item: mackit.base.Ref, seconds: f64)
+    @objc("setAllowsExternalPlayback:") fn set_external(p: mackit.base.Ref, on: u8)
+    @objc("setPreventsDisplaySleepDuringVideoPlayback:") fn set_keep_awake(p: mackit.base.Ref, on: u8)
+    @objc("play") fn play(p: mackit.base.Ref)
+    @objc("playImmediatelyAtRate:") fn play_now(p: mackit.base.Ref, rate: f32)
+    @objc("pause") fn pause(p: mackit.base.Ref)
+    @objc("setVolume:") fn set_volume(p: mackit.base.Ref, volume: f32)
+    @objc("setMuted:") fn set_muted(p: mackit.base.Ref, on: u8)
+    @objc("isMuted") fn is_muted(p: mackit.base.Ref) -> u8
+    @objc("timeControlStatus") fn control_status(p: mackit.base.Ref) -> i64
+    @objc("status") fn item_status(item: mackit.base.Ref) -> i64
+    @objc("error") fn item_error(item: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("currentTime") fn current_time(p: mackit.base.Ref) -> Moment
+    @objc_class("NSProcessInfo") fn c_process() -> mackit.base.Ref
+    @objc("processInfo") fn process(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("beginActivityWithOptions:reason:") fn begin_activity(p: mackit.base.Ref, options: u64, reason: mackit.base.Ref) -> mackit.base.Ref
+    @objc("endActivity:") fn end_activity(p: mackit.base.Ref, activity: mackit.base.Ref)
+}
+
+pub bundle Native = { Av, mackit.base.Cf }
+
+pub struct MacPlayer {
+    priv player: mackit.base.Ref
+    priv item: mackit.base.Ref
+    priv awake: Option<mackit.base.Ref> = .None
+    pub wants_play: bool = true
+    pub started: bool = false
+    priv closed: bool = false
+}
+
+/// Opens a live or VOD URL in AVPlayer.
+pub fn MacPlayer.open(url: str, volume: f32, muted: bool) -> Option<MacPlayer> needs { Av, mackit.base.Cf } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let ns_url = mackit.base.url(mackit.base.pooled(url))?
+    let item = mackit.base.Cf.retain(Av.item_with_url(Av.c_item(), ns_url))
+    // Keep live TV zapping snappy while still absorbing small network jitter.
+    Av.set_buffer(item, 6.0)
+    let player = mackit.base.Cf.retain(Av.player_with_item(Av.c_player(), item))
+    Av.set_external(player, 1)
+    Av.set_keep_awake(player, 1)
+    Av.set_volume(player, volume)
+    Av.set_muted(player, if muted { 1 } else { 0 })
+    let act = mackit.base.Cf.retain(Av.begin_activity(Av.process(Av.c_process()), STAY_AWAKE, mackit.base.pooled("BloodTV live playback")))
+    Av.play(player)
+    .Some(MacPlayer { player, item, awake: .Some(act) })
+}
+
+/// The underlying AVPlayer reference (to bind to an AVPlayerLayer).
+pub fn MacPlayer.raw(p: MacPlayer) -> mackit.base.Ref { p.player }
+
+/// Drives playback startup once AVPlayerItem reaches ReadyToPlay.
+pub fn MacPlayer.tend(mut p: MacPlayer) needs { Av } {
+    if p.closed { return }
+    if !p.started {
+        if Av.item_status(p.item) == 1 {
+            p.started = true
+            if p.wants_play { Av.play(p.player) }
+        }
+        return
+    }
+    if p.wants_play && Av.control_status(p.player) == 0 {
+        Av.play(p.player)
+    }
+}
+
+pub fn MacPlayer.state(p: MacPlayer) -> PlayState needs { Av, mackit.base.Cf } {
+    if p.closed { return .Paused }
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    match Av.item_status(p.item) {
+        2 => {
+            let msg = match Av.item_error(p.item) {
+                .Some(err) => mackit.base.text_of(mackit.base.Cf.says(err)) ?? "Playback failed"
+                .None => "Playback failed"
+            }
+            .Failed(msg)
+        }
+        1 => match Av.control_status(p.player) {
+            2 => .Playing
+            1 => .Buffering
+            _ => if p.wants_play { .Buffering } else { .Paused }
+        }
+        _ => .Loading
+    }
+}
+
+pub fn MacPlayer.play(mut p: MacPlayer) needs { Av } {
+    if p.closed { return }
+    p.wants_play = true
+    Av.play(p.player)
+}
+
+pub fn MacPlayer.pause(mut p: MacPlayer) needs { Av } {
+    if p.closed { return }
+    p.wants_play = false
+    Av.pause(p.player)
+}
+
+pub fn MacPlayer.set_volume(p: MacPlayer, volume: f32) needs { Av } {
+    if p.closed { return }
+    Av.set_volume(p.player, volume)
+}
+
+pub fn MacPlayer.set_muted(p: MacPlayer, muted: bool) needs { Av } {
+    if p.closed { return }
+    Av.set_muted(p.player, if muted { 1 } else { 0 })
+}
+
+pub fn MacPlayer.close(mut p: MacPlayer) needs { Av, mackit.base.Cf } {
+    if p.closed { return }
+    p.closed = true
+    p.wants_play = false
+    Av.pause(p.player)
+    Av.replace(p.player, .None)
+    if p.awake is .Some(act) {
+        Av.end_activity(Av.process(Av.c_process()), act)
+        mackit.base.Cf.release(act)
+        p.awake = .None
+    }
+    mackit.base.Cf.release(p.player)
+    mackit.base.Cf.release(p.item)
+}

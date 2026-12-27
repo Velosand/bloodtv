@@ -1,0 +1,43 @@
+#!/bin/sh
+# Builds a standalone macOS application bundle at build/BloodTV.app.
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+out="$root/build"
+app="$out/BloodTV.app"
+bin="$app/Contents/MacOS/bloodtv"
+
+export PATH="$HOME/.blood/bin:$PATH"
+
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+
+echo "Building bloodtv (release)..."
+blood build bloodtv.main -o "$bin"
+
+cat > "$app/Contents/Info.plist" <<'PLIST'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleName</key><string>BloodTV</string>
+  <key>CFBundleDisplayName</key><string>BloodTV</string>
+  <key>CFBundleIdentifier</key><string>dev.bloodtv.BloodTV</string>
+  <key>CFBundleExecutable</key><string>bloodtv</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleVersion</key><string>1</string>
+  <key>LSMinimumSystemVersion</key><string>15.0</string>
+  <key>LSArchitecturePriority</key><array><string>arm64</string></array>
+  <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppTransportSecurity</key><dict>
+    <key>NSAllowsLocalNetworking</key><true/>
+    <key>NSAllowsArbitraryLoads</key><true/>
+  </dict>
+</dict></plist>
+PLIST
+
+codesign --force --deep --sign - "$app"
+size=$(du -sh "$app" | awk '{print $1}')
+echo "Built $app ($size)"

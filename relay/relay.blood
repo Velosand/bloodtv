@@ -1,0 +1,571 @@
+/// Localhost-only HTTP relay for BloodTV.
+///
+/// Serves two routes under a random secret path token (`http://127.0.0.1:<port>/s/<secret>/<gen>/...`):
+/// 1. Live MPEG-TS -> HLS segmenter (`live.m3u8` + `seg-<N>.ts`), so AVFoundation plays raw `.ts` IPTV feeds.
+/// 2. HLS proxy (`hls?u=<hex_url>`), injecting custom User-Agent / Referer headers and rewriting nested `.m3u8` URLs.
+namespace bloodtv.relay
+
+priv const MIME_HLS: str = "application/vnd.apple.mpegurl"
+priv const MIME_TS: str = "video/mp2t"
+priv const MIME_BIN: str = "application/octet-stream"
+
+pub struct RelayStatus {
+    pub bytes_received: u64 = 0
+    pub segments_ready: u64 = 0
+    pub error: str = ""
+    pub connected: bool = false
+}
+
+priv struct ActiveChannel {
+    gen: u64 = 0
+    url: str = ""
+    user_agent: str = ""
+    referrer: str = ""
+    is_ts: bool = false
+    segmenter: bloodtv.core.TsSegmenter = bloodtv.core.TsSegmenter.new(2.0, 6)
+    bytes_received: u64 = 0
+    connected: bool = false
+    error: str = ""
+    pump_needed: bool = false
+}
+
+pub linear struct Relay {
+    priv secret: str
+    pub port: u16
+    priv active_gen: Shared<Atomic<u64>>
+    priv stopping: Shared<Atomic<bool>>
+    priv state: Shared<Mutex<ActiveChannel>>
+}
+
+/// Opens a localhost-only TCP listener on an ephemeral port and returns `(Relay, listener_fd)`.
+pub fn Relay.open() -> (Relay, std.os.Fd) needs { std.sys.Net, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
+    let secret = random_secret()?
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
+    let port = match (try std.sys.Net.local_port(listener)) {
+        .Ok(p) => p
+        .Err(why) => { std.sys.Net.close_quiet(move listener); fail why }
+    }
+    let _ = try std.sys.Net.set_nonblocking(listener, true)
+    let r = Relay {
+        secret
+        port
+        active_gen: Shared.new_atomic(0u64)
+        stopping: Shared.new_atomic(false)
+        state: Shared.new_mutex(ActiveChannel {})
+    }
+    (r, listener)
+}
+
+pub fn Relay.share(r: Relay) -> Relay {
+    Relay {
+        secret: r.secret.clone()
+        port: r.port
+        active_gen: r.active_gen.share()
+        stopping: r.stopping.share()
+        state: r.state.share()
+    }
+}
+
+pub fn Relay.release(move r: Relay) {
+    let Relay { active_gen, stopping, state, .. } = move r
+    Shared.release_atomic(move active_gen)
+    Shared.release_atomic(move stopping)
+    Shared.release_mutex(move state)
+}
+
+pub fn Relay.stop(r: Relay) {
+    r.stopping.with { s => s.store(true, .Release) }
+    r.active_gen.with { g => let _ = g.fetch_add(1, .AcqRel) }
+}
+
+pub fn Relay.is_stopping(r: Relay) -> bool {
+    r.stopping.with { s => s.load(.Acquire) }
+}
+
+pub fn Relay.current_gen(r: Relay) -> u64 {
+    r.active_gen.with { g => g.load(.Acquire) }
+}
+
+/// Stops any active upstream stream (e.g. when returning to guide or before switching channels).
+pub fn Relay.stop_stream(r: Relay) {
+    let next = r.active_gen.with { g => g.fetch_add(1, .AcqRel) + 1 }
+    r.state.with_mutex { mut st =>
+        st.gen = next
+        st.pump_needed = false
+        st.url = ""
+        st.connected = false
+        st.error = ""
+        st.bytes_received = 0
+        st.segmenter = bloodtv.core.TsSegmenter.new(2.0, 6)
+    }
+}
+
+/// Prepares a channel for AVPlayer and returns the URL AVPlayer should open.
+/// - Clean HTTPS HLS / Direct MP4 without custom headers -> plays directly in AVPlayer.
+/// - HLS with custom headers or HTTP -> proxied through localhost relay (`hls?u=...`).
+/// - Raw MPEG-TS -> live segmented into HLS (`live.m3u8` + `seg-N.ts`).
+pub fn Relay.prepare(r: Relay, ch: bloodtv.core.Channel) -> (str, str) {
+    let kind = ch.stream_kind()
+    let has_headers = !ch.user_agent.is_empty() || !ch.referrer.is_empty()
+    let is_https = ch.url.starts_with("https://")
+
+    if (kind == .Hls || kind == .Direct) && !has_headers && is_https {
+        r.stop_stream()
+        let badge = if kind == .Hls { "HLS Direct" } else { "MP4 Direct" }
+        return (ch.url.clone(), badge)
+    }
+
+    let gen = r.active_gen.with { g => g.fetch_add(1, .AcqRel) + 1 }
+    if kind == .Hls {
+        r.state.with_mutex { mut st =>
+            st.gen = gen
+            st.url = ch.url.clone()
+            st.user_agent = ch.user_agent.clone()
+            st.referrer = ch.referrer.clone()
+            st.is_ts = false
+            st.pump_needed = false
+            st.connected = true
+            st.error = ""
+            st.bytes_received = 0
+            st.segmenter = bloodtv.core.TsSegmenter.new(2.0, 6)
+        }
+        let local = "http://127.0.0.1:${r.port}/s/${r.secret}/${gen}/hls?u=${hex_encode(ch.url)}"
+        return (local, "HLS Relay")
+    }
+
+    // Raw MPEG-TS -> Live HLS segmenter
+    r.state.with_mutex { mut st =>
+        st.gen = gen
+        st.url = ch.url.clone()
+        st.user_agent = ch.user_agent.clone()
+        st.referrer = ch.referrer.clone()
+        st.is_ts = true
+        st.pump_needed = true
+        st.connected = false
+        st.error = ""
+        st.bytes_received = 0
+        st.segmenter = bloodtv.core.TsSegmenter.new(2.0, 6)
+    }
+    let local = "http://127.0.0.1:${r.port}/s/${r.secret}/${gen}/live.m3u8"
+    (local, "TS -> HLS Relay")
+}
+
+/// Feeds synthetic or pre-read MPEG-TS bytes into the current generation (handy for tests!).
+pub fn Relay.inject_ts(r: Relay, gen: u64, bytes: [u8]) {
+    r.state.with_mutex { mut st =>
+        if st.gen == gen {
+            st.connected = true
+            st.bytes_received += bytes.len()
+            let _ = st.segmenter.push(bytes)
+        }
+    }
+}
+
+pub fn Relay.status(r: Relay) -> RelayStatus {
+    r.state.with_mutex { st =>
+        RelayStatus {
+            bytes_received: st.bytes_received
+            segments_ready: st.segmenter.segments.len()
+            error: st.error.clone()
+            connected: st.connected
+        }
+    }
+}
+
+/// Runs the background MPEG-TS upstream pump loop until `r.is_stopping()`.
+/// Whenever `prepare` activates a new MPEG-TS channel, this loop connects via macOS `NSURLSession`,
+/// streams bytes into `TsSegmenter`, and immediately cancels when the user switches channels.
+pub fn Relay.run_pump(r: Relay) needs { bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } {
+    loop {
+        if r.is_stopping() { break }
+
+        let job: Option<(u64, str, str, str)> = r.state.with_mutex { mut st =>
+            if st.pump_needed && st.is_ts && !st.url.is_empty() {
+                st.pump_needed = false
+                .Some((st.gen, st.url.clone(), st.user_agent.clone(), st.referrer.clone()))
+            } else {
+                .None
+            }
+        }
+
+        let .Some((gen, url, ua, rf)) = job else {
+            std.time.sleep(std.time.millis(25))
+            continue
+        }
+
+        let attempt: u64 = 0
+        while attempt < 3 && !r.is_stopping() && r.current_gen() == gen {
+            let res = try bloodtv.sources.stream_url(
+                url,
+                ua,
+                rf,
+                { => !r.is_stopping() && r.current_gen() == gen },
+                { chunk =>
+                    r.state.with_mutex { mut st =>
+                        if st.gen != gen { return false }
+                        st.connected = true
+                        st.error = ""
+                        st.bytes_received += chunk.len()
+                        let _ = st.segmenter.push(chunk)
+                        true
+                    }
+                },
+            )
+            if r.is_stopping() || r.current_gen() != gen { break }
+            match res {
+                .Ok(_) => {
+                    // Clean EOF on a live stream: retry briefly once in case upstream rotated.
+                    attempt += 1
+                    if attempt < 3 { std.time.sleep(std.time.millis(600)) }
+                }
+                .Err(err) => {
+                    attempt += 1
+                    if attempt >= 3 {
+                        let msg = describe_net_error(err)
+                        r.state.with_mutex { mut st =>
+                            if st.gen == gen { st.error = msg.clone() }
+                        }
+                    } else {
+                        std.time.sleep(std.time.millis(800))
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Runs the localhost HTTP server loop on `listener` until `r.is_stopping()`.
+pub fn Relay.serve(r: Relay, listener: std.os.Fd) needs { std.sys.Net, std.sys.Clock, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+    loop {
+        if r.is_stopping() { break }
+        match (try std.sys.Net.accept_nonblocking(listener)) {
+            .Ok(client) => {
+                r.handle_client(client)
+                std.sys.Net.close_quiet(move client)
+            }
+            .Err(_) => {
+                std.time.sleep(std.time.millis(8))
+            }
+        }
+    }
+}
+
+/// Lightweight HTTP loop without macOS NSURLSession (useful in pure loopback tests for MPEG-TS serving).
+pub fn Relay.serve_local_only(r: Relay, listener: std.os.Fd) needs { std.sys.Net, std.sys.Clock } {
+    loop {
+        if r.is_stopping() { break }
+        match (try std.sys.Net.accept_nonblocking(listener)) {
+            .Ok(client) => {
+                r.handle_client_local(client)
+                std.sys.Net.close_quiet(move client)
+            }
+            .Err(_) => {
+                std.time.sleep(std.time.millis(5))
+            }
+        }
+    }
+}
+
+priv fn Relay.handle_client(r: Relay, client: std.os.Fd) needs { std.sys.Net, std.sys.Clock, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+    let .Some((method, target)) = read_request_line(client) else { return }
+    if method != "GET" && method != "HEAD" {
+        send_http(client, 405, "text/plain", [], method == "HEAD")
+        return
+    }
+    let head_only = method == "HEAD"
+    let (path, query) = split_query(target)
+    let .Some((gen, tail)) = parse_route(path, r.secret) else {
+        send_http(client, 404, "text/plain", [], head_only)
+        return
+    }
+    if tail == "hls" {
+        r.answer_hls_proxy(client, gen, query, head_only)
+        return
+    }
+    r.answer_ts_route(client, gen, tail, head_only)
+}
+
+priv fn Relay.handle_client_local(r: Relay, client: std.os.Fd) needs { std.sys.Net, std.sys.Clock } {
+    let .Some((method, target)) = read_request_line(client) else { return }
+    if method != "GET" && method != "HEAD" {
+        send_http(client, 405, "text/plain", [], method == "HEAD")
+        return
+    }
+    let head_only = method == "HEAD"
+    let (path, _) = split_query(target)
+    let .Some((gen, tail)) = parse_route(path, r.secret) else {
+        send_http(client, 404, "text/plain", [], head_only)
+        return
+    }
+    r.answer_ts_route(client, gen, tail, head_only)
+}
+
+priv fn Relay.answer_ts_route(r: Relay, client: std.os.Fd, gen: u64, tail: str, head_only: bool) needs { std.sys.Net, std.sys.Clock } {
+    if tail == "live.m3u8" {
+        // Wait up to 10s for the first segment to arrive so AVPlayer gets a valid playlist immediately.
+        let waited_ms: u64 = 0
+        loop {
+            if r.is_stopping() || r.current_gen() != gen {
+                send_http(client, 404, "text/plain", [], head_only)
+                return
+            }
+            let (m3u8, err): (str, str) = r.state.with_mutex { st =>
+                if st.gen != gen { ("", "stale") } else { (st.segmenter.playlist(), st.error.clone()) }
+            }
+            if !m3u8.is_empty() {
+                send_http(client, 200, MIME_HLS, std.bytes.of_str(m3u8), head_only)
+                return
+            }
+            if !err.is_empty() || waited_ms >= 10_000 {
+                send_http(client, 503, "text/plain", std.bytes.of_str(err), head_only)
+                return
+            }
+            std.time.sleep(std.time.millis(40))
+            waited_ms += 40
+        }
+    }
+
+    if tail.starts_with("seg-") && tail.ends_with(".ts") {
+        let num_str = tail[4..(tail.len() - 3)].clone()
+        let parsed: Option<u64> = try std.num.parse_u64(num_str)
+        let .Some(seq) = parsed else {
+            send_http(client, 404, "text/plain", [], head_only)
+            return
+        }
+        let body: Option<Vec<u8>> = r.state.with_mutex { st =>
+            if st.gen == gen { st.segmenter.get_segment(seq) } else { .None }
+        }
+        match move body {
+            .Some(data) => send_http(client, 200, MIME_TS, data.view_of(), head_only)
+            .None => send_http(client, 404, "text/plain", [], head_only)
+        }
+        return
+    }
+
+    send_http(client, 404, "text/plain", [], head_only)
+}
+
+priv fn Relay.answer_hls_proxy(r: Relay, client: std.os.Fd, gen: u64, query: str, head_only: bool) needs { std.sys.Net, std.sys.Clock, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+    let .Some(hex_url) = query_param(query, "u") else {
+        send_http(client, 400, "text/plain", [], head_only)
+        return
+    }
+    let .Some(target_url) = hex_decode(hex_url) else {
+        send_http(client, 400, "text/plain", [], head_only)
+        return
+    }
+    let (ua, rf): (str, str) = r.state.with_mutex { st =>
+        if st.gen == gen { (st.user_agent.clone(), st.referrer.clone()) } else { ("", "") }
+    }
+    let opts = bloodtv.sources.RequestOpts { user_agent: ua, referrer: rf, max_bytes: 33_554_432, timeout_secs: 25.0 }
+    let res = try bloodtv.sources.fetch_url(target_url, opts, { => !r.is_stopping() && r.current_gen() == gen })
+    let .Ok(reply) = res else {
+        send_http(client, 502, "text/plain", [], head_only)
+        return
+    }
+
+    let low_url = bloodtv.core.ascii_lower(reply.final_url)
+    let low_ct = bloodtv.core.ascii_lower(reply.content_type)
+    let is_manifest = low_url.contains(".m3u8") || low_ct.contains("mpegurl")
+    if is_manifest {
+        if (try std.text.from_utf8_slice(reply.body.view_of())) is .Ok(text) {
+            let prefix = "http://127.0.0.1:${r.port}/s/${r.secret}/${gen}/hls?u="
+            let rewritten = rewrite_hls_playlist(text, reply.final_url, prefix)
+            send_http(client, 200, MIME_HLS, std.bytes.of_str(rewritten), head_only)
+            return
+        }
+    }
+
+    let mime = if reply.content_type.is_empty() { MIME_BIN } else { reply.content_type }
+    send_http(client, 200, mime, reply.body.view_of(), head_only)
+}
+
+/// Rewrites relative and absolute URLs inside an HLS `.m3u8` playlist (including `URI="..."` attributes)
+/// so AVPlayer fetches nested variant manifests, keys, and segments through our local proxy.
+pub fn rewrite_hls_playlist(text: str, base_url: str, proxy_prefix: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(text.len() * 2)
+    for raw_line in text.lines() {
+        let line = raw_line.trim()
+        if line.is_empty() {
+            out.push_byte('\n')
+            continue
+        }
+        if line.starts_with("#") {
+            out.push_str(rewrite_uri_attribute(line.clone(), base_url, proxy_prefix))
+            out.push_byte('\n')
+        } else {
+            let resolved = resolve_url(base_url, line.clone())
+            out.push_str(proxy_prefix)
+            out.push_str(hex_encode(resolved))
+            out.push_byte('\n')
+        }
+    }
+    out.to_str() ?? text.clone()
+}
+
+priv fn rewrite_uri_attribute(line: str, base_url: str, proxy_prefix: str) -> str {
+    let .Ok(idx) = (try line.find("URI=\"")) else { return line.clone() }
+    let start = idx + 5
+    let .Ok(end) = (try line.find_from("\"", start)) else { return line.clone() }
+    let raw_uri = line[start..end].clone()
+    let resolved = resolve_url(base_url, raw_uri)
+    let out = std.bytes.Bytes.new()
+    out.push_str(line[0..start].clone())
+    out.push_str(proxy_prefix)
+    out.push_str(hex_encode(resolved))
+    out.push_str(line[end..].clone())
+    out.to_str() ?? line.clone()
+}
+
+/// Resolves a relative HLS URI against a base URL.
+pub fn resolve_url(base: str, rel: str) -> str {
+    if rel.starts_with("http://") || rel.starts_with("https://") { return rel.clone() }
+    if rel.starts_with("//") {
+        let scheme = if base.starts_with("http://") { "http:" } else { "https:" }
+        return "${scheme}${rel}"
+    }
+    let origin = url_origin(base)
+    if rel.starts_with("/") { return "${origin}${rel}" }
+    let dir = url_dir(base)
+    "${dir}${rel}"
+}
+
+priv fn url_origin(url: str) -> str {
+    let .Ok(scheme_end) = (try url.find("://")) else { return "" }
+    let host_start = scheme_end + 3
+    match (try url.find_from("/", host_start)) {
+        .Ok(slash) => url[0..slash].clone()
+        .Err(_) => url.clone()
+    }
+}
+
+priv fn url_dir(url: str) -> str {
+    let clean_end = url.len()
+    if (try url.find("?")) is .Ok(q) && q < clean_end { clean_end = q }
+    let clean = url[0..clean_end].clone()
+    let b = std.bytes.of_str(clean)
+    let i = b.len()
+    while i > 0 {
+        i -= 1
+        if b[i] == '/' { return clean[0..(i + 1)].clone() }
+    }
+    "${clean}/"
+}
+
+priv fn read_request_line(client: std.os.Fd) -> Option<(str, str)> needs { std.sys.Net } {
+    let buf = std.bytes.Bytes.with_capacity(1024)
+    let tries: u64 = 0
+    while tries < 8 {
+        let n = (try std.sys.Net.recv_upto(client, mut buf, 4096)).ok() ?? 0
+        if n == 0 { break }
+        if (try std.text.from_utf8_slice(buf.view_of())) is .Ok(text) {
+            if text.contains("\r\n\r\n") || text.contains("\n\n") || text.contains("\r\n") {
+                let first = text.lines()[0].trim()
+                let parts = first.split(" ")
+                if parts.len() >= 2 { return .Some((parts[0].clone(), parts[1].clone())) }
+                return .None
+            }
+        }
+        tries += 1
+    }
+    .None
+}
+
+priv fn send_http(client: std.os.Fd, code: u16, content_type: str, body: [u8], head_only: bool) needs { std.sys.Net } {
+    let reason = match code {
+        200 => "OK"
+        400 => "Bad Request"
+        404 => "Not Found"
+        405 => "Method Not Allowed"
+        502 => "Bad Gateway"
+        503 => "Service Unavailable"
+        _ => "Error"
+    }
+    let hdr = std.bytes.Bytes.with_capacity(256)
+    hdr.push_str("HTTP/1.1 ")
+    hdr.push_u64(code.to_u64())
+    hdr.push_byte(' ')
+    hdr.push_str(reason)
+    hdr.push_str("\r\nContent-Type: ")
+    hdr.push_str(content_type)
+    hdr.push_str("\r\nContent-Length: ")
+    hdr.push_u64(body.len())
+    hdr.push_str("\r\nCache-Control: no-cache, no-store\r\nConnection: close\r\n\r\n")
+    let _ = try std.sys.Net.send(client, hdr.view_of())
+    if !head_only && body.len() > 0 {
+        let _ = try std.sys.Net.send(client, body)
+    }
+}
+
+priv fn split_query(target: str) -> (str, str) {
+    match (try target.find("?")) {
+        .Ok(i) => (target[0..i].clone(), target[(i + 1)..].clone())
+        .Err(_) => (target.clone(), "")
+    }
+}
+
+priv fn query_param(query: str, key: str) -> Option<str> {
+    let prefix = "${key}="
+    for part in query.split("&") {
+        if part.starts_with(prefix) { return .Some(part[prefix.len()..].clone()) }
+    }
+    .None
+}
+
+/// Parses `/s/<secret>/<gen>/<tail>`.
+priv fn parse_route(path: str, secret: str) -> Option<(u64, str)> {
+    let parts = path.split("/")
+    // ["", "s", secret, gen, tail]
+    if parts.len() != 5 || parts[1] != "s" || parts[2] != secret { return .None }
+    let gen: Option<u64> = try std.num.parse_u64(parts[3])
+    let .Some(g) = gen else { return .None }
+    .Some((g, parts[4].clone()))
+}
+
+pub fn hex_encode(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len() * 2)
+    for b in std.bytes.of_str(s) {
+        out.push_hex(b.to_u64(), 2, .Lower)
+    }
+    out.to_str() ?? ""
+}
+
+pub fn hex_decode(hex: str) -> Option<str> {
+    let b = std.bytes.of_str(hex)
+    if b.len() % 2 != 0 { return .None }
+    let out = std.bytes.Bytes.with_capacity(b.len() / 2)
+    let i: u64 = 0
+    while i < b.len() {
+        let hi = hex_nibble(b[i])?
+        let lo = hex_nibble(b[i + 1])?
+        out.push_byte(((hi << 4) | lo).to_u8())
+        i += 2
+    }
+    (try out.to_str()).ok()
+}
+
+priv fn hex_nibble(c: u8) -> Option<u64> {
+    if c >= '0' && c <= '9' { return .Some((c - '0').to_u64()) }
+    if c >= 'a' && c <= 'f' { return .Some((c - 'a').to_u64() + 10) }
+    if c >= 'A' && c <= 'F' { return .Some((c - 'A').to_u64() + 10) }
+    .None
+}
+
+priv fn random_secret() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let out = std.bytes.Bytes.new()
+    for b in std.sys.Random.bytes(16)? {
+        out.push_hex(b.to_u64(), 2, .Lower)
+    }
+    out.to_str() ?? "bloodtv"
+}
+
+priv fn describe_net_error(e: bloodtv.sources.NetError) -> str {
+    match e {
+        .BadUrl => "Invalid stream URL"
+        .Offline => "Could not connect to stream"
+        .TimedOut => "Stream timed out"
+        .HttpStatus(code) => "Stream returned HTTP ${code}"
+        .TooLarge => "Response too large"
+        .Cancelled => "Cancelled"
+    }
+}

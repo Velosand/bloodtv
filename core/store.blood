@@ -1,0 +1,143 @@
+/// Channel library, groups, favorites, recents, and fuzzy search.
+namespace bloodtv.core
+
+@derive(Eq, Show, std.Json)
+pub struct PlaylistSource {
+    pub name: str
+    pub location: str
+    pub is_file: bool = false
+}
+
+@derive(Eq, Show, std.Json)
+pub struct Library {
+    pub playlists: Vec<PlaylistSource> = []
+    pub favorites: Vec<str> = []
+    pub recents: Vec<str> = []
+    pub active_playlist: u64 = 0
+    pub volume: f32 = 1.0
+    pub muted: bool = false
+}
+
+pub fn Library.is_favorite(lib: Library, url: str) -> bool {
+    lib.favorites.contains(url)
+}
+
+pub fn Library.toggle_favorite(mut lib: Library, url: str) -> bool {
+    if lib.favorites.find_index({ u => u == url }) is .Some(i) {
+        let _ = try lib.favorites.remove(i)
+        return false
+    }
+    lib.favorites.push(url.clone())
+    true
+}
+
+pub fn Library.note_watched(mut lib: Library, url: str) {
+    if lib.recents.find_index({ u => u == url }) is .Some(i) {
+        let _ = try lib.recents.remove(i)
+    }
+    let next: Vec<str> = [url.clone()]
+    for u in lib.recents {
+        if next.len() < 30 { next.push(u.clone()) }
+    }
+    lib.recents = next
+}
+
+pub fn Library.add_playlist(mut lib: Library, src: PlaylistSource) -> u64 {
+    if lib.playlists.find_index({ p => p.location == src.location }) is .Some(i) {
+        lib.playlists[i].name = src.name.clone()
+        lib.active_playlist = i
+        return i
+    }
+    lib.playlists.push(src.clone())
+    let idx = lib.playlists.len() - 1
+    lib.active_playlist = idx
+    idx
+}
+
+@derive(Eq, Show)
+pub struct GroupCount {
+    pub name: str
+    pub count: u64
+}
+
+/// Computes distinct groups and their channel counts, preserving first-seen order.
+pub fn group_counts(channels: [Channel]) -> Vec<GroupCount> {
+    let out: Vec<GroupCount> = []
+    let index: Map<str, u64> = Map.new()
+    for ch in channels {
+        let g = if ch.group.is_empty() { "All Channels" } else { ch.group.clone() }
+        match index.get_cloned(g) {
+            .Some(pos) => out[pos].count += 1
+            .None => {
+                let pos = out.len()
+                index.insert(g.clone(), pos)
+                out.push(GroupCount { name: g, count: 1 })
+            }
+        }
+    }
+    out
+}
+
+/// Returns indices into `channels` matching optional group, favorites-only flag, and fuzzy query.
+pub fn filter_channels(
+    channels: [Channel],
+    group: str,
+    only_favorites: bool,
+    favorites: [str],
+    query: str,
+) -> Vec<u64> {
+    let candidates: Vec<u64> = []
+    for i in 0..channels.len() {
+        let ch = channels[i]
+        if only_favorites && !slice_contains(favorites, ch.url) { continue }
+        if !group.is_empty() && ch.group != group { continue }
+        candidates.push(i)
+    }
+
+    let q = query.trim()
+    if q.is_empty() { return candidates }
+
+    let labels: Vec<str> = []
+    for idx in candidates {
+        let ch = channels[idx]
+        labels.push("${ch.name} ${ch.group}")
+    }
+    let m = fuzzy.Matcher.new(.Smart)
+    let ranked = m.rank_lines(q.clone(), labels.view_of(), 500, .Fuzzy)
+    let out: Vec<u64> = []
+    for r in ranked {
+        if r.index < candidates.len() {
+            out.push(candidates[r.index])
+        }
+    }
+    out
+}
+
+priv fn slice_contains(xs: [str], target: str) -> bool {
+    for x in xs { if x == target { return true } }
+    false
+}
+
+/// A small built-in sample playlist of legal public/test streams so the app works immediately out of the box.
+pub fn sample_channels() -> Vec<Channel> {
+    [
+        Channel {
+            id: "apple.bipbop"
+            name: "Apple BipBop Test (HLS)"
+            url: "https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_ts/master.m3u8"
+            group: "Test Streams"
+        }
+        Channel {
+            id: "mux.bigbuck"
+            name: "Big Buck Bunny (HLS)"
+            url: "https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8"
+            group: "Test Streams"
+        }
+        Channel {
+            id: "akamai.sintel"
+            name: "Sintel Trailer (HLS)"
+            url: "https://bitdash-a.akamaihd.net/content/sintel/hls/playlist.m3u8"
+            group: "Movies"
+        }
+    ]
+}

@@ -1,0 +1,23 @@
+/// Playlist and stream networking via macOS NSURLSession (one-shot HTTP GET and live byte streaming).
+Package {
+    name: "bloodtv.sources"
+    caps: [.Clock]
+    deps: [
+        Dep { name: "bloodtv.core" }
+        Dep { name: "mackit.base", source: .Git { url: "https://github.com/erik-kroon/mackit.git", tag: "v0.1.0", path: "base" }, allow_ffi: true }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "NSLock", "NSMutableData", "NSMutableURLRequest", "NSURLSession", "NSURLSessionConfiguration"
+            "URL", "absoluteString", "appendData:", "bloodtv_net_*", "cancel", "code"
+            "countOfBytesReceived", "dataTaskWithRequest:", "dispatch_semaphore_create"
+            "dispatch_semaphore_signal", "dispatch_semaphore_wait", "ephemeralSessionConfiguration"
+            "invalidateAndCancel", "lock", "requestWithURL:", "response", "resume", "sessionWithConfiguration:"
+            "setDelegate:", "setHTTPAdditionalHeaders:", "setHTTPCookieAcceptPolicy:"
+            "setHTTPShouldSetCookies:", "setLength:", "setTimeoutIntervalForRequest:"
+            "setTimeoutIntervalForResource:", "setURLCache:", "setValue:forHTTPHeaderField:"
+            "statusCode", "MIMEType", "unlock"
+        ]
+        macos: Link { frameworks: ["CFNetwork", "Foundation"] }
+    }
+}

@@ -1,0 +1,305 @@
+/// BloodTV application state, messages, and pure state transitions.
+namespace bloodtv
+
+@derive(Copy, Eq, Show)
+pub enum Win { Main }
+
+@derive(Eq, Show)
+pub enum NavFilter {
+    All
+    Favorites
+    Group(str)
+}
+
+@derive(Eq, Show)
+pub struct Watching {
+    pub channel: bloodtv.core.Channel
+    pub visible_index: u64
+    pub play_url: str
+    pub route_badge: str
+    pub stage: str = "Connecting..."
+    pub error: str = ""
+    pub paused: bool = false
+    pub bytes_received: u64 = 0
+    pub segments_ready: u64 = 0
+    pub show_overlay: bool = true
+    pub show_mini_guide: bool = false
+}
+
+@derive(Eq, Show)
+pub enum Effect {
+    PlayChannel(bloodtv.core.Channel, u64)
+    StopPlayback
+    TogglePause
+    SetMute(bool)
+    SetVolume(f32)
+    ToggleFullscreen
+    OpenFilePanel
+    LoadUrl(str, str)
+    LoadFile(str, str)
+    SaveLibrary
+}
+
+@derive(Eq, Show)
+pub enum Msg {
+    Tick
+    SelectFilter(NavFilter)
+    SetSearch(str)
+    ClearSearch
+    PlayVisible(u64)
+    ToggleFavorite(str)
+    StopWatching
+    TogglePause
+    ToggleMute
+    StepVolume(i32)
+    Zap(i32)
+    ToggleOverlay
+    ToggleMiniGuide
+    ToggleFullscreen
+    OpenFile
+    OpenUrlDialog
+    CloseUrlDialog
+    SetUrlInput(str)
+    SetNameInput(str)
+    SubmitUrlDialog
+    SelectPlaylist(u64)
+    LoadSamplePlaylist
+    DismissNotice
+}
+
+pub struct App {
+    pub library: bloodtv.core.Library = bloodtv.core.Library {}
+    pub channels: Vec<bloodtv.core.Channel> = []
+    pub groups: Vec<bloodtv.core.GroupCount> = []
+    pub visible: Vec<u64> = []
+    pub filter: NavFilter = .All
+    pub search: str = ""
+    pub active_playlist_name: str = "Built-in Test Streams"
+    pub watching: Option<Watching> = .None
+    pub url_dialog_open: bool = false
+    pub url_input: str = ""
+    pub name_input: str = ""
+    pub loading_playlist: bool = false
+    pub notice: str = ""
+    pub pending: Vec<Effect> = []
+    pub plane_attached: bool = false
+    pub headless_preview: bool = false
+}
+
+pub fn App.with_samples() -> App {
+    let a = App {}
+    a.set_channels("Built-in Test Streams", bloodtv.core.sample_channels())
+    a
+}
+
+pub fn App.set_channels(mut a: App, title: str, move channels: Vec<bloodtv.core.Channel>) {
+    a.active_playlist_name = title.clone()
+    a.channels = move channels
+    a.groups = bloodtv.core.group_counts(a.channels.view_of())
+    a.filter = .All
+    a.search = ""
+    a.loading_playlist = false
+    a.recompute_visible()
+}
+
+pub fn App.recompute_visible(mut a: App) {
+    let (group, only_favs) = match a.filter {
+        .All => ("", false)
+        .Favorites => ("", true)
+        .Group(g) => (g.clone(), false)
+    }
+    a.visible = bloodtv.core.filter_channels(
+        a.channels.view_of(),
+        group,
+        only_favs,
+        a.library.favorites.view_of(),
+        a.search,
+    )
+}
+
+pub fn App.is_watching(a: App) -> bool {
+    a.watching is .Some(_)
+}
+
+/// True when the root Metal view should stay transparent so AVPlayerLayer underneath shows through.
+pub fn App.is_clear(a: App) -> bool {
+    a.is_watching() && a.plane_attached && !a.headless_preview
+}
+
+pub fn App.tell(mut a: App, msg: str) {
+    a.notice = msg.clone()
+}
+
+pub fn App.hear(mut a: App, move msg: Msg) {
+    match move msg {
+        .Tick => {}
+        .SelectFilter(f) => {
+            a.filter = move f
+            a.recompute_visible()
+        }
+        .SetSearch(q) => {
+            a.search = move q
+            a.recompute_visible()
+        }
+        .ClearSearch => {
+            a.search = ""
+            a.recompute_visible()
+        }
+        .PlayVisible(vis_idx) => {
+            if vis_idx < a.visible.len() {
+                let ch_idx = a.visible[vis_idx]
+                if ch_idx < a.channels.len() {
+                    let ch = a.channels[ch_idx].clone()
+                    a.library.note_watched(ch.url)
+                    a.pending.push(.PlayChannel(ch, vis_idx))
+                    a.pending.push(.SaveLibrary)
+                }
+            }
+        }
+        .ToggleFavorite(url) => {
+            let added = a.library.toggle_favorite(url)
+            if a.filter is .Favorites { a.recompute_visible() }
+            a.tell(if added { "Added to Favorites" } else { "Removed from Favorites" })
+            a.pending.push(.SaveLibrary)
+        }
+        .StopWatching => {
+            a.watching = .None
+            a.plane_attached = false
+            a.pending.push(.StopPlayback)
+        }
+        .TogglePause => {
+            match move a.watching {
+                .Some(w) => {
+                    w.paused = !w.paused
+                    a.watching = .Some(w)
+                    a.pending.push(.TogglePause)
+                }
+                .None => a.watching = .None
+            }
+        }
+        .ToggleMute => {
+            a.library.muted = !a.library.muted
+            a.pending.push(.SetMute(a.library.muted))
+            a.pending.push(.SaveLibrary)
+        }
+        .StepVolume(delta) => {
+            let next = a.library.volume + delta.to_f32() * 0.1
+            a.library.volume = if next < 0.0 { 0.0 } else if next > 1.0 { 1.0 } else { next }
+            a.library.muted = a.library.volume <= 0.001
+            a.pending.push(.SetVolume(a.library.volume))
+            a.pending.push(.SetMute(a.library.muted))
+            a.pending.push(.SaveLibrary)
+        }
+        .Zap(dir) => {
+            if a.visible.is_empty() { return }
+            let cur = match a.watching {
+                .Some(w) => w.visible_index
+                .None => 0
+            }
+            let n = a.visible.len()
+            let next = if dir < 0 {
+                if cur == 0 { n - 1 } else { cur - 1 }
+            } else {
+                (cur + 1) % n
+            }
+            let ch_idx = a.visible[next]
+            if ch_idx < a.channels.len() {
+                let ch = a.channels[ch_idx].clone()
+                a.library.note_watched(ch.url)
+                a.pending.push(.PlayChannel(ch, next))
+                a.pending.push(.SaveLibrary)
+            }
+        }
+        .ToggleOverlay => {
+            match move a.watching {
+                .Some(w) => {
+                    w.show_overlay = !w.show_overlay
+                    if !w.show_overlay { w.show_mini_guide = false }
+                    a.watching = .Some(w)
+                }
+                .None => a.watching = .None
+            }
+        }
+        .ToggleMiniGuide => {
+            match move a.watching {
+                .Some(w) => {
+                    w.show_mini_guide = !w.show_mini_guide
+                    if w.show_mini_guide { w.show_overlay = true }
+                    a.watching = .Some(w)
+                }
+                .None => a.watching = .None
+            }
+        }
+        .ToggleFullscreen => {
+            a.pending.push(.ToggleFullscreen)
+        }
+        .OpenFile => {
+            a.pending.push(.OpenFilePanel)
+        }
+        .OpenUrlDialog => {
+            a.url_dialog_open = true
+            a.url_input = ""
+            a.name_input = ""
+        }
+        .CloseUrlDialog => {
+            a.url_dialog_open = false
+        }
+        .SetUrlInput(u) => {
+            a.url_input = move u
+        }
+        .SetNameInput(n) => {
+            a.name_input = move n
+        }
+        .SubmitUrlDialog => {
+            let loc = a.url_input.trim().clone()
+            if loc.is_empty() {
+                a.tell("Enter an M3U / M3U8 URL or local file path")
+                return
+            }
+            let title = a.name_input.trim().clone()
+            let label = if title.is_empty() { short_label(loc) } else { title }
+            a.url_dialog_open = false
+            a.loading_playlist = true
+            if loc.starts_with("http://") || loc.starts_with("https://") {
+                let _ = a.library.add_playlist(bloodtv.core.PlaylistSource { name: label.clone(), location: loc.clone(), is_file: false })
+                a.pending.push(.LoadUrl(label, loc))
+                a.pending.push(.SaveLibrary)
+            } else {
+                let _ = a.library.add_playlist(bloodtv.core.PlaylistSource { name: label.clone(), location: loc.clone(), is_file: true })
+                a.pending.push(.LoadFile(label, loc))
+                a.pending.push(.SaveLibrary)
+            }
+        }
+        .SelectPlaylist(idx) => {
+            if idx < a.library.playlists.len() {
+                let p = a.library.playlists[idx].clone()
+                a.library.active_playlist = idx
+                a.loading_playlist = true
+                if p.is_file {
+                    a.pending.push(.LoadFile(p.name, p.location))
+                } else {
+                    a.pending.push(.LoadUrl(p.name, p.location))
+                }
+                a.pending.push(.SaveLibrary)
+            }
+        }
+        .LoadSamplePlaylist => {
+            a.set_channels("Built-in Test Streams", bloodtv.core.sample_channels())
+            a.tell("Loaded built-in test HLS streams")
+        }
+        .DismissNotice => {
+            a.notice = ""
+        }
+    }
+}
+
+pub fn short_label(loc: str) -> str {
+    let parts = loc.split("/")
+    let i = parts.len()
+    while i > 0 {
+        i -= 1
+        let s = parts[i].trim()
+        if !s.is_empty() { return s.clone() }
+    }
+    "Playlist"
+}

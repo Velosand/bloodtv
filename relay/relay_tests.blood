@@ -1,0 +1,52 @@
+/// Tests for HLS playlist rewriting, URL resolution, hex encoding, and live MPEG-TS -> HLS relay serving.
+namespace bloodtv.relay
+
+test "hex_encode and hex_decode round-trip" {
+    let url = "https://iptv.example:8080/live/ch1.m3u8?token=a&b=2"
+    let enc = hex_encode(url)
+    assert hex_decode(enc) == .Some(url)
+}
+
+test "resolve_url handles absolute, root-relative, scheme-relative, and relative HLS URIs" {
+    let base = "https://cdn.example/live/hd/master.m3u8?token=xyz"
+    assert resolve_url(base, "chunk_01.ts") == "https://cdn.example/live/hd/chunk_01.ts"
+    assert resolve_url(base, "/streams/720p.m3u8") == "https://cdn.example/streams/720p.m3u8"
+    assert resolve_url(base, "//other.cdn/a.ts") == "https://other.cdn/a.ts"
+    assert resolve_url(base, "http://direct.example/x.ts") == "http://direct.example/x.ts"
+}
+
+test "rewrite_hls_playlist rewrites segment URLs and URI attributes" {
+    let m3u8 = """
+#EXTM3U
+#EXT-X-VERSION:3
+#EXT-X-KEY:METHOD=AES-128,URI="key.bin"
+#EXTINF:4.0,
+seg1.ts
+"""
+    let out = rewrite_hls_playlist(m3u8, "https://cdn.example/live/index.m3u8", "http://127.0.0.1:9999/s/abc/1/hls?u=")
+    assert out.contains("URI=\"http://127.0.0.1:9999/s/abc/1/hls?u=${hex_encode("https://cdn.example/live/key.bin")}\"")
+    assert out.contains("http://127.0.0.1:9999/s/abc/1/hls?u=${hex_encode("https://cdn.example/live/seg1.ts")}")
+}
+
+test "relay prepare chooses direct vs HLS proxy vs TS segmenter cleanly" {
+    provide { std.sys.Net.Live, std.sys.Random.Live } {
+        let (relay, listener) = Relay.open()?
+        defer {
+            relay.stop()
+            relay.release()
+            std.sys.Net.close_quiet(move listener)
+        }
+
+        let hls_direct = bloodtv.core.Channel { name: "Clean HLS", url: "https://cdn.example/live.m3u8" }
+        let (u1, b1) = relay.prepare(hls_direct)
+        assert u1 == "https://cdn.example/live.m3u8" && b1 == "HLS Direct"
+
+        let hls_ua = bloodtv.core.Channel { name: "UA HLS", url: "https://cdn.example/live.m3u8", user_agent: "VLC/3.0" }
+        let (u2, b2) = relay.prepare(hls_ua)
+        assert u2.starts_with("http://127.0.0.1:") && u2.contains("/hls?u=") && b2 == "HLS Relay"
+
+        let ts = bloodtv.core.Channel { name: "Raw TS", url: "http://iptv.example/live/101.ts" }
+        let (u3, b3) = relay.prepare(ts)
+        assert u3.starts_with("http://127.0.0.1:") && u3.ends_with("/live.m3u8") && b3 == "TS -> HLS Relay"
+    }
+}

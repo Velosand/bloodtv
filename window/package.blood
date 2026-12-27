@@ -1,0 +1,20 @@
+/// macOS AppKit helpers: AVPlayerLayer video plane under UiMetalView, NSOpenPanel, and fullscreen toggle.
+Package {
+    name: "bloodtv.window"
+    caps: []
+    deps: [
+        Dep { name: "mackit.base", source: .Git { url: "https://github.com/erik-kroon/mackit.git", tag: "v0.1.0", path: "base" }, allow_ffi: true }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+    ffi: Ffi {
+        symbols: [
+            "AVPlayerLayer", "CGColor", "NSColor", "NSOpenPanel", "NSView"
+            "URL", "addSubview:positioned:relativeTo:", "blackColor", "blood_mac_nswindow"
+            "bounds", "contentView", "initWithFrame:", "isKindOfClass:", "isReadyForDisplay"
+            "openPanel", "path", "playerLayerWithPlayer:", "removeFromSuperview", "runModal"
+            "setAutoresizingMask:", "setBackgroundColor:", "setLayer:", "setMessage:"
+            "setPlayer:", "setPrompt:", "setWantsLayer:", "styleMask", "subviews", "toggleFullScreen:"
+        ]
+        macos: Link { frameworks: ["AppKit", "AVFoundation", "QuartzCore"] }
+    }
+}

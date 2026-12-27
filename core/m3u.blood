@@ -1,0 +1,278 @@
+/// M3U / M3U8 IPTV playlist parser and stream kind classifier.
+namespace bloodtv.core
+
+@derive(Eq, Show, std.Json)
+pub struct Channel {
+    pub id: str = ""
+    pub name: str
+    pub url: str
+    pub group: str = "All Channels"
+    pub logo: str = ""
+    pub tvg_name: str = ""
+    pub user_agent: str = ""
+    pub referrer: str = ""
+    pub duration: i64 = -1
+}
+
+@derive(Copy, Eq, Show)
+pub enum StreamKind {
+    Hls
+    MpegTs
+    Direct
+}
+
+/// Classifies a channel URL as HLS (.m3u8), direct MP4/MOV, or raw MPEG-TS.
+pub fn Channel.stream_kind(c: Channel) -> StreamKind {
+    stream_kind_of_url(c.url)
+}
+
+pub fn stream_kind_of_url(url: str) -> StreamKind {
+    let clean = strip_query_and_frag(url)
+    let low = ascii_lower(clean)
+    if low.ends_with(".m3u8") || low.ends_with(".m3u") { return .Hls }
+    if low.ends_with(".mp4") || low.ends_with(".m4v") || low.ends_with(".mov") { return .Direct }
+    if low.ends_with(".ts") || low.ends_with(".mpeg") || low.ends_with(".mpg") { return .MpegTs }
+    // Most extensionless Xtream Codes / IPTV live endpoints serve raw MPEG-TS.
+    .MpegTs
+}
+
+/// Parses an M3U / M3U8 IPTV playlist into a list of channels.
+/// Supports #EXTINF attributes (tvg-id, tvg-name, tvg-logo, group-title), #EXTGRP,
+/// #EXTVLCOPT:http-user-agent / http-referrer, and Kodi-style `url|Header=Val` suffixes.
+pub fn parse_m3u(raw: str) -> Vec<Channel> {
+    let text = strip_utf8_bom(raw)
+    let channels: Vec<Channel> = []
+    let pending: Option<Channel> = .None
+    let pending_group = ""
+    let pending_ua = ""
+    let pending_ref = ""
+
+    for raw_line in text.lines() {
+        let line = raw_line.trim()
+        if line.is_empty() { continue }
+        if line.starts_with("#EXTM3U") { continue }
+
+        if line.starts_with("#EXTINF:") {
+            let ch = parse_extinf(line[8..].clone())
+            if !pending_group.is_empty() && ch.group == "All Channels" {
+                ch.group = pending_group.clone()
+            }
+            if !pending_ua.is_empty() { ch.user_agent = pending_ua.clone() }
+            if !pending_ref.is_empty() { ch.referrer = pending_ref.clone() }
+            pending = .Some(ch)
+            continue
+        }
+
+        if line.starts_with("#EXTGRP:") {
+            let g = line[8..].trim().clone()
+            if !g.is_empty() {
+                match move pending {
+                    .Some(ch) => {
+                        ch.group = g
+                        pending = .Some(ch)
+                    }
+                    .None => {
+                        pending = .None
+                        pending_group = g
+                    }
+                }
+            }
+            continue
+        }
+
+        if line.starts_with("#EXTVLCOPT:") {
+            let opt = line[11..].trim()
+            if opt.starts_with("http-user-agent=") {
+                let ua = opt[16..].trim().clone()
+                match move pending {
+                    .Some(ch) => {
+                        ch.user_agent = ua
+                        pending = .Some(ch)
+                    }
+                    .None => {
+                        pending = .None
+                        pending_ua = ua
+                    }
+                }
+            } else if opt.starts_with("http-referrer=") {
+                let rf = opt[14..].trim().clone()
+                match move pending {
+                    .Some(ch) => {
+                        ch.referrer = rf
+                        pending = .Some(ch)
+                    }
+                    .None => {
+                        pending = .None
+                        pending_ref = rf
+                    }
+                }
+            }
+            continue
+        }
+
+        if line.starts_with("#") { continue }
+
+        // Stream URL line (may contain Kodi-style `|User-Agent=...&Referer=...`).
+        let (url, pipe_ua, pipe_ref) = split_pipe_options(line)
+        if url.is_empty() { continue }
+
+        let ch = match move pending {
+            .Some(c) => {
+                c.url = url
+                c
+            }
+            .None => Channel {
+                name: fallback_name_from_url(url)
+                url: url
+                group: if pending_group.is_empty() { "All Channels" } else { pending_group.clone() }
+                user_agent: pending_ua.clone()
+                referrer: pending_ref.clone()
+            }
+        }
+        if !pipe_ua.is_empty() { ch.user_agent = pipe_ua }
+        if !pipe_ref.is_empty() { ch.referrer = pipe_ref }
+        if ch.name.is_empty() { ch.name = if !ch.tvg_name.is_empty() { ch.tvg_name.clone() } else { fallback_name_from_url(ch.url) } }
+        if ch.id.is_empty() { ch.id = ch.url.clone() }
+        channels.push(ch)
+        pending = .None
+        pending_group = ""
+        pending_ua = ""
+        pending_ref = ""
+    }
+
+    channels
+}
+
+/// Parses the part of `#EXTINF:` after the colon, e.g.
+/// `-1 tvg-id="bbc1.uk" tvg-logo="https://..." group-title="UK, News",BBC One HD`
+priv fn parse_extinf(rest: str) -> Channel {
+    let comma = find_unquoted_comma(rest)
+    let (meta, title) = match comma {
+        .Some(idx) => (rest[0..idx].trim(), rest[(idx + 1)..].trim().clone())
+        .None => (rest.trim(), "")
+    }
+
+    let ch = Channel { name: title, url: "" }
+    let bytes = std.bytes.of_str(meta)
+    let n = bytes.len()
+    let i: u64 = 0
+
+    // Leading duration integer (e.g. -1 or 0)
+    while i < n && is_space(bytes[i]) { i += 1 }
+    let dur_start = i
+    if i < n && (bytes[i] == '-' || bytes[i] == '+') { i += 1 }
+    while i < n && bytes[i] >= '0' && bytes[i] <= '9' { i += 1 }
+    if i > dur_start {
+        let parsed: Option<i64> = try std.num.parse_i64(meta[dur_start..i].clone())
+        if parsed is .Some(d) {
+            ch.duration = d
+        }
+    }
+
+    // Parse key="value" or key=value pairs
+    while i < n {
+        while i < n && is_space(bytes[i]) { i += 1 }
+        if i >= n { break }
+        let k_start = i
+        while i < n && bytes[i] != '=' && !is_space(bytes[i]) { i += 1 }
+        if i >= n || bytes[i] != '=' {
+            while i < n && !is_space(bytes[i]) { i += 1 }
+            continue
+        }
+        let key = ascii_lower(meta[k_start..i].clone())
+        i += 1 // skip '='
+        if i >= n { break }
+
+        let val = ""
+        if bytes[i] == '"' {
+            i += 1
+            let v_start = i
+            while i < n && bytes[i] != '"' { i += 1 }
+            val = meta[v_start..i].clone()
+            if i < n && bytes[i] == '"' { i += 1 }
+        } else {
+            let v_start = i
+            while i < n && !is_space(bytes[i]) { i += 1 }
+            val = meta[v_start..i].clone()
+        }
+
+        match key {
+            "tvg-id" => ch.id = val
+            "tvg-name" => ch.tvg_name = val
+            "tvg-logo" => ch.logo = val
+            "group-title" => if !val.is_empty() { ch.group = val }
+            "http-user-agent" => ch.user_agent = val
+            "http-referrer" => ch.referrer = val
+            _ => {}
+        }
+    }
+
+    ch
+}
+
+priv fn find_unquoted_comma(s: str) -> Option<u64> {
+    let b = std.bytes.of_str(s)
+    let in_quotes = false
+    for i in 0..b.len() {
+        if b[i] == '"' { in_quotes = !in_quotes }
+        else if b[i] == ',' && !in_quotes { return .Some(i) }
+    }
+    .None
+}
+
+priv fn split_pipe_options(line: str) -> (str, str, str) {
+    let pipe = (try line.find("|")).ok()
+    let .Some(idx) = pipe else { return (line.trim().clone(), "", "") }
+    let url = line[0..idx].trim().clone()
+    let opts = line[(idx + 1)..].trim().clone()
+    let ua = ""
+    let rf = ""
+    for part in opts.split("&") {
+        let eq = (try part.find("=")).ok()
+        let .Some(e) = eq else { continue }
+        let k = ascii_lower(part[0..e].trim().clone())
+        let v = part[(e + 1)..].trim().clone()
+        if k == "user-agent" { ua = v }
+        else if k == "referer" || k == "referrer" { rf = v }
+    }
+    (url, ua, rf)
+}
+
+priv fn strip_utf8_bom(s: str) -> str {
+    let b = std.bytes.of_str(s)
+    if b.len() >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF {
+        return s[3..].clone()
+    }
+    s.clone()
+}
+
+priv fn strip_query_and_frag(url: str) -> str {
+    let end = url.len()
+    if (try url.find("?")) is .Ok(q) && q < end { end = q }
+    if (try url.find("#")) is .Ok(h) && h < end { end = h }
+    url[0..end].clone()
+}
+
+priv fn fallback_name_from_url(url: str) -> str {
+    let clean = strip_query_and_frag(url)
+    let parts = clean.split("/")
+    let i = parts.len()
+    while i > 0 {
+        i -= 1
+        let seg = parts[i].trim()
+        if !seg.is_empty() { return seg.clone() }
+    }
+    url.clone()
+}
+
+priv fn is_space(b: u8) -> bool {
+    b == ' ' || b == '\t' || b == '\r' || b == '\n'
+}
+
+pub fn ascii_lower(s: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(s.len())
+    for b in std.bytes.of_str(s) {
+        if b >= 'A' && b <= 'Z' { out.push_byte(b + 32) } else { out.push_byte(b) }
+    }
+    out.to_str() ?? s.clone()
+}

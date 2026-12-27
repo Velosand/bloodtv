@@ -1,0 +1,76 @@
+/// Mounts an AVPlayerLayer-backed NSView directly underneath Blood's UiMetalView.
+/// macOS composites decoded video frames natively at 60fps while Blood's GPU UI draws
+/// transparent overlays (channel OSD, mini-guide, playback controls) on top.
+namespace bloodtv.window
+
+@target(os: "macos")
+pub shareable extern service Layers {
+    @objc_class("AVPlayerLayer") priv fn c_layer() -> mackit.base.Ref
+    @objc("playerLayerWithPlayer:") priv fn player_layer(c: mackit.base.Ref, player: mackit.base.Ref) -> mackit.base.Ref
+    @objc("setPlayer:") priv fn set_player(layer: mackit.base.Ref, player: Option<mackit.base.Ref>)
+    @objc("isReadyForDisplay") priv fn is_ready(layer: mackit.base.Ref) -> u8
+    @objc_class("NSView") priv fn c_view() -> mackit.base.Ref
+    @objc("initWithFrame:") priv fn init_frame(view: mackit.base.Ref, move at: Rect) -> mackit.base.Ref
+    @objc("setLayer:") priv fn set_layer(view: mackit.base.Ref, layer: mackit.base.Ref)
+    @objc("setWantsLayer:") priv fn set_wants_layer(view: mackit.base.Ref, on: u8)
+    @objc("setAutoresizingMask:") priv fn set_resize(view: mackit.base.Ref, mask: u64)
+    @objc("contentView") priv fn content_view(window: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("subviews") priv fn subviews(view: mackit.base.Ref) -> mackit.base.Ref
+    @objc("isKindOfClass:") priv fn is_kind(o: mackit.base.Ref, cls: mackit.base.Ref) -> u8
+    @objc("addSubview:positioned:relativeTo:") priv fn add_subview(view: mackit.base.Ref, child: mackit.base.Ref, rel: i64, other: Option<mackit.base.Ref>)
+    @objc("removeFromSuperview") priv fn remove(view: mackit.base.Ref)
+    @objc_class("NSColor") priv fn c_color() -> mackit.base.Ref
+    @objc("blackColor") priv fn black(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("CGColor") priv fn cg_color(color: mackit.base.Ref) -> mackit.base.Ref
+    @objc("setBackgroundColor:") priv fn set_bg(layer: mackit.base.Ref, cg: mackit.base.Ref)
+}
+
+/// `NSViewWidthSizable | NSViewHeightSizable` and `NSWindowBelow`.
+priv const RESIZE_BOTH: u64 = 2 | 16
+priv const BELOW: i64 = -1
+
+@derive(Copy)
+pub struct Plane {
+    priv view: mackit.base.Ref
+    priv layer: mackit.base.Ref
+    pub host: u64
+}
+
+pub fn Plane.open(host: u64, player: mackit.base.Ref) -> Option<Plane> needs { mackit.base.Cf, mackit.base.Runtime, AppKit, Layers } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let win = AppKit.window_of(host)?
+    let root = Layers.content_view(win)?
+    let metal_view = find_metal_view(root)?
+
+    let layer = mackit.base.Cf.retain(Layers.player_layer(Layers.c_layer(), player))
+    Layers.set_bg(layer, Layers.cg_color(Layers.black(Layers.c_color())))
+
+    let view = Layers.init_frame(mackit.base.Cf.alloc(Layers.c_view()), AppKit.bounds(root))
+    Layers.set_layer(view, layer)
+    Layers.set_wants_layer(view, 1)
+    Layers.set_resize(view, RESIZE_BOTH)
+    Layers.add_subview(root, view, BELOW, .Some(metal_view))
+    .Some(Plane { view, layer, host })
+}
+
+priv fn find_metal_view(root: mackit.base.Ref) -> Option<mackit.base.Ref> needs { mackit.base.Cf, mackit.base.Runtime, Layers } {
+    let cls = mackit.base.Runtime.find_class(c"UiMetalView")?
+    let all = Layers.subviews(root)
+    for i in 0..all.count() {
+        let v = all.at(i)
+        if Layers.is_kind(v, cls) != 0 { return .Some(v) }
+    }
+    .None
+}
+
+pub fn Plane.is_ready(p: Plane) -> bool needs { Layers } {
+    Layers.is_ready(p.layer) != 0
+}
+
+pub fn Plane.close(p: Plane) needs { mackit.base.Cf, Layers } {
+    Layers.remove(p.view)
+    Layers.set_player(p.layer, .None)
+    mackit.base.Cf.release(p.view)
+    mackit.base.Cf.release(p.layer)
+}

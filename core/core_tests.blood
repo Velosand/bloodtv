@@ -1,0 +1,166 @@
+/// Tests for M3U parsing, library search/filtering, and MPEG-TS to HLS segmentation.
+namespace bloodtv.core
+
+test "parse M3U with attributes, commas inside quotes, EXTGRP, EXTVLCOPT, and pipe headers" {
+    let sample = """
+#EXTM3U
+#EXTINF:-1 tvg-id="bbc1.uk" tvg-name="BBC One, HD" tvg-logo="https://img/bbc.png" group-title="UK, News",BBC One HD
+#EXTVLCOPT:http-user-agent=VLC/3.0
+#EXTVLCOPT:http-referrer=https://origin.example/
+http://stream.example:8080/live/user/pass/101.ts
+#EXTINF:0 group-title="Sports",ESPN Live
+https://cdn.example/live/espn/index.m3u8?token=abc|User-Agent=CustomUA&Referer=https://ref.example
+#EXTINF:-1,Fallback Channel
+#EXTGRP:Movies
+https://cdn.example/vod/film.mp4
+"""
+    let chs = parse_m3u(sample)
+    assert chs.len() == 3
+
+    assert chs[0].id == "bbc1.uk"
+    assert chs[0].name == "BBC One HD"
+    assert chs[0].tvg_name == "BBC One, HD"
+    assert chs[0].group == "UK, News"
+    assert chs[0].logo == "https://img/bbc.png"
+    assert chs[0].user_agent == "VLC/3.0"
+    assert chs[0].referrer == "https://origin.example/"
+    assert chs[0].stream_kind() == .MpegTs
+
+    assert chs[1].name == "ESPN Live"
+    assert chs[1].url == "https://cdn.example/live/espn/index.m3u8?token=abc"
+    assert chs[1].user_agent == "CustomUA"
+    assert chs[1].referrer == "https://ref.example"
+    assert chs[1].stream_kind() == .Hls
+
+    assert chs[2].name == "Fallback Channel"
+    assert chs[2].group == "Movies"
+    assert chs[2].stream_kind() == .Direct
+}
+
+test "library favorites, recents, group counts, and fuzzy filtering" {
+    let chs: Vec<Channel> = [
+        Channel { name: "BBC News", url: "http://a/1.ts", group: "News" }
+        Channel { name: "CNN International", url: "http://a/2.ts", group: "News" }
+        Channel { name: "Sky Sports F1", url: "http://a/3.ts", group: "Sports" }
+    ]
+    let lib = Library {}
+    assert lib.toggle_favorite("http://a/3.ts")
+    assert lib.is_favorite("http://a/3.ts")
+    lib.note_watched("http://a/1.ts")
+    lib.note_watched("http://a/3.ts")
+    assert lib.recents.len() == 2 && lib.recents[0] == "http://a/3.ts"
+
+    let gs = group_counts(chs.view_of())
+    assert gs.len() == 2 && gs[0].name == "News" && gs[0].count == 2 && gs[1].name == "Sports"
+
+    let favs = filter_channels(chs.view_of(), "", true, lib.favorites.view_of(), "")
+    assert favs.len() == 1 && favs[0] == 2
+
+    let found = filter_channels(chs.view_of(), "", false, lib.favorites.view_of(), "f1")
+    assert found.len() >= 1 && found[0] == 2
+}
+
+/// Builds a minimal valid 188-byte PAT packet pointing program 1 to `pmt_pid`.
+priv fn make_pat(pmt_pid: u16) -> Vec<u8> {
+    let p: Vec<u8> = []
+    for _ in 0..188u64 { p.push(0xFF) }
+    p[0] = 0x47
+    p[1] = 0x40 // PUSI=1, PID=0
+    p[2] = 0x00
+    p[3] = 0x10 // payload only
+    p[4] = 0x00 // pointer_field
+    p[5] = 0x00 // table_id = PAT
+    p[6] = 0xB0
+    p[7] = 13   // section_length = 5 header + 4 entry + 4 crc
+    p[8] = 0x00; p[9] = 0x01 // tsid
+    p[10] = 0xC1; p[11] = 0x00; p[12] = 0x00
+    // Program 1 -> pmt_pid
+    p[13] = 0x00; p[14] = 0x01
+    p[15] = (0xE0 | ((pmt_pid.to_u64() >> 8) & 0x1F)).to_u8()
+    p[16] = (pmt_pid.to_u64() & 0xFF).to_u8()
+    p
+}
+
+/// Builds a minimal 188-byte PMT packet declaring H.264 video on `video_pid`.
+priv fn make_pmt(pmt_pid: u16, video_pid: u16) -> Vec<u8> {
+    let p: Vec<u8> = []
+    for _ in 0..188u64 { p.push(0xFF) }
+    p[0] = 0x47
+    p[1] = (0x40 | ((pmt_pid.to_u64() >> 8) & 0x1F)).to_u8()
+    p[2] = (pmt_pid.to_u64() & 0xFF).to_u8()
+    p[3] = 0x10
+    p[4] = 0x00 // pointer_field
+    p[5] = 0x02 // table_id = PMT
+    p[6] = 0xB0
+    p[7] = 18   // section_length = 9 + 5 + 4
+    p[8] = 0x00; p[9] = 0x01
+    p[10] = 0xC1; p[11] = 0x00; p[12] = 0x00
+    p[13] = 0xE1; p[14] = 0x00 // PCR PID
+    p[15] = 0xF0; p[16] = 0x00 // program_info_length = 0
+    // Elementary stream: H.264 on video_pid
+    p[17] = STREAM_TYPE_H264
+    p[18] = (0xE0 | ((video_pid.to_u64() >> 8) & 0x1F)).to_u8()
+    p[19] = (video_pid.to_u64() & 0xFF).to_u8()
+    p[20] = 0xF0; p[21] = 0x00
+    p
+}
+
+/// Builds a 188-byte video PES packet with PTS and optional RAI keyframe flag.
+priv fn make_video_pes(video_pid: u16, pts: u64, keyframe: bool) -> Vec<u8> {
+    let p: Vec<u8> = []
+    for _ in 0..188u64 { p.push(0x00) }
+    p[0] = 0x47
+    p[1] = (0x40 | ((video_pid.to_u64() >> 8) & 0x1F)).to_u8()
+    p[2] = (video_pid.to_u64() & 0xFF).to_u8()
+    p[3] = 0x30 // adaptation field + payload
+    p[4] = 1    // af_len = 1
+    p[5] = if keyframe { 0x40 } else { 0x00 } // RAI bit
+    // PES header at offset 6
+    p[6] = 0x00; p[7] = 0x00; p[8] = 0x01; p[9] = 0xE0
+    p[10] = 0x00; p[11] = 0x00
+    p[12] = 0x80
+    p[13] = 0x80 // PTS present
+    p[14] = 5    // PES header data length
+    p[15] = (0x21 | (((pts >> 30) & 0x07) << 1)).to_u8()
+    p[16] = ((pts >> 22) & 0xFF).to_u8()
+    p[17] = (0x01 | (((pts >> 15) & 0x7F) << 1)).to_u8()
+    p[18] = ((pts >> 7) & 0xFF).to_u8()
+    p[19] = (0x01 | ((pts & 0x7F) << 1)).to_u8()
+    p
+}
+
+test "MPEG-TS segmenter syncs, extracts PAT/PMT/video PID, cuts on keyframes, and emits live HLS playlist" {
+    let seg = TsSegmenter { target_secs: 2.0, window_size: 4 }
+    let stream: Vec<u8> = [0xAA, 0xBB, 0xCC] // garbage prefix to test resync!
+    for b in make_pat(0x1000) { stream.push(b) }
+    for b in make_pmt(0x1000, 0x0100) { stream.push(b) }
+    // Keyframe at t = 0s
+    for b in make_video_pes(0x0100, 90_000, true) { stream.push(b) }
+    // Non-keyframe at t = 1s
+    for b in make_video_pes(0x0100, 180_000, false) { stream.push(b) }
+    // Keyframe at t = 2.5s -> should trigger segment 1!
+    for b in make_video_pes(0x0100, 315_000, true) { stream.push(b) }
+    // Keyframe at t = 5.0s -> should trigger segment 2!
+    for b in make_video_pes(0x0100, 540_000, true) { stream.push(b) }
+
+    // Feed in awkward unaligned chunks to verify leftover buffering
+    let cut1 = seg.push(stream.view_of()[0..250])
+    let cut2 = seg.push(stream.view_of()[250..])
+    assert cut1 + cut2 == 2
+    assert seg.pmt_pid == .Some(0x1000)
+    assert seg.video_pid == .Some(0x0100)
+    assert seg.segments.len() == 2
+
+    // Every segment starts with 0x47 and is a multiple of 188 bytes
+    let s1 = seg.get_segment(1)
+    assert s1 is .Some(d1) && d1.len() % 188 == 0 && d1[0] == 0x47
+    let s2 = seg.get_segment(2)
+    assert s2 is .Some(d2) && d2.len() % 188 == 0 && d2[0] == 0x47
+
+    let m3u8 = seg.playlist()
+    assert m3u8.contains("#EXTM3U")
+    assert m3u8.contains("#EXT-X-MEDIA-SEQUENCE:1")
+    assert m3u8.contains("#EXTINF:2.500,")
+    assert m3u8.contains("seg-1.ts")
+    assert m3u8.contains("seg-2.ts")
+}

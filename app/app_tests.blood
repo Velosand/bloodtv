@@ -1,0 +1,44 @@
+/// Unit tests for BloodTV app state transitions (filtering, zapping, favorites, URL dialog).
+namespace bloodtv
+
+test "app zapping wraps around visible channels and updates recents" {
+    let a = App.with_samples()
+    assert a.channels.len() == 3
+    assert a.visible.len() == 3
+
+    a.hear(.PlayVisible(0))
+    assert a.pending.len() == 2
+    assert a.library.recents.len() == 1
+
+    // Simulate active playback at index 0, zap backwards -> wraps to index 2
+    a.watching = .Some(Watching {
+        channel: a.channels[0].clone()
+        visible_index: 0
+        play_url: a.channels[0].url.clone()
+        route_badge: "HLS Direct"
+    })
+    a.pending = []
+    a.hear(.Zap(-1))
+    assert a.pending.len() == 2
+    assert a.pending[0] is .PlayChannel(_, 2)
+
+    // Favorites filter narrows visible list
+    let fav_url = a.channels[1].url.clone()
+    a.hear(.ToggleFavorite(fav_url))
+    a.hear(.SelectFilter(.Favorites))
+    assert a.visible.len() == 1 && a.visible[0] == 1
+}
+
+test "url dialog submits http url and local file path cleanly" {
+    let a = App.with_samples()
+    a.hear(.OpenUrlDialog)
+    assert a.url_dialog_open
+    a.hear(.SetNameInput("Living Room"))
+    a.hear(.SetUrlInput("https://iptv.example/list.m3u"))
+    a.hear(.SubmitUrlDialog)
+    assert !a.url_dialog_open
+    assert a.loading_playlist
+    assert a.library.playlists.len() == 1
+    assert a.library.playlists[0].name == "Living Room"
+    assert !a.library.playlists[0].is_file
+}

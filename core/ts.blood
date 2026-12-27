@@ -1,0 +1,364 @@
+/// Pure MPEG-TS (ISO/IEC 13818-1) 188-byte packet scanner and live HLS (.m3u8 + .ts) segmenter.
+///
+/// AVFoundation natively plays HLS playlists whose segments are MPEG-TS files, so turning an
+/// arbitrary raw live MPEG-TS IPTV stream into AVPlayer-playable HLS only requires:
+/// 1. Syncing to 188-byte `0x47` packets across arbitrary network chunks
+/// 2. Caching the latest PAT (PID 0) and PMT packets and identifying the video PID
+/// 3. Cutting clean segments at keyframe / Random-Access-Indicator boundaries (with PTS timing)
+/// 4. Prepending PAT + PMT to each new segment and emitting a sliding-window live `.m3u8`.
+namespace bloodtv.core
+
+pub const TS_PACKET_SIZE: u64 = 188
+pub const TS_SYNC_BYTE: u8 = 0x47
+pub const PAT_PID: u16 = 0x0000
+
+/// Stream types from ISO/IEC 13818-1 PMT.
+pub const STREAM_TYPE_MPEG1_VIDEO: u8 = 0x01
+pub const STREAM_TYPE_MPEG2_VIDEO: u8 = 0x02
+pub const STREAM_TYPE_H264: u8 = 0x1B
+pub const STREAM_TYPE_HEVC: u8 = 0x24
+
+/// 90 kHz MPEG-TS PTS clock ticks per second.
+pub const PTS_CLOCK: u64 = 90_000
+/// 33-bit PTS wrap modulus (2^33).
+priv const PTS_MOD: u64 = 8_589_934_592
+
+@derive(Copy, Eq, Show)
+pub struct TsPacketInfo {
+    pub pid: u16
+    pub pusi: bool
+    pub has_af: bool
+    pub has_payload: bool
+    pub rai: bool
+    pub payload_offset: u64
+}
+
+/// Parses the 4-byte MPEG-TS header and optional adaptation field of a 188-byte packet.
+pub fn parse_ts_packet(pkt: [u8]) -> Option<TsPacketInfo> {
+    if pkt.len() < TS_PACKET_SIZE || pkt[0] != TS_SYNC_BYTE { return .None }
+    let pusi = (pkt[1] & 0x40) != 0
+    let pid: u16 = (((pkt[1] & 0x1F).to_u64() << 8) | pkt[2].to_u64()).to_u16()
+    let afc = (pkt[3] >> 4) & 0x03
+    let has_af = (afc & 0x02) != 0
+    let has_payload = (afc & 0x01) != 0
+
+    let offset: u64 = 4
+    let rai = false
+    if has_af {
+        let af_len = pkt[4].to_u64()
+        if af_len > 0 && 5 < TS_PACKET_SIZE {
+            rai = (pkt[5] & 0x40) != 0
+        }
+        offset = 5 + af_len
+        if offset > TS_PACKET_SIZE { offset = TS_PACKET_SIZE }
+    }
+    .Some(TsPacketInfo { pid, pusi, has_af, has_payload, rai, payload_offset: offset })
+}
+
+/// Extracts the first non-NIT PMT PID from a PAT packet (PID 0x0000, PUSI=1).
+pub fn parse_pat_pmt_pid(pkt: [u8], info: TsPacketInfo) -> Option<u16> {
+    if info.pid != PAT_PID || !info.pusi || !info.has_payload { return .None }
+    if info.payload_offset >= TS_PACKET_SIZE { return .None }
+    let ptr = pkt[info.payload_offset].to_u64()
+    let sec = info.payload_offset + 1 + ptr
+    if sec + 8 >= TS_PACKET_SIZE { return .None }
+    if pkt[sec] != 0x00 { return .None }
+    let sec_len = (((pkt[sec + 1] & 0x0F).to_u64() << 8) | pkt[sec + 2].to_u64())
+    let sec_end = std.num.min(sec + 3 + sec_len, TS_PACKET_SIZE)
+    if sec_end < 4 || sec + 8 >= sec_end - 4 { return .None }
+    let pos = sec + 8
+    while pos + 4 <= sec_end - 4 {
+        let prog = (pkt[pos].to_u64() << 8) | pkt[pos + 1].to_u64()
+        let pid = (((pkt[pos + 2] & 0x1F).to_u64() << 8) | pkt[pos + 3].to_u64()).to_u16()
+        if prog != 0 { return .Some(pid) }
+        pos += 4
+    }
+    .None
+}
+
+/// Extracts the first video elementary stream PID and stream_type from a PMT packet.
+pub fn parse_pmt_video_pid(pkt: [u8], info: TsPacketInfo) -> Option<(u16, u8)> {
+    if !info.pusi || !info.has_payload || info.payload_offset >= TS_PACKET_SIZE { return .None }
+    let ptr = pkt[info.payload_offset].to_u64()
+    let sec = info.payload_offset + 1 + ptr
+    if sec + 12 >= TS_PACKET_SIZE { return .None }
+    if pkt[sec] != 0x02 { return .None }
+    let sec_len = (((pkt[sec + 1] & 0x0F).to_u64() << 8) | pkt[sec + 2].to_u64())
+    let sec_end = std.num.min(sec + 3 + sec_len, TS_PACKET_SIZE)
+    if sec_end < 4 { return .None }
+    let prog_info_len = (((pkt[sec + 10] & 0x0F).to_u64() << 8) | pkt[sec + 11].to_u64())
+    let pos = sec + 12 + prog_info_len
+    let limit = sec_end - 4
+    while pos + 5 <= limit {
+        let stype = pkt[pos]
+        let epid = (((pkt[pos + 1] & 0x1F).to_u64() << 8) | pkt[pos + 2].to_u64()).to_u16()
+        let es_info_len = (((pkt[pos + 3] & 0x0F).to_u64() << 8) | pkt[pos + 4].to_u64())
+        if stype == STREAM_TYPE_H264 || stype == STREAM_TYPE_HEVC || stype == STREAM_TYPE_MPEG2_VIDEO || stype == STREAM_TYPE_MPEG1_VIDEO {
+            return .Some((epid, stype))
+        }
+        pos += 5 + es_info_len
+    }
+    .None
+}
+
+/// Extracts the 33-bit PTS (90 kHz ticks) from a PES header when PUSI is set.
+pub fn parse_pes_pts(pkt: [u8], info: TsPacketInfo) -> Option<u64> {
+    if !info.pusi || !info.has_payload { return .None }
+    let o = info.payload_offset
+    if o + 14 > TS_PACKET_SIZE { return .None }
+    if pkt[o] != 0x00 || pkt[o + 1] != 0x00 || pkt[o + 2] != 0x01 { return .None }
+    let flags = (pkt[o + 7] >> 6) & 0x03
+    if (flags & 0x02) == 0 { return .None }
+    let p0 = ((pkt[o + 9] >> 1) & 0x07).to_u64()
+    let p1 = pkt[o + 10].to_u64()
+    let p2 = ((pkt[o + 11] >> 1) & 0x7F).to_u64()
+    let p3 = pkt[o + 12].to_u64()
+    let p4 = ((pkt[o + 13] >> 1) & 0x7F).to_u64()
+    .Some((p0 << 30) | (p1 << 22) | (p2 << 15) | (p3 << 7) | p4)
+}
+
+/// Checks whether a video PES packet starts a keyframe (RAI flag or H.264/HEVC IDR/SPS NAL unit).
+pub fn is_video_keyframe(pkt: [u8], info: TsPacketInfo, codec: u8) -> bool {
+    if info.rai { return true }
+    if !info.pusi || !info.has_payload { return false }
+    let o = info.payload_offset
+    if o + 9 >= TS_PACKET_SIZE { return false }
+    if pkt[o] != 0x00 || pkt[o + 1] != 0x00 || pkt[o + 2] != 0x01 { return false }
+    let pes_hdr_len = pkt[o + 8].to_u64()
+    let es = o + 9 + pes_hdr_len
+    if es + 4 >= TS_PACKET_SIZE { return false }
+
+    // Scan Annex-B start codes (`00 00 01`) inside this first packet of the PES unit.
+    let i = es
+    while i + 3 < TS_PACKET_SIZE {
+        if pkt[i] == 0x00 && pkt[i + 1] == 0x00 && pkt[i + 2] == 0x01 {
+            let nal = pkt[i + 3]
+            if codec == STREAM_TYPE_H264 {
+                let ntype = nal & 0x1F
+                // 5 = IDR slice, 7 = SPS
+                if ntype == 5 || ntype == 7 { return true }
+            } else if codec == STREAM_TYPE_HEVC {
+                let ntype = (nal >> 1) & 0x3F
+                // 19/20 = IDR, 21 = CRA, 32 = VPS, 33 = SPS
+                if ntype == 19 || ntype == 20 || ntype == 21 || ntype == 32 || ntype == 33 { return true }
+            }
+            i += 3
+        } else {
+            i += 1
+        }
+    }
+    false
+}
+
+/// Computes forward difference in seconds between two 33-bit 90 kHz PTS timestamps.
+pub fn pts_delta_seconds(start: u64, end: u64) -> f64 {
+    let diff = if end >= start { end - start } else { (PTS_MOD - start) + end }
+    // Guard against huge discontinuities (> 60s jump)
+    if diff > PTS_CLOCK * 60 { return 0.0 }
+    diff.to_f64() / PTS_CLOCK.to_f64()
+}
+
+pub struct TsSegment {
+    pub seq: u64
+    pub duration: f64
+    pub data: Vec<u8>
+}
+
+pub struct TsSegmenter {
+    pub target_secs: f64 = 2.0
+    pub max_seg_bytes: u64 = 2_097_152
+    pub window_size: u64 = 6
+    pub next_seq: u64 = 1
+    pub pmt_pid: Option<u16> = .None
+    pub video_pid: Option<u16> = .None
+    pub video_codec: u8 = STREAM_TYPE_H264
+    pub pat_packet: Vec<u8> = []
+    pub pmt_packet: Vec<u8> = []
+    priv leftover: Vec<u8> = []
+    priv current: Vec<u8> = []
+    priv seg_start_pts: Option<u64> = .None
+    priv last_pts: Option<u64> = .None
+    pub segments: Vec<TsSegment> = []
+}
+
+pub fn TsSegmenter.new(target_secs: f64, window_size: u64) -> TsSegmenter {
+    TsSegmenter { target_secs, window_size }
+}
+
+/// Feeds an arbitrary chunk of raw MPEG-TS bytes from the network into the segmenter.
+/// Returns the number of newly completed HLS segments.
+pub fn TsSegmenter.push(mut s: TsSegmenter, chunk: [u8]) -> u64 {
+    let made: u64 = 0
+    for b in chunk { s.leftover.push(b) }
+
+    let pos: u64 = 0
+    let total = s.leftover.len()
+
+    while pos + TS_PACKET_SIZE <= total {
+        // Resync if needed
+        if s.leftover[pos] != TS_SYNC_BYTE {
+            pos += 1
+            continue
+        }
+        // If we have another packet ahead, verify sync stride
+        if pos + TS_PACKET_SIZE < total && s.leftover[pos + TS_PACKET_SIZE] != TS_SYNC_BYTE {
+            pos += 1
+            continue
+        }
+
+        let pkt = s.leftover.view_of()[pos..(pos + TS_PACKET_SIZE)]
+        if s.process_packet(pkt) { made += 1 }
+        pos += TS_PACKET_SIZE
+    }
+
+    if pos > 0 {
+        let rest: Vec<u8> = []
+        for i in pos..total { rest.push(s.leftover[i]) }
+        s.leftover = rest
+    }
+    made
+}
+
+/// Flushes any accumulated bytes as a final segment (useful for finite streams or tests).
+pub fn TsSegmenter.flush(mut s: TsSegmenter) -> bool {
+    if s.current.is_empty() { return false }
+    let dur = s.current_duration()
+    s.commit_segment(if dur > 0.2 { dur } else { s.target_secs })
+    true
+}
+
+priv fn TsSegmenter.process_packet(mut s: TsSegmenter, pkt: [u8]) -> bool {
+    let .Some(info) = parse_ts_packet(pkt) else { return false }
+    let cut = false
+
+    // Track PAT
+    if info.pid == PAT_PID {
+        if parse_pat_pmt_pid(pkt, info) is .Some(pmt) {
+            s.pmt_pid = .Some(pmt)
+            s.pat_packet = slice_to_vec(pkt)
+        }
+    }
+
+    // Track PMT
+    if s.pmt_pid is .Some(pmt) && info.pid == pmt {
+        if parse_pmt_video_pid(pkt, info) is .Some((vpid, codec)) {
+            s.video_pid = .Some(vpid)
+            s.video_codec = codec
+            s.pmt_packet = slice_to_vec(pkt)
+        }
+    }
+
+    // Track video PTS and keyframe cut points
+    let is_video = match s.video_pid { .Some(vpid) => info.pid == vpid, .None => false }
+    if is_video {
+        let pts = parse_pes_pts(pkt, info)
+        if pts is .Some(p) {
+            if s.seg_start_pts is .None { s.seg_start_pts = .Some(p) }
+            s.last_pts = .Some(p)
+        }
+        let elapsed = s.current_duration()
+        if elapsed >= s.target_secs && !s.current.is_empty() && is_video_keyframe(pkt, info, s.video_codec) {
+            s.commit_segment(elapsed)
+            s.seg_start_pts = pts
+            s.last_pts = pts
+            cut = true
+        }
+    } else if s.current.len() >= s.max_seg_bytes {
+        // Fallback cut if stream has no video PID or no RAI/IDR markers
+        let elapsed = s.current_duration()
+        s.commit_segment(if elapsed > 0.2 { elapsed } else { s.target_secs })
+        s.seg_start_pts = s.last_pts
+        cut = true
+    }
+
+    // Start new segment with PAT + PMT so AVPlayer can decode every segment independently
+    if s.current.is_empty() {
+        if !s.pat_packet.is_empty() && info.pid != PAT_PID {
+            append_bytes(mut s.current, s.pat_packet.view_of())
+        }
+        if !s.pmt_packet.is_empty() && !(s.pmt_pid is .Some(pmt) && info.pid == pmt) {
+            append_bytes(mut s.current, s.pmt_packet.view_of())
+        }
+    }
+
+    append_bytes(mut s.current, pkt)
+    cut
+}
+
+priv fn TsSegmenter.current_duration(s: TsSegmenter) -> f64 {
+    match (s.seg_start_pts, s.last_pts) {
+        (.Some(a), .Some(b)) => pts_delta_seconds(a, b)
+        _ => 0.0
+    }
+}
+
+priv fn TsSegmenter.commit_segment(mut s: TsSegmenter, dur: f64) {
+    let data = std.mem.take(mut s.current)
+    let seq = s.next_seq
+    s.next_seq += 1
+    s.segments.push(TsSegment { seq, duration: dur, data })
+    while s.segments.len() > s.window_size {
+        let _ = try s.segments.remove(0)
+    }
+}
+
+/// Looks up a buffered segment by its sequence number.
+pub fn TsSegmenter.get_segment(s: TsSegmenter, seq: u64) -> Option<Vec<u8>> {
+    for seg in s.segments {
+        if seg.seq == seq { return .Some(seg.data.clone()) }
+    }
+    .None
+}
+
+/// Generates a live HLS v3 `.m3u8` playlist for the currently buffered `.ts` segments.
+pub fn TsSegmenter.playlist(s: TsSegmenter) -> str {
+    if s.segments.is_empty() { return "" }
+    let max_dur: f64 = s.target_secs
+    for seg in s.segments {
+        if seg.duration > max_dur { max_dur = seg.duration }
+    }
+    let target = (max_dur + 0.999).to_u64()
+    if target < 1 { target = 1 }
+
+    let out = std.bytes.Bytes.new()
+    out.push_str("#EXTM3U\n")
+    out.push_str("#EXT-X-VERSION:3\n")
+    out.push_str("#EXT-X-TARGETDURATION:")
+    out.push_u64(target)
+    out.push_str("\n#EXT-X-MEDIA-SEQUENCE:")
+    out.push_u64(s.segments[0].seq)
+    out.push_str("\n")
+
+    for seg in s.segments {
+        out.push_str("#EXTINF:")
+        out.push_str(format_duration(seg.duration))
+        out.push_str(",\nseg-")
+        out.push_u64(seg.seq)
+        out.push_str(".ts\n")
+    }
+    out.to_str() ?? ""
+}
+
+priv fn format_duration(secs: f64) -> str {
+    let clamped = if secs < 0.1 { 0.1 } else { secs }
+    let millis = (clamped * 1000.0 + 0.5).to_u64()
+    let whole = millis / 1000
+    let frac = millis % 1000
+    let out = std.bytes.Bytes.new()
+    out.push_u64(whole)
+    out.push_byte('.')
+    if frac < 100 { out.push_byte('0') }
+    if frac < 10 { out.push_byte('0') }
+    out.push_u64(frac)
+    out.to_str() ?? "2.000"
+}
+
+priv fn slice_to_vec(xs: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for b in xs { out.push(b) }
+    out
+}
+
+priv fn append_bytes(mut dst: Vec<u8>, src: [u8]) {
+    for b in src { dst.push(b) }
+}

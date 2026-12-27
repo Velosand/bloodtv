@@ -1,0 +1,26 @@
+/// Native macOS NSOpenPanel for picking a local `.m3u` or `.m3u8` IPTV playlist file.
+namespace bloodtv.window
+
+@target(os: "macos")
+pub shareable extern service Panels {
+    @objc_class("NSOpenPanel") priv fn c_open() -> mackit.base.Ref
+    @objc("openPanel") priv fn open(c: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("setMessage:") priv fn set_message(panel: mackit.base.Ref, msg: mackit.base.Ref)
+    @objc("setPrompt:") priv fn set_prompt(panel: mackit.base.Ref, label: mackit.base.Ref)
+    @objc("runModal") priv fn run_modal(panel: mackit.base.Ref) -> i64
+    @objc("URL") priv fn chosen_url(panel: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("path") priv fn url_path(url: mackit.base.Ref) -> Option<mackit.base.Ref>
+}
+
+priv const MODAL_OK: i64 = 1
+
+/// Prompts the user to select a local M3U / M3U8 playlist file.
+pub fn ask_playlist_file() -> Option<str> needs { mackit.base.Cf, Panels } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let panel = Panels.open(Panels.c_open())?
+    Panels.set_message(panel, mackit.base.pooled("Choose an M3U or M3U8 IPTV playlist file"))
+    Panels.set_prompt(panel, mackit.base.pooled("Open Playlist"))
+    if Panels.run_modal(panel) != MODAL_OK { return .None }
+    Panels.url_path(Panels.chosen_url(panel)?)?.text()
+}

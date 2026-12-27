@@ -1,0 +1,8 @@
+/// Pure IPTV core: M3U/M3U8 parser, channel library & search, and MPEG-TS to live HLS segmenter.
+Package {
+    name: "bloodtv.core"
+    caps: []
+    deps: [
+        Dep { name: "fuzzy", source: .Blood }
+    ]
+}

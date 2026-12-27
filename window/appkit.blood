@@ -1,0 +1,42 @@
+/// Minimal AppKit window helpers for macOS.
+namespace bloodtv.window
+
+@repr(C) @derive(Copy, Eq, Show)
+pub struct Point {
+    pub x: f64
+    pub y: f64
+}
+
+@repr(C) @derive(Copy, Eq, Show)
+pub struct Size {
+    pub w: f64
+    pub h: f64
+}
+
+@repr(C) @derive(Copy, Eq, Show)
+pub struct Rect {
+    pub at: Point
+    pub size: Size
+}
+
+/// `NSWindowStyleMaskFullScreen`
+priv const FULLSCREEN_MASK: u64 = 1u64 << 14
+
+@target(os: "macos")
+pub shareable extern service AppKit {
+    fn window_of(host: u64) -> Option<mackit.base.Ref> = "blood_mac_nswindow"
+    @objc("bounds") fn bounds(view: mackit.base.Ref) -> Rect
+    @objc("styleMask") fn style_mask(window: mackit.base.Ref) -> u64
+    @objc("toggleFullScreen:") fn toggle_fullscreen(window: mackit.base.Ref, sender: Option<mackit.base.Ref>)
+}
+
+pub fn is_fullscreen(host: u64) -> bool needs { AppKit } {
+    let .Some(win) = AppKit.window_of(host) else { return false }
+    (AppKit.style_mask(win) & FULLSCREEN_MASK) != 0
+}
+
+pub fn toggle_fullscreen(host: u64) needs { AppKit } {
+    if AppKit.window_of(host) is .Some(win) {
+        AppKit.toggle_fullscreen(win, .None)
+    }
+}
