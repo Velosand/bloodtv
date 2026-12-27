@@ -90,14 +90,9 @@ Switch between M3U/M3U8 URLs and Xtream Codes API login (auto-loading Live TV, M
 
 ### macOS (Apple Silicon, macOS 15+)
 
-1. **[Download the latest `.dmg` from GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest)** (2.3 MB DMG / 1.9 MB ZIP).
+1. **[Download the latest `.dmg` from GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest)** (2.4 MB DMG / 1.9 MB ZIP).
 2. Open the disk image and drag **BloodTV.app** into **Applications**.
-3. Since this release is ad-hoc signed (not yet Apple-notarized), clear macOS Gatekeeper quarantine once before first launch:
-
-```sh
-xattr -cr /Applications/BloodTV.app
-open /Applications/BloodTV.app
-```
+3. Launch **BloodTV** directly — releases are Developer ID signed and Apple-notarized, so no Gatekeeper workaround is required.
 
 ### Android TV (64-bit `arm64-v8a`, Android 9+ / API 28+)
 
@@ -143,8 +138,13 @@ blood test
 # Run tests + LLVM PGO coverage gate (enforces >= 90% function coverage)
 ./scripts/coverage
 
-# Build & sign the standalone 2.1 MB macOS app bundle (build/BloodTV.app)
+# Build & sign the standalone 3.4 MB macOS app bundle (build/BloodTV.app)
 ./scripts/bundle
+
+# Or build a Developer ID signed & Apple-notarized .dmg + .zip release:
+# BLOODTV_CODESIGN_IDENTITY="Developer ID Application: ..." \
+# BLOODTV_NOTARY_PROFILE="YOUR_NOTARY_PROFILE" \
+#   ./scripts/bundle --dmg
 
 # Launch BloodTV
 open build/BloodTV.app
