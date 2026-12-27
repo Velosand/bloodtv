@@ -1,0 +1,111 @@
+/// Tests for BloodTV's C-ABI FFI bridge (`bloodtv.core_ffi`).
+namespace bloodtv.core_ffi
+
+test "core_ffi parses M3U, Xtream, XMLTV, fuzzy filter, and sample channels over C ABI" {
+    assert(version_str() == "0.4.0")
+
+    let sample = sample_channels_json()
+    let .Ok(sample_payload) = (try std.json.decode<PlaylistPayload>(sample)) else {
+        assert(false)
+        return
+    }
+    assert(sample_payload.channels.len() == 3)
+    assert(!sample_payload.groups.is_empty())
+
+    let m3u = "#EXTM3U url-tvg=\"https://epg.example/guide.xml.gz\"\n#EXTINF:-1 tvg-id=\"news.1\" group-title=\"News\",World News\nhttp://tv.example/live/1.ts\n"
+    let m3u_json = parse_m3u_json_str(m3u)
+    let .Ok(parsed) = (try std.json.decode<PlaylistPayload>(m3u_json)) else {
+        assert(false)
+        return
+    }
+    assert(parsed.epg_url == "https://epg.example/guide.xml.gz")
+    assert(parsed.channels.len() == 1)
+    assert(parsed.channels[0].name == "World News")
+
+    let xt_req = std.json.encode(XtreamRequest {
+        server: "http://xt.example:8080/"
+        username: "demo"
+        password: "secret"
+        live_cats_json: "[{\"category_id\":\"1\",\"category_name\":\"Sports\"}]"
+        live_streams_json: "[{\"stream_id\":10,\"name\":\"Arena HD\",\"category_id\":\"1\",\"epg_channel_id\":\"arena.hd\"}]"
+        vod_cats_json: "[{\"category_id\":\"2\",\"category_name\":\"Sci-Fi\"}]"
+        vod_streams_json: "[{\"stream_id\":99,\"name\":\"Dune\",\"category_id\":\"2\",\"container_extension\":\"mkv\"}]"
+    })
+    let .Ok(xt) = (try std.json.decode<PlaylistPayload>(parse_xtream_json_str(xt_req))) else {
+        assert(false)
+        return
+    }
+    assert(xt.epg_url == "http://xt.example:8080/xmltv.php?username=demo&password=secret")
+    assert(xt.channels.len() == 2)
+    assert(xt.channels[0].group == "Sports")
+    assert(xt.channels[1].is_vod)
+    // Invalid JSON returns empty payload safely
+    assert(parse_xtream_json_str("not-json").contains("\"channels\":[]"))
+
+    let filt_req = std.json.encode(FilterRequest {
+        channels: xt.channels.clone()
+        query: "arena"
+    })
+    let .Ok(idxs) = (try std.json.decode<Vec<u64>>(filter_channels_json_str(filt_req))) else {
+        assert(false)
+        return
+    }
+    assert(idxs.len() == 1 && idxs[0] == 0)
+
+    let vod_req = std.json.encode(FilterRequest {
+        channels: xt.channels.clone()
+        only_vod: true
+        query: "dune"
+    })
+    let .Ok(vidxs) = (try std.json.decode<Vec<u64>>(filter_channels_json_str(vod_req))) else {
+        assert(false)
+        return
+    }
+    assert(vidxs.len() == 1 && vidxs[0] == 1)
+    assert(filter_channels_json_str("{bad}") == "[]")
+
+    let xml = "<tv><programme start=\"20261227120000 +0000\" stop=\"20261227130000 +0000\" channel=\"news.1\"><title>Noon Report</title></programme></tv>"
+    let now_unix: i64 = 1798374600 // 2026-12-27 12:30:00 UTC
+    let epg_json = parse_xmltv_json_str(std.bytes.of_str(xml), "[\"news.1\",\"missing\"]", now_unix, 10_800)
+    let .Ok(epg) = (try std.json.decode<EpgResponse>(epg_json)) else {
+        assert(false)
+        return
+    }
+    assert(epg.total_programs == 1)
+    assert(epg.entries.len() == 1)
+    assert(epg.entries[0].channel_id == "news.1")
+    assert(epg.entries[0].window.len() == 1)
+
+    // Exercise C-ABI export entrypoints directly (alloc + free)
+    let len: u64 = 0
+    let p1 = bloodtv_version(mut len)
+    assert(!p1.is_null() && len == 5)
+    bloodtv_free(.Some(p1))
+    bloodtv_free(.None)
+
+    let p2 = bloodtv_sample_channels_json(mut len)
+    assert(!p2.is_null() && len > 20)
+    bloodtv_free(.Some(p2))
+
+    let p3 = bloodtv_parse_m3u_json(std.bytes.of_str(m3u), mut len)
+    assert(!p3.is_null() && len > 20)
+    bloodtv_free(.Some(p3))
+
+    let p4 = bloodtv_parse_xtream_json(std.bytes.of_str(xt_req), mut len)
+    assert(!p4.is_null() && len > 20)
+    bloodtv_free(.Some(p4))
+
+    let p5 = bloodtv_filter_channels_json(std.bytes.of_str(filt_req), mut len)
+    assert(!p5.is_null() && len > 0)
+    bloodtv_free(.Some(p5))
+
+    let p6 = bloodtv_parse_xmltv_json(std.bytes.of_str(xml), std.bytes.of_str("[\"news.1\"]"), now_unix, 0, mut len)
+    assert(!p6.is_null() && len > 20)
+    bloodtv_free(.Some(p6))
+
+    // Lossy UTF-8 fallback test
+    let bad_utf8: Vec<u8> = [0xFFu8, 0xFEu8, 65u8]
+    let p7 = bloodtv_parse_m3u_json(bad_utf8.view_of(), mut len)
+    assert(!p7.is_null())
+    bloodtv_free(.Some(p7))
+}

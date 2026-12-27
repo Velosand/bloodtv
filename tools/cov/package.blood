@@ -5,6 +5,7 @@ Package {
     deps: [
         Dep { name: "bloodtv", caps: [.Clock, .Env, .Fs, .Net, .Random, .Scheduler, .Stdio], allow_ffi: true }
         Dep { name: "bloodtv.core" }
+        Dep { name: "bloodtv.core_ffi", allow_ffi: true }
         Dep { name: "bloodtv.sources", caps: [.Clock], allow_ffi: true }
         Dep { name: "bloodtv.relay", caps: [.Clock, .Net, .Random, .Scheduler], allow_ffi: true }
         Dep { name: "bloodtv.player", allow_ffi: true }

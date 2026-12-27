@@ -2,20 +2,20 @@
 
 # BloodTV
 
-**A 3.4 MB native macOS IPTV player — zero Electron, zero FFmpeg, zero external dylibs.**
+**A 3.4 MB native macOS & 4.4 MB Android TV IPTV player — powered by a shared [Blood](https://github.com/anomalyco/blood) core.**
 
-Built in [Blood](https://github.com/anomalyco/blood) with Apple's native `AVFoundation`, `Metal`, and `NSURLSession`, plus a pure-Blood local MPEG-TS → Live HLS relay.
+Built in [Blood](https://github.com/anomalyco/blood) with native `AVFoundation` / `Metal` / `NSURLSession` on macOS, plus a shared `libbloodtv_core.so` (621 KB ARM64) powering the Android TV Compose + Media3 ExoPlayer APK.
 
 <p>
   <a href="https://github.com/isbkch/bloodtv/releases/latest"><img src="docs/images/download.svg" width="290" height="46" alt="Download BloodTV for macOS (Apple Silicon)"></a>
 </p>
 
 <p>
-  <a href="https://github.com/isbkch/bloodtv/releases/latest"><img src="docs/images/badges/release.svg" alt="release: v0.3.0"></a>
+  <a href="https://github.com/isbkch/bloodtv/releases/latest"><img src="docs/images/badges/release.svg" alt="release: v0.4.0"></a>
   <img src="docs/images/badges/platform.svg" alt="macOS: 15+ Apple Silicon">
   <img src="docs/images/badges/size.svg" alt="bundle: 3.4 MB">
   <img src="docs/images/badges/dylibs.svg" alt="external dylibs: 0">
-  <img src="docs/images/badges/coverage.svg" alt="coverage: 97.7%">
+  <img src="docs/images/badges/coverage.svg" alt="coverage: 97.8%">
   <a href="https://github.com/anomalyco/blood"><img src="docs/images/badges/blood.svg" alt="made in: Blood 0.0.25"></a>
   <a href="LICENSE"><img src="docs/images/badges/license.svg" alt="license: PolyForm NC 1.0"></a>
 </p>
@@ -86,13 +86,32 @@ Switch between M3U/M3U8 URLs and Xtream Codes API login (auto-loading Live TV, M
 
 ## Install (Prebuilt Binary)
 
-1. **[Download the latest `.dmg` from GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest)** (macOS 15+, Apple Silicon — 2.3 MB DMG / 1.9 MB ZIP).
+### macOS (Apple Silicon, macOS 15+)
+
+1. **[Download the latest `.dmg` from GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest)** (2.3 MB DMG / 1.9 MB ZIP).
 2. Open the disk image and drag **BloodTV.app** into **Applications**.
 3. Since this release is ad-hoc signed (not yet Apple-notarized), clear macOS Gatekeeper quarantine once before first launch:
 
 ```sh
 xattr -cr /Applications/BloodTV.app
 open /Applications/BloodTV.app
+```
+
+### Android TV (64-bit `arm64-v8a`, Android 9+ / API 28+)
+
+Compatible with **Nvidia Shield TV Pro**, **Google TV Streamer**, 64-bit Android TV boxes, and Android tablets/phones (includes `LEANBACK_LAUNCHER` banner, full D-Pad remote navigation, Media3 ExoPlayer native MPEG-TS/HLS/MKV playback, and the 621 KB Blood `libbloodtv_core.so` engine):
+
+1. **[Download `BloodTV-0.4.0-android-tv-arm64.apk` from GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest)** (4.4 MB).
+2. Sideload over ADB (or install via a TV file manager):
+
+```sh
+adb install -r BloodTV-0.4.0-android-tv-arm64.apk
+```
+
+To build the Android TV APK from source (requires Android SDK, NDK 27+, and JDK 21):
+
+```sh
+./scripts/build_android
 ```
 
 ---
@@ -170,11 +189,13 @@ To regenerate headless Metal GPU screenshots of the UI without opening a window:
 
 ## Architecture
 
-BloodTV is organized into 7 small, cleanly separated Blood packages:
+BloodTV is organized into 8 cleanly separated Blood packages plus the Android TV JNI shell:
 
 | Package | Responsibility |
 | :--- | :--- |
-| [`core/`](core/) | Pure logic (zero FFI): M3U/M3U8 parser, library/groups/favorites/fuzzy search, and 188-byte MPEG-TS → Live HLS segmenter |
+| [`core/`](core/) | Pure logic (zero FFI): M3U/M3U8 parser, Xtream Codes Live/VOD decoders, XMLTV EPG & gzip, fuzzy search, and 188-byte MPEG-TS → Live HLS segmenter |
+| [`core_ffi/`](core_ffi/) | Stateless C-ABI shared library (`libbloodtv_core.so`, 621 KB stripped ARM64) cross-compiled with `blood build --emit cdylib --target aarch64-linux-android` |
+| [`android/`](android/) | Android TV APK (Jetpack Compose 10-foot D-Pad UI + Media3 ExoPlayer + thin C JNI bridge to `libbloodtv_core.so`) |
 | [`sources/`](sources/) | macOS `NSURLSession` networking (one-shot HTTP GET + live chunked streaming with custom headers) |
 | [`relay/`](relay/) | Localhost-only secret-token HTTP server serving live segmented `.m3u8`/`.ts` and proxied HLS playlists |
 | [`player/`](player/) | Native macOS `AVFoundation` (`AVPlayer`, `AVPlayerItem`, display sleep prevention) |
@@ -186,17 +207,17 @@ BloodTV is organized into 7 small, cleanly separated Blood packages:
 
 ## Testing & Coverage
 
-BloodTV ships with **25 unit and loopback integration tests** across every package (`core`, `sources`, `relay`, `player`, `window`, `app`) plus an LLVM PGO-instrumented coverage gate ([`scripts/coverage`](scripts/coverage)) that enforces **≥ 90% function coverage**:
+BloodTV ships with **26 unit and loopback integration tests** across every package (`core`, `core_ffi`, `sources`, `relay`, `player`, `window`, `app`) plus an LLVM PGO-instrumented coverage gate ([`scripts/coverage`](scripts/coverage)) that enforces **≥ 90% function coverage**:
 
 | Package | Function Coverage | What's Tested |
 | :--- | :---: | :--- |
 | `bloodtv` (`app/`) | **98.1%** (52/53) | All `Msg` transitions, Xtream dialog, 2D TV Guide, pagination, Audio/CC cycling, EPG Now/Next, logo cache, PiP, OSD auto-hide, headless Metal UI, full scripted `run_gui_with` loop |
-| `bloodtv.core` | **100.0%** (35/35) | M3U/M3U8 & `url-tvg` parser, Xtream Codes Live/VOD decoders, XMLTV EPG & `.xml.gz` gunzip, TV Guide windowing, favorites/recents/fuzzy search, 188-byte MPEG-TS → live HLS segmenter |
+| `bloodtv.core` + `core_ffi` | **100.0%** (41/41) | M3U/M3U8 & `url-tvg` parser, Xtream Codes Live/VOD decoders, XMLTV EPG & `.xml.gz` gunzip, TV Guide windowing, favorites/recents/fuzzy search, 188-byte MPEG-TS → live HLS segmenter, C-ABI JSON bridge |
 | `bloodtv.relay` | **100.0%** (14/14) | 4-worker concurrent localhost HTTP server (`live.m3u8`, `seg-N.ts`, `HEAD`, `400`/`404`/`405`), live TS upstream pump, HLS header proxy |
 | `bloodtv.player` | **100.0%** (13/13) | `CMTime`/`Moment` math, `AVPlayer` open/play/pause/volume/mute/tend/state/idempotent close, `AVMediaSelectionGroup` audio & subtitle track API |
 | `bloodtv.sources` | **100.0%** (8/8) | Real loopback `NSURLSession` one-shot GET & live chunked streaming (`200`, `404`, `503`, `TooLarge`, `Cancelled`, `BadUrl`) |
 | `bloodtv.window` | **80.0%** (8/10) | `AVPlayerLayer` attachment on hidden `NSWindow`, fullscreen check/toggle, `MPRemoteCommandCenter` & `MPNowPlayingInfoCenter` |
-| **Total** | **97.7%** (130/133) | Enforced via `./scripts/coverage` (`blood build --pgo=generate` + `llvm-profdata`) |
+| **Total** | **97.8%** (136/139) | Enforced via `./scripts/coverage` (`blood build --pgo=generate` + `llvm-profdata`) |
 
 ---
 

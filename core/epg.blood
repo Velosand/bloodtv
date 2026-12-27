@@ -1,7 +1,7 @@
 /// Pure XMLTV EPG parser (supporting plain `.xml` and gzipped `.xml.gz`) and Now/Next schedule index.
 namespace bloodtv.core
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct Program {
     pub channel_id: str
     pub start: i64
@@ -10,7 +10,7 @@ pub struct Program {
     pub desc: str = ""
 }
 
-@derive(Eq, Show)
+@derive(Eq, Show, std.Json)
 pub struct NowNext {
     pub now: Option<Program> = .None
     pub next: Option<Program> = .None

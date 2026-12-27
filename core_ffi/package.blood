@@ -1,0 +1,11 @@
+/// C-ABI shared library (`libbloodtv_core.so`) exposing BloodTV's pure IPTV engine for Android TV & external hosts.
+Package {
+    name: "bloodtv.core_ffi"
+    caps: []
+    deps: [
+        Dep { name: "bloodtv.core" }
+    ]
+    ffi: Ffi {
+        symbols: ["malloc", "free", "memcpy", "bloodtv_*"]
+    }
+}

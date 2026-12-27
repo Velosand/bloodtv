@@ -15,6 +15,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         mackit.base.Runtime,
     } {
         run_core_suite()
+        run_core_ffi_suite()
         run_sources_suite()
         run_relay_suite()
         run_player_suite()
@@ -537,4 +538,37 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
         .Tick
     ]
     let _ = bloodtv.run_gui_with(.Some(m3u_file), move script, .Some(cov_support))
+}
+
+
+priv fn run_core_ffi_suite() {
+    assert bloodtv.core_ffi.version_str() == "0.4.0"
+    let _ = bloodtv.core_ffi.sample_channels_json()
+    let m3u = "#EXTM3U url-tvg=\"https://epg.example/guide.xml\"\n#EXTINF:-1 tvg-id=\"ch1\" group-title=\"News\",Channel 1\nhttp://tv.example/1.ts\n"
+    let _ = bloodtv.core_ffi.parse_m3u_json_str(m3u)
+    let xt = std.json.encode(bloodtv.core_ffi.XtreamRequest {
+        server: "http://xt.example:8080"
+        username: "u"
+        password: "p"
+        live_cats_json: "[{\"category_id\":\"1\",\"category_name\":\"Live\"}]"
+        live_streams_json: "[{\"stream_id\":1,\"name\":\"One\",\"category_id\":\"1\"}]"
+        vod_cats_json: "[{\"category_id\":\"2\",\"category_name\":\"Movies\"}]"
+        vod_streams_json: "[{\"stream_id\":2,\"name\":\"Film\",\"category_id\":\"2\",\"container_extension\":\"mp4\"}]"
+    })
+    let _ = bloodtv.core_ffi.parse_xtream_json_str(xt)
+    let _ = bloodtv.core_ffi.parse_xtream_json_str("bad")
+    let f1 = std.json.encode(bloodtv.core_ffi.FilterRequest {
+        channels: bloodtv.core.sample_channels()
+        query: "bunny"
+    })
+    let _ = bloodtv.core_ffi.filter_channels_json_str(f1)
+    let f2 = std.json.encode(bloodtv.core_ffi.FilterRequest {
+        channels: bloodtv.core.sample_channels()
+        only_vod: true
+        query: ""
+    })
+    let _ = bloodtv.core_ffi.filter_channels_json_str(f2)
+    let _ = bloodtv.core_ffi.filter_channels_json_str("bad")
+    let xml = "<tv><programme start=\"20261227120000 +0000\" stop=\"20261227130000 +0000\" channel=\"ch1\"><title>Show</title></programme></tv>"
+    let _ = bloodtv.core_ffi.parse_xmltv_json_str(std.bytes.of_str(xml), "[\"ch1\"]", 1798374600, 10_800)
 }

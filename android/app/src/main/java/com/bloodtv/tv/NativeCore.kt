@@ -1,0 +1,257 @@
+package com.bloodtv.tv
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.nio.charset.StandardCharsets
+
+data class Channel(
+    val id: String = "",
+    val name: String,
+    val url: String,
+    val group: String = "All Channels",
+    val logo: String = "",
+    val tvgName: String = "",
+    val userAgent: String = "",
+    val referrer: String = "",
+    val duration: Long = -1L,
+    val isVod: Boolean = false,
+) {
+    fun epgKey(): String = id.ifBlank { tvgName }.trim().lowercase()
+}
+
+data class GroupCount(
+    val name: String,
+    val count: Int,
+)
+
+data class PlaylistPayload(
+    val epgUrl: String = "",
+    val channels: List<Channel> = emptyList(),
+    val groups: List<GroupCount> = emptyList(),
+)
+
+data class Program(
+    val channelId: String,
+    val start: Long,
+    val stop: Long,
+    val title: String,
+    val desc: String = "",
+)
+
+data class NowNext(
+    val now: Program? = null,
+    val next: Program? = null,
+    val progress: Float = 0f,
+)
+
+data class EpgEntry(
+    val channelId: String,
+    val nowNext: NowNext,
+    val window: List<Program> = emptyList(),
+)
+
+data class EpgResponse(
+    val totalPrograms: Int = 0,
+    val entries: Map<String, EpgEntry> = emptyMap(),
+)
+
+data class SavedSource(
+    val name: String,
+    val location: String,
+    val isXtream: Boolean = false,
+    val username: String = "",
+    val password: String = "",
+)
+
+/**
+ * JNI bridge to BloodTV's native `libbloodtv_core.so` compiled from Blood (`core_ffi/`).
+ * All M3U, Xtream Codes, XMLTV/gzip EPG, and fuzzy search logic executes in Blood.
+ */
+object NativeCore {
+    init {
+        System.loadLibrary("bloodtv_core")
+        System.loadLibrary("bloodtv_jni")
+    }
+
+    @JvmStatic
+    private external fun nativeVersion(): String
+
+    @JvmStatic
+    private external fun nativeSampleChannelsJson(): String
+
+    @JvmStatic
+    private external fun nativeParseM3uJson(rawBytes: ByteArray): String
+
+    @JvmStatic
+    private external fun nativeParseXtreamJson(reqJson: ByteArray): String
+
+    @JvmStatic
+    private external fun nativeFilterChannelsJson(reqJson: ByteArray): String
+
+    @JvmStatic
+    private external fun nativeParseXmltvJson(
+        xmlBytes: ByteArray,
+        channelIdsJson: ByteArray,
+        nowUnix: Long,
+        windowSecs: Long,
+    ): String
+
+    fun version(): String = nativeVersion()
+
+    fun sampleChannels(): PlaylistPayload = decodePlaylistPayload(nativeSampleChannelsJson())
+
+    fun parseM3u(rawBytes: ByteArray): PlaylistPayload =
+        decodePlaylistPayload(nativeParseM3uJson(rawBytes))
+
+    fun parseXtream(
+        server: String,
+        username: String,
+        password: String,
+        liveCatsJson: String,
+        liveStreamsJson: String,
+        vodCatsJson: String,
+        vodStreamsJson: String,
+    ): PlaylistPayload {
+        val req = JSONObject().apply {
+            put("server", server)
+            put("username", username)
+            put("password", password)
+            put("live_cats_json", liveCatsJson)
+            put("live_streams_json", liveStreamsJson)
+            put("vod_cats_json", vodCatsJson)
+            put("vod_streams_json", vodStreamsJson)
+        }
+        val json = nativeParseXtreamJson(req.toString().toByteArray(StandardCharsets.UTF_8))
+        return decodePlaylistPayload(json)
+    }
+
+    fun filterChannels(
+        channels: List<Channel>,
+        group: String,
+        onlyFavorites: Boolean,
+        onlyVod: Boolean,
+        favorites: Set<String>,
+        query: String,
+    ): List<Int> {
+        val chArr = JSONArray()
+        for (c in channels) {
+            chArr.put(JSONObject().apply {
+                put("id", c.id)
+                put("name", c.name)
+                put("url", c.url)
+                put("group", c.group)
+                put("logo", c.logo)
+                put("tvg_name", c.tvgName)
+                put("user_agent", c.userAgent)
+                put("referrer", c.referrer)
+                put("duration", c.duration)
+                put("is_vod", c.isVod)
+            })
+        }
+        val favArr = JSONArray()
+        for (f in favorites) favArr.put(f)
+
+        val req = JSONObject().apply {
+            put("channels", chArr)
+            put("group", group)
+            put("only_favorites", onlyFavorites)
+            put("only_vod", onlyVod)
+            put("favorites", favArr)
+            put("query", query)
+        }
+        val raw = nativeFilterChannelsJson(req.toString().toByteArray(StandardCharsets.UTF_8))
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        return buildList(arr.length()) {
+            for (i in 0 until arr.length()) add(arr.optInt(i))
+        }
+    }
+
+    fun parseXmltv(
+        xmlBytes: ByteArray,
+        channelIds: List<String>,
+        nowUnix: Long,
+        windowSecs: Long = 10_800L,
+    ): EpgResponse {
+        val idsArr = JSONArray()
+        for (id in channelIds) idsArr.put(id)
+        val raw = nativeParseXmltvJson(
+            xmlBytes,
+            idsArr.toString().toByteArray(StandardCharsets.UTF_8),
+            nowUnix,
+            windowSecs,
+        )
+        return decodeEpgResponse(raw)
+    }
+
+    private fun decodePlaylistPayload(json: String): PlaylistPayload {
+        val obj = runCatching { JSONObject(json) }.getOrNull() ?: return PlaylistPayload()
+        val epgUrl = obj.optString("epg_url", "")
+        val chArr = obj.optJSONArray("channels") ?: JSONArray()
+        val channels = buildList(chArr.length()) {
+            for (i in 0 until chArr.length()) {
+                val c = chArr.optJSONObject(i) ?: continue
+                add(
+                    Channel(
+                        id = c.optString("id", ""),
+                        name = c.optString("name", ""),
+                        url = c.optString("url", ""),
+                        group = c.optString("group", "All Channels"),
+                        logo = c.optString("logo", ""),
+                        tvgName = c.optString("tvg_name", ""),
+                        userAgent = c.optString("user_agent", ""),
+                        referrer = c.optString("referrer", ""),
+                        duration = c.optLong("duration", -1L),
+                        isVod = c.optBoolean("is_vod", false),
+                    )
+                )
+            }
+        }
+        val gArr = obj.optJSONArray("groups") ?: JSONArray()
+        val groups = buildList(gArr.length()) {
+            for (i in 0 until gArr.length()) {
+                val g = gArr.optJSONObject(i) ?: continue
+                add(GroupCount(name = g.optString("name", ""), count = g.optInt("count", 0)))
+            }
+        }
+        return PlaylistPayload(epgUrl = epgUrl, channels = channels, groups = groups)
+    }
+
+    private fun decodeProgram(obj: JSONObject?): Program? {
+        if (obj == null) return null
+        val title = obj.optString("title", "")
+        if (title.isEmpty()) return null
+        return Program(
+            channelId = obj.optString("channel_id", ""),
+            start = obj.optLong("start", 0L),
+            stop = obj.optLong("stop", 0L),
+            title = title,
+            desc = obj.optString("desc", ""),
+        )
+    }
+
+    private fun decodeEpgResponse(json: String): EpgResponse {
+        val obj = runCatching { JSONObject(json) }.getOrNull() ?: return EpgResponse()
+        val total = obj.optInt("total_programs", 0)
+        val arr = obj.optJSONArray("entries") ?: JSONArray()
+        val map = LinkedHashMap<String, EpgEntry>(arr.length())
+        for (i in 0 until arr.length()) {
+            val e = arr.optJSONObject(i) ?: continue
+            val cid = e.optString("channel_id", "").trim().lowercase()
+            if (cid.isEmpty()) continue
+            val nnObj = e.optJSONObject("now_next")
+            val nowNext = NowNext(
+                now = decodeProgram(nnObj?.optJSONObject("now")),
+                next = decodeProgram(nnObj?.optJSONObject("next")),
+                progress = nnObj?.optDouble("progress", 0.0)?.toFloat() ?: 0f,
+            )
+            val wArr = e.optJSONArray("window") ?: JSONArray()
+            val window = buildList(wArr.length()) {
+                for (j in 0 until wArr.length()) {
+                    decodeProgram(wArr.optJSONObject(j))?.let { add(it) }
+                }
+            }
+            map[cid] = EpgEntry(channelId = cid, nowNext = nowNext, window = window)
+        }
+        return EpgResponse(totalPrograms = total, entries = map)
+    }
+}

@@ -1,0 +1,225 @@
+/// Stateless C-ABI bindings over `bloodtv.core` for Android TV (JNI) and other native hosts.
+/// All returned strings are NUL-terminated UTF-8 heap buffers allocated via `malloc`;
+/// callers must release them with `bloodtv_free`.
+namespace bloodtv.core_ffi
+
+extern service CMem {
+    fn malloc(n: u64) -> Option<std.ffi.MutPtr<u8>> = "malloc"
+    fn free(p: std.ffi.MutPtr<u8>) = "free"
+    fn memcpy(dst: std.ffi.MutPtr<u8>, @ptr src: [u8], n: u64) -> std.ffi.MutPtr<u8> = "memcpy"
+}
+
+@derive(Eq, Show, std.Json)
+pub struct PlaylistPayload {
+    pub epg_url: str = ""
+    pub channels: Vec<bloodtv.core.Channel> = []
+    pub groups: Vec<bloodtv.core.GroupCount> = []
+}
+
+@derive(Eq, Show, std.Json)
+pub struct XtreamRequest {
+    pub server: str = ""
+    pub username: str = ""
+    pub password: str = ""
+    pub live_cats_json: str = ""
+    pub live_streams_json: str = ""
+    pub vod_cats_json: str = ""
+    pub vod_streams_json: str = ""
+}
+
+@derive(Eq, Show, std.Json)
+pub struct FilterRequest {
+    pub channels: Vec<bloodtv.core.Channel> = []
+    pub group: str = ""
+    pub only_favorites: bool = false
+    pub only_vod: bool = false
+    pub favorites: Vec<str> = []
+    pub query: str = ""
+}
+
+@derive(Eq, Show, std.Json)
+pub struct EpgEntry {
+    pub channel_id: str
+    pub now_next: bloodtv.core.NowNext
+    pub window: Vec<bloodtv.core.Program> = []
+}
+
+@derive(Eq, Show, std.Json)
+pub struct EpgResponse {
+    pub total_programs: u64 = 0
+    pub entries: Vec<EpgEntry> = []
+}
+
+// Pure Blood helpers (directly unit-tested and covered by LLVM PGO).
+
+pub fn version_str() -> str { "0.4.0" }
+
+pub fn sample_channels_json() -> str {
+    let channels = bloodtv.core.sample_channels()
+    let groups = bloodtv.core.group_counts(channels.view_of())
+    let payload = PlaylistPayload { epg_url: "", channels, groups }
+    std.json.encode(payload)
+}
+
+pub fn parse_m3u_json_str(raw: str) -> str {
+    let epg_url = match bloodtv.core.parse_m3u_epg_url(raw) {
+        .Some(u) => u
+        .None => ""
+    }
+    let channels = bloodtv.core.parse_m3u(raw)
+    let groups = bloodtv.core.group_counts(channels.view_of())
+    let payload = PlaylistPayload { epg_url, channels, groups }
+    std.json.encode(payload)
+}
+
+pub fn parse_xtream_json_str(req_json: str) -> str {
+    let .Ok(req) = (try std.json.decode<XtreamRequest>(req_json)) else {
+        return std.json.encode(PlaylistPayload {})
+    }
+    let cfg = bloodtv.core.XtreamConfig {
+        server: req.server
+        username: req.username
+        password: req.password
+    }
+    let live_cats = bloodtv.core.parse_xtream_categories(req.live_cats_json)
+    let channels = bloodtv.core.parse_xtream_live(cfg, req.live_streams_json, live_cats)
+    if !req.vod_streams_json.trim().is_empty() {
+        let vod_cats = bloodtv.core.parse_xtream_categories(req.vod_cats_json)
+        let vods = bloodtv.core.parse_xtream_vod(cfg, req.vod_streams_json, vod_cats)
+        for v in vods { channels.push(v.clone()) }
+    }
+    let groups = bloodtv.core.group_counts(channels.view_of())
+    let payload = PlaylistPayload {
+        epg_url: cfg.epg_url()
+        channels
+        groups
+    }
+    std.json.encode(payload)
+}
+
+pub fn filter_channels_json_str(req_json: str) -> str {
+    let .Ok(req) = (try std.json.decode<FilterRequest>(req_json)) else {
+        return "[]"
+    }
+    let idxs = if req.only_vod {
+        bloodtv.core.filter_vod_channels(req.channels.view_of(), req.query)
+    } else {
+        bloodtv.core.filter_channels(
+            req.channels.view_of(),
+            req.group,
+            req.only_favorites,
+            req.favorites.view_of(),
+            req.query,
+        )
+    }
+    std.json.encode(idxs)
+}
+
+pub fn parse_xmltv_json_str(xml_bytes: [u8], channel_ids_json: str, now_unix: i64, window_secs: i64) -> str {
+    let epg = bloodtv.core.parse_xmltv(xml_bytes)
+    let ids: Vec<str> = match (try std.json.decode<Vec<str>>(channel_ids_json)) {
+        .Ok(v) => v
+        .Err(_) => []
+    }
+    let span = if window_secs > 0 { window_secs } else { 10_800 }
+    let win_start = now_unix - (now_unix % 1800)
+    let win_end = win_start + span
+    let entries: Vec<EpgEntry> = []
+    for cid in ids {
+        let nn = epg.now_next(cid, now_unix)
+        let win = epg.programs_in_window(cid, win_start, win_end)
+        if nn.now is .Some(_) || nn.next is .Some(_) || !win.is_empty() {
+            entries.push(EpgEntry { channel_id: cid.clone(), now_next: nn, window: win })
+        }
+    }
+    std.json.encode(EpgResponse { total_programs: epg.total_programs, entries })
+}
+
+priv fn bytes_to_str(raw: [u8]) -> str {
+    match (try std.bytes.to_str(raw)) {
+        .Ok(s) => s.clone()
+        .Err(_) => {
+            // Lossy UTF-8 fallback: keep ASCII/valid bytes so malformed playlists never crash.
+            let out: Vec<u8> = []
+            for b in raw {
+                if b < 128u8 { out.push(b) } else { out.push(63u8) }
+            }
+            match (try std.bytes.to_str(out.view_of())) {
+                .Ok(s) => s.clone()
+                .Err(_) => ""
+            }
+        }
+    }
+}
+
+priv fn alloc_c_string(s: str, mut out_len: u64) -> std.ffi.MutPtr<u8> needs { CMem, std.Unsafe } {
+    let bytes = std.bytes.of_str(s)
+    let n = bytes.len()
+    let .Some(ptr) = CMem.malloc(n + 1) else {
+        out_len = 0
+        return std.ffi.MutPtr.null<u8>()
+    }
+    if n > 0 {
+        let _ = CMem.memcpy(ptr, bytes, n)
+    }
+    ptr.write_at(n, 0u8)
+    out_len = n
+    ptr
+}
+
+// C-ABI Exports (emitted into `libbloodtv_core.so` + `bloodtv_core.h`).
+
+@export("bloodtv_free")
+pub fn bloodtv_free(ptr: Option<std.ffi.MutPtr<u8>>) {
+    if ptr is .Some(p) {
+        if !p.is_null() {
+            provide { CMem } {
+                CMem.free(p)
+            }
+        }
+    }
+}
+
+@export("bloodtv_version")
+pub fn bloodtv_version(mut out_len: u64) -> std.ffi.MutPtr<u8> {
+    provide { CMem } { provide { std.Unsafe } { alloc_c_string(version_str(), mut out_len) } }
+}
+
+@export("bloodtv_sample_channels_json")
+pub fn bloodtv_sample_channels_json(mut out_len: u64) -> std.ffi.MutPtr<u8> {
+    provide { CMem } { provide { std.Unsafe } { alloc_c_string(sample_channels_json(), mut out_len) } }
+}
+
+@export("bloodtv_parse_m3u_json")
+pub fn bloodtv_parse_m3u_json(raw: [u8], mut out_len: u64) -> std.ffi.MutPtr<u8> {
+    let text = bytes_to_str(raw)
+    provide { CMem } { provide { std.Unsafe } { alloc_c_string(parse_m3u_json_str(text), mut out_len) } }
+}
+
+@export("bloodtv_parse_xtream_json")
+pub fn bloodtv_parse_xtream_json(req_json: [u8], mut out_len: u64) -> std.ffi.MutPtr<u8> {
+    let text = bytes_to_str(req_json)
+    provide { CMem } { provide { std.Unsafe } { alloc_c_string(parse_xtream_json_str(text), mut out_len) } }
+}
+
+@export("bloodtv_filter_channels_json")
+pub fn bloodtv_filter_channels_json(req_json: [u8], mut out_len: u64) -> std.ffi.MutPtr<u8> {
+    let text = bytes_to_str(req_json)
+    provide { CMem } { provide { std.Unsafe } { alloc_c_string(filter_channels_json_str(text), mut out_len) } }
+}
+
+@export("bloodtv_parse_xmltv_json")
+pub fn bloodtv_parse_xmltv_json(
+    xml_bytes: [u8],
+    channel_ids_json: [u8],
+    now_unix: i64,
+    window_secs: i64,
+    mut out_len: u64,
+) -> std.ffi.MutPtr<u8> {
+    let ids_text = bytes_to_str(channel_ids_json)
+    provide { CMem } {
+        provide { std.Unsafe } {
+            alloc_c_string(parse_xmltv_json_str(xml_bytes, ids_text, now_unix, window_secs), mut out_len)
+        }
+    }
+}
