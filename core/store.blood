@@ -14,6 +14,7 @@ pub struct Library {
     pub favorites: Vec<str> = []
     pub recents: Vec<str> = []
     pub active_playlist: u64 = 0
+    pub epg_url: str = ""
     pub volume: f32 = 1.0
     pub muted: bool = false
 }

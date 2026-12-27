@@ -1,0 +1,61 @@
+/// Channel logo (`tvg-logo`) decoder and on-disk cache helpers.
+namespace bloodtv
+
+pub struct DecodedLogo {
+    pub url: str
+    pub width: u64
+    pub height: u64
+    pub rgba: Vec<u8>
+}
+
+/// Stable 64-bit FNV-1a hex filename key for caching a logo URL on disk.
+pub fn logo_cache_key(url: str) -> str {
+    let h: u64 = 14695981039346656037
+    for b in std.bytes.of_str(url) {
+        h = (h ^ b.to_u64())
+        h = fnv_mul(h)
+    }
+    let out = std.bytes.Bytes.with_capacity(16)
+    out.push_hex(h, 16, .Lower)
+    out.to_str() ?? "logo"
+}
+
+@overflow(wrap)
+priv fn fnv_mul(h: u64) -> u64 {
+    h * 1099511628211
+}
+
+/// Decodes PNG/JPEG/WebP/GIF logo bytes into RGBA8 pixels using Blood's `image` package.
+pub fn decode_logo_bytes(url: str, raw: [u8]) -> Option<DecodedLogo> {
+    if raw.is_empty() { return .None }
+    let caps = image.Caps { max_pixels: 2_097_152, max_chunks: 1024 }
+    let img = (try image.decode(raw, caps)).ok()?
+    if img.w == 0 || img.h == 0 || img.pixels.is_empty() { return .None }
+    .Some(DecodedLogo {
+        url: url.clone()
+        width: img.w.to_u64()
+        height: img.h.to_u64()
+        rgba: img.pixels
+    })
+}
+
+/// Generates a crisp 40x28 RGBA8 gradient badge with a subtle center bar for headless previews.
+pub fn demo_logo_rgba(seed_rgb: u32) -> Vec<u8> {
+    let w: u64 = 40
+    let h: u64 = 28
+    let r0 = ((seed_rgb >> 16) & 0xFF).to_u8()
+    let g0 = ((seed_rgb >> 8) & 0xFF).to_u8()
+    let b0 = (seed_rgb & 0xFF).to_u8()
+    let out: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for y in 0..h {
+        for x in 0..w {
+            let accent = y >= 10 && y <= 17 && x >= 8 && x <= 31
+            if accent {
+                out.push(244); out.push(244); out.push(246); out.push(230)
+            } else {
+                out.push(r0); out.push(g0); out.push(b0); out.push(255)
+            }
+        }
+    }
+    out
+}

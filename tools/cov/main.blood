@@ -10,6 +10,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         bloodtv.window.AppKit,
         bloodtv.window.Layers,
         bloodtv.window.Panels,
+        bloodtv.window.MediaDeck,
         mackit.base.Cf,
         mackit.base.Runtime,
     } {
@@ -136,6 +137,17 @@ priv fn run_core_suite() {
     let batch: Vec<u8> = []
     for _ in 0..4u64 { for b in audio { batch.push(b) } }
     assert seg2.push(batch.view_of()) >= 1
+
+    // EPG & url-tvg tests
+    assert bloodtv.core.parse_m3u_epg_url("#EXTM3U url-tvg=\"https://epg/a.xml\"\n") == .Some("https://epg/a.xml")
+    assert bloodtv.core.parse_m3u_epg_url("#EXTM3U\n") is .None
+    let epg_xml = "<tv><programme start=\"20261227160000 +0000\" stop=\"20261227170000 +0000\" channel=\"c1\"><title>News</title><desc>Live</desc></programme><programme start=\"20261227170000 +0000\" stop=\"20261227180000 +0000\" channel=\"c1\"><title>Sports</title></programme></tv>"
+    let epg = bloodtv.core.parse_xmltv(std.bytes.of_str(epg_xml))
+    if bloodtv.core.parse_xmltv_time("20261227163000 +0000") is .Some(mid) {
+        let _ = epg.now_next("c1", mid)
+        let _ = epg.now_next("missing", mid)
+    }
+    let _ = bloodtv.core.gunzip_if_needed([0x1F, 0x8B, 0x00])
 }
 
 priv fn serve_once(fd: std.os.Fd, resp: str) needs { std.sys.Net } {
@@ -357,10 +369,17 @@ priv fn run_player_suite() needs { bloodtv.player.Av, mackit.base.Cf } {
     }
 }
 
-priv fn run_window_suite() needs { ui.WindowHost, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.Layers, mackit.base.Cf, mackit.base.Runtime } {
+priv fn run_window_suite() needs { ui.WindowHost, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.Layers, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
     assert !bloodtv.window.is_fullscreen(0)
     bloodtv.window.toggle_fullscreen(0)
     assert bloodtv.window.Plane.open(0, mackit.base.ref_at(1)) is .None
+
+    let mk = bloodtv.window.MediaKeys.open()
+    let _ = mk.poll()
+    bloodtv.window.set_now_playing("Sky F1", "Race", true)
+    bloodtv.window.set_now_playing("", "", false)
+    bloodtv.window.hide_cursor_until_move()
+    mk.close()
 
     // Open a hidden native NSWindow so Plane.open / find_metal_view / Plane.is_ready / Plane.close execute for real.
     if move bloodtv.player.MacPlayer.open("http://127.0.0.1:9/live.m3u8", 0.0, true) is .Some(p) {
@@ -410,7 +429,19 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
     a.hear(.PlayVisible(0))
     a.watching = .Some(bloodtv.Watching { channel: a.channels[0].clone(), visible_index: 0, play_url: a.channels[0].url.clone(), route_badge: "HLS Direct" })
     a.plane_attached = true
-    assert a.is_watching() && a.is_clear()
+    assert a.is_watching() && a.is_clear_main()
+    a.hear(.ToggleFloat)
+    assert a.is_clear_float()
+    a.hear(.ToggleFloat)
+    a.hear(.WakeOverlay)
+    a.hear(.RetryStream)
+    a.hear(.OpenEpgDialog)
+    a.hear(.SetEpgInput("https://epg/a.xml.gz"))
+    a.hear(.SubmitEpgDialog)
+    a.hear(.CloseEpgDialog)
+    let _ = bloodtv.logo_cache_key("https://img/a.png")
+    let _ = bloodtv.decode_logo_bytes("https://img/a.png", [])
+    let _ = bloodtv.demo_logo_rgba(0xC82342)
     a.hear(.TogglePause)
     a.hear(.ToggleMiniGuide)
     a.hear(.ToggleOverlay)
@@ -442,6 +473,8 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
     let _ = bloodtv.render_look("guide", std.path.join(tmp, "cov_guide.png"))
     let _ = bloodtv.render_look("player", std.path.join(tmp, "cov_player.png"))
     let _ = bloodtv.render_look("dialog", std.path.join(tmp, "cov_dialog.png"))
+    let _ = bloodtv.render_look("epg", std.path.join(tmp, "cov_epg.png"))
+    let _ = bloodtv.render_look("float", std.path.join(tmp, "cov_float.png"))
 
     // Exercise FULL `run_gui_with` + `window_loop` + `run_playlist_fetcher` + `close_screen` headlessly!
     let cov_support = std.path.join(tmp, "bloodtv-cov-support")

@@ -6,7 +6,8 @@ test "App.hear handles every filter, search, playback, volume, mute, zap, overla
     assert a.channels.len() == 3
     assert a.visible.len() == 3
     assert !a.is_watching()
-    assert !a.is_clear()
+    assert !a.is_clear_main()
+    assert !a.is_clear_float()
 
     // Tick is a safe no-op
     a.hear(.Tick)
@@ -50,7 +51,46 @@ test "App.hear handles every filter, search, playback, volume, mute, zap, overla
         route_badge: "HLS Direct"
     })
     a.plane_attached = true
-    assert a.is_watching() && a.is_clear()
+    assert a.is_watching() && a.is_clear_main() && !a.is_clear_float()
+
+    // OSD auto-hide after 30 live ticks and wake
+    a.watching = .Some(Watching {
+        channel: a.channels[0].clone()
+        visible_index: 0
+        play_url: a.channels[0].url.clone()
+        route_badge: "HLS Direct"
+        stage: "Live"
+    })
+    for _ in 0..30u64 { a.hear(.Tick) }
+    assert a.watching is .Some(w) && !w.show_overlay
+    a.hear(.WakeOverlay)
+    assert a.watching is .Some(w) && w.show_overlay
+
+    // PiP toggle and RetryStream
+    a.pending = []
+    a.hear(.ToggleFloat)
+    assert a.floating && a.is_clear_float() && !a.is_clear_main()
+    a.hear(.ToggleFloat)
+    assert !a.floating
+    a.pending = []
+    a.hear(.RetryStream)
+    assert a.pending.len() == 1 && a.pending[0] is .PlayChannel(_, 0)
+
+    // EPG dialog
+    a.hear(.OpenEpgDialog)
+    assert a.epg_dialog_open
+    a.hear(.SubmitEpgDialog)
+    a.hear(.SetEpgInput("https://epg.example/g.xml.gz"))
+    a.hear(.SubmitEpgDialog)
+    assert !a.epg_dialog_open && a.loading_epg && a.library.epg_url == "https://epg.example/g.xml.gz"
+    a.hear(.OpenEpgDialog)
+    a.hear(.CloseEpgDialog)
+    assert !a.epg_dialog_open
+
+    // Logo cache helpers
+    assert logo_cache_key("https://img.example/a.png").len() == 16
+    assert decode_logo_bytes("https://img.example/a.png", []) is .None
+    assert demo_logo_rgba(0xC82342).len() == 40 * 28 * 4
 
     a.pending = []
     a.hear(.TogglePause)
@@ -127,12 +167,18 @@ test "headless render_look renders guide, player, dialog, empty, and notice UI s
         let p1 = dir.join("guide.png")?
         let p2 = dir.join("player.png")?
         let p3 = dir.join("dialog.png")?
+        let p4 = dir.join("epg.png")?
+        let p5 = dir.join("float.png")?
         assert render_look("guide", p1)
         assert render_look("player", p2)
         assert render_look("dialog", p3)
+        assert render_look("epg", p4)
+        assert render_look("float", p5)
         assert std.sys.Fs.exists(p1)?
         assert std.sys.Fs.exists(p2)?
         assert std.sys.Fs.exists(p3)?
+        assert std.sys.Fs.exists(p4)?
+        assert std.sys.Fs.exists(p5)?
     }
 }
 
@@ -201,15 +247,21 @@ test "run_playlist_fetcher fetches M3U over loopback and handles errors, plus su
     }
 }
 
-test "run_gui_with executes full headless window loop with relay, player, and persistence" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.sources.Net, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.Layers, bloodtv.window.Panels, mackit.base.Cf, mackit.base.Runtime } {
+test "run_gui_with executes full headless window loop with relay, player, EPG, PiP, and persistence" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.sources.Net, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
         let dir = std.r#test.TempDir.with_prefix("bloodtv-e2e-")?
         defer { let _ = try dir.close() }
+        let epg_file = dir.join("epg.xml")?
+        std.sys.write_text(epg_file, "<tv><programme start=\"20200101000000 +0000\" stop=\"20350101000000 +0000\" channel=\"t1\"><title>Live Show</title></programme></tv>")?
         let m3u_file = dir.join("channels.m3u")?
-        std.sys.write_text(m3u_file, "#EXTM3U\n#EXTINF:-1 group-title=\"News\",Test Ch\nhttp://127.0.0.1:9/live.m3u8\n")?
+        std.sys.write_text(m3u_file, "#EXTM3U\n#EXTINF:-1 tvg-id=\"t1\" group-title=\"News\",Test Ch\nhttp://127.0.0.1:9/live.m3u8\n")?
         let script: Vec<Msg> = [
-            .LoadSamplePlaylist
+            .OpenEpgDialog
+            .SetEpgInput(epg_file)
+            .SubmitEpgDialog
             .PlayVisible(0)
+            .ToggleFloat
+            .ToggleFloat
             .TogglePause
             .TogglePause
             .ToggleMute

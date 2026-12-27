@@ -1,0 +1,160 @@
+/// macOS hardware media keys, AirPods controls, Control Center Now Playing, and cursor auto-hide.
+namespace bloodtv.window
+
+@derive(Copy, Eq, Show)
+pub enum MediaCmd {
+    Play
+    Pause
+    Toggle
+    Next
+    Prev
+}
+
+@target(os: "macos")
+pub shareable extern service MediaDeck {
+    @objc_class("MPRemoteCommandCenter") priv fn c_center() -> mackit.base.Ref
+    @objc("sharedCommandCenter") priv fn center(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("playCommand") priv fn play_cmd(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("pauseCommand") priv fn pause_cmd(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("togglePlayPauseCommand") priv fn toggle_cmd(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("nextTrackCommand") priv fn next_cmd(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("previousTrackCommand") priv fn prev_cmd(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("addTarget:action:") priv fn add_target(cmd: mackit.base.Ref, target: mackit.base.Ref, sel: mackit.base.Ref)
+    @objc("removeTarget:") priv fn remove_target(cmd: mackit.base.Ref, target: mackit.base.Ref)
+    @objc("setEnabled:") priv fn set_enabled(cmd: mackit.base.Ref, on: u8)
+    @objc_class("MPNowPlayingInfoCenter") priv fn c_info() -> mackit.base.Ref
+    @objc("defaultCenter") priv fn info(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("setNowPlayingInfo:") priv fn set_info(c: mackit.base.Ref, dict: Option<mackit.base.Ref>)
+    @objc("setPlaybackState:") priv fn set_state(c: mackit.base.Ref, state: u64)
+    @objc_class("NSCursor") priv fn c_cursor() -> mackit.base.Ref
+    @objc("setHiddenUntilMouseMoves:") priv fn hide_cursor(c: mackit.base.Ref, on: u8)
+    @c_symbol("bloodtv_media_asked") priv fn handler() -> std.ffi.CFn<fn(Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>) -> i64>
+}
+
+priv const SELECTORS: [std.ffi.CStr; 5] = [c"btvPlay:", c"btvPause:", c"btvToggle:", c"btvNext:", c"btvPrev:"]
+priv const RING_CAP: u64 = 16
+priv const OFF_HEAD: u64 = 0
+priv const OFF_TAIL: u64 = 8
+priv const OFF_SLOTS: u64 = 16
+
+@target(os: "macos")
+@c_fn("bloodtv_media_asked")
+pub fn on_media_command(
+    me: Option<mackit.base.Ref>,
+    sel: Option<mackit.base.Ref>,
+    _event: Option<mackit.base.Ref>,
+) -> i64 needs { mackit.base.Cf, mackit.base.Runtime } {
+    let (.Some(ear), .Some(s)) = (me, sel) else { return 0 }
+    let idx: u64 = 99
+    for i in 0..5u64 {
+        if mackit.base.Runtime.selector(SELECTORS[i]) == s {
+            idx = i
+            break
+        }
+    }
+    if idx < 5 {
+        let mem = mackit.base.Runtime.memory(ear)
+        let head = mem.offset(OFF_HEAD).number()
+        let tail = mem.offset(OFF_TAIL).number()
+        if head - tail < RING_CAP {
+            let slot = head % RING_CAP
+            mem.offset(OFF_SLOTS + slot * 8).set_number(idx)
+            mem.offset(OFF_HEAD).set_number(head + 1)
+        }
+    }
+    0 // MPRemoteCommandHandlerStatusSuccess
+}
+
+@derive(Copy)
+pub struct MediaKeys {
+    priv ear: mackit.base.Ref
+    priv active: bool
+}
+
+/// Registers Play/Pause/Toggle/Next/Prev handlers with macOS `MPRemoteCommandCenter`.
+pub fn MediaKeys.open() -> MediaKeys needs { MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let cls = mackit.base.class(c"BloodTvMediaEar", mackit.base.Runtime.c_object()) { made =>
+        for s in SELECTORS { made.answer(s, c"q@:@", MediaDeck.handler()) }
+    }
+    let ear = cls.object(OFF_SLOTS + RING_CAP * 8)
+    let center = MediaDeck.center(MediaDeck.c_center())
+    let cmds: [mackit.base.Ref; 5] = [
+        MediaDeck.play_cmd(center)
+        MediaDeck.pause_cmd(center)
+        MediaDeck.toggle_cmd(center)
+        MediaDeck.next_cmd(center)
+        MediaDeck.prev_cmd(center)
+    ]
+    for i in 0..5u64 {
+        MediaDeck.add_target(cmds[i], ear, mackit.base.Runtime.selector(SELECTORS[i]))
+        MediaDeck.set_enabled(cmds[i], 1)
+    }
+    MediaKeys { ear, active: true }
+}
+
+/// Drains any pending hardware media key or Control Center commands.
+pub fn MediaKeys.poll(mk: MediaKeys) -> Vec<MediaCmd> needs { mackit.base.Cf, mackit.base.Runtime } {
+    let out: Vec<MediaCmd> = []
+    if !mk.active { return out }
+    let mem = mackit.base.Runtime.memory(mk.ear)
+    let head = mem.offset(OFF_HEAD).number()
+    let tail = mem.offset(OFF_TAIL).number()
+    while tail < head {
+        let code = mem.offset(OFF_SLOTS + (tail % RING_CAP) * 8).number()
+        tail += 1
+        match code {
+            0 => out.push(.Play)
+            1 => out.push(.Pause)
+            2 => out.push(.Toggle)
+            3 => out.push(.Next)
+            4 => out.push(.Prev)
+            _ => {}
+        }
+    }
+    mem.offset(OFF_TAIL).set_number(tail)
+    out
+}
+
+/// Updates macOS Control Center / Now Playing banner with channel title, EPG subtitle, and live state.
+pub fn set_now_playing(title: str, subtitle: str, playing: bool) needs { MediaDeck, mackit.base.Cf } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let info = MediaDeck.info(MediaDeck.c_info())
+    if title.is_empty() {
+        MediaDeck.set_info(info, .None)
+        MediaDeck.set_state(info, 0) // MPNowPlayingPlaybackStateUnknown
+        return
+    }
+    let dict = mackit.base.dictionary()
+    dict.set(mackit.base.pooled(title), mackit.base.pooled("title"))
+    if !subtitle.is_empty() {
+        dict.set(mackit.base.pooled(subtitle), mackit.base.pooled("artist"))
+    }
+    dict.set(mackit.base.flag(true), mackit.base.pooled("MPNowPlayingInfoPropertyIsLiveStream"))
+    MediaDeck.set_info(info, .Some(dict))
+    MediaDeck.set_state(info, if playing { 1 } else { 2 }) // 1=Playing, 2=Paused
+}
+
+/// Hides the macOS pointer until the mouse moves again (used during fullscreen/OSD auto-hide).
+pub fn hide_cursor_until_move() needs { MediaDeck } {
+    MediaDeck.hide_cursor(MediaDeck.c_cursor(), 1)
+}
+
+pub fn MediaKeys.close(mk: MediaKeys) needs { MediaDeck, mackit.base.Cf } {
+    if !mk.active { return }
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let center = MediaDeck.center(MediaDeck.c_center())
+    let cmds: [mackit.base.Ref; 5] = [
+        MediaDeck.play_cmd(center)
+        MediaDeck.pause_cmd(center)
+        MediaDeck.toggle_cmd(center)
+        MediaDeck.next_cmd(center)
+        MediaDeck.prev_cmd(center)
+    ]
+    for cmd in cmds { MediaDeck.remove_target(cmd, mk.ear) }
+    set_now_playing("", "", false)
+    mackit.base.Cf.release(mk.ear)
+}

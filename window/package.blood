@@ -1,4 +1,4 @@
-/// macOS AppKit helpers: AVPlayerLayer video plane under UiMetalView, NSOpenPanel, and fullscreen toggle.
+/// macOS AppKit & MediaPlayer helpers: AVPlayerLayer video plane, NSOpenPanel, fullscreen, and media keys.
 Package {
     name: "bloodtv.window"
     caps: []
@@ -8,13 +8,18 @@ Package {
     ]
     ffi: Ffi {
         symbols: [
-            "AVPlayerLayer", "CGColor", "NSColor", "NSOpenPanel", "NSView"
-            "URL", "addSubview:positioned:relativeTo:", "blackColor", "blood_mac_nswindow"
-            "bounds", "contentView", "initWithFrame:", "isKindOfClass:", "isReadyForDisplay"
-            "openPanel", "path", "playerLayerWithPlayer:", "removeFromSuperview", "runModal"
-            "setAutoresizingMask:", "setBackgroundColor:", "setLayer:", "setMessage:"
-            "setPlayer:", "setPrompt:", "setWantsLayer:", "styleMask", "subviews", "toggleFullScreen:"
+            "AVPlayerLayer", "CGColor", "MPNowPlayingInfoCenter", "MPRemoteCommandCenter"
+            "NSColor", "NSCursor", "NSOpenPanel", "NSView"
+            "URL", "addSubview:positioned:relativeTo:", "addTarget:action:", "blackColor"
+            "blood_mac_nswindow", "bloodtv_media_*", "bounds", "contentView", "defaultCenter"
+            "initWithFrame:", "isKindOfClass:", "isReadyForDisplay", "nextTrackCommand"
+            "openPanel", "path", "pauseCommand", "playCommand", "playerLayerWithPlayer:"
+            "previousTrackCommand", "removeFromSuperview", "removeTarget:", "runModal"
+            "setAutoresizingMask:", "setBackgroundColor:", "setEnabled:", "setHiddenUntilMouseMoves:"
+            "setLayer:", "setMessage:", "setNowPlayingInfo:", "setPlaybackState:", "setPlayer:"
+            "setPrompt:", "setWantsLayer:", "sharedCommandCenter", "styleMask", "subviews"
+            "toggleFullScreen:", "togglePlayPauseCommand"
         ]
-        macos: Link { frameworks: ["AppKit", "AVFoundation", "QuartzCore"] }
+        macos: Link { frameworks: ["AppKit", "AVFoundation", "MediaPlayer", "QuartzCore"] }
     }
 }

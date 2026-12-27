@@ -1,8 +1,8 @@
-/// BloodTV application state, messages, and pure state transitions.
+/// BloodTV application state, messages, EPG Now/Next lookup, PiP state, and pure state transitions.
 namespace bloodtv
 
 @derive(Copy, Eq, Show)
-pub enum Win { Main }
+pub enum Win { Main, Float }
 
 @derive(Eq, Show)
 pub enum NavFilter {
@@ -24,6 +24,9 @@ pub struct Watching {
     pub segments_ready: u64 = 0
     pub show_overlay: bool = true
     pub show_mini_guide: bool = false
+    pub osd_idle_ticks: u64 = 0
+    pub buffering_ticks: u64 = 0
+    pub auto_retries: u64 = 0
 }
 
 @derive(Eq, Show)
@@ -34,9 +37,12 @@ pub enum Effect {
     SetMute(bool)
     SetVolume(f32)
     ToggleFullscreen
+    ToggleFloat(bool)
+    HideCursor
     OpenFilePanel
     LoadUrl(str, str)
     LoadFile(str, str)
+    LoadEpg(str)
     SaveLibrary
 }
 
@@ -47,6 +53,7 @@ pub enum Msg {
     SetSearch(str)
     ClearSearch
     PlayVisible(u64)
+    RetryStream
     ToggleFavorite(str)
     StopWatching
     TogglePause
@@ -54,7 +61,9 @@ pub enum Msg {
     StepVolume(i32)
     Zap(i32)
     ToggleOverlay
+    WakeOverlay
     ToggleMiniGuide
+    ToggleFloat
     ToggleFullscreen
     OpenFile
     OpenUrlDialog
@@ -62,6 +71,10 @@ pub enum Msg {
     SetUrlInput(str)
     SetNameInput(str)
     SubmitUrlDialog
+    OpenEpgDialog
+    CloseEpgDialog
+    SetEpgInput(str)
+    SubmitEpgDialog
     SelectPlaylist(u64)
     LoadSamplePlaylist
     DismissNotice
@@ -75,10 +88,18 @@ pub struct App {
     pub filter: NavFilter = .All
     pub search: str = ""
     pub active_playlist_name: str = "Built-in Test Streams"
+    pub epg: bloodtv.core.Epg = bloodtv.core.Epg.empty()
+    pub loading_epg: bool = false
+    pub now_unix: i64 = 0
+    pub logos: Map<str, ui.ImageId> = Map.new()
+    pub logos_requested: Set<str> = Set.new()
     pub watching: Option<Watching> = .None
+    pub floating: bool = false
     pub url_dialog_open: bool = false
     pub url_input: str = ""
     pub name_input: str = ""
+    pub epg_dialog_open: bool = false
+    pub epg_input: str = ""
     pub loading_playlist: bool = false
     pub notice: str = ""
     pub pending: Vec<Effect> = []
@@ -121,9 +142,27 @@ pub fn App.is_watching(a: App) -> bool {
     a.watching is .Some(_)
 }
 
-/// True when the root Metal view should stay transparent so AVPlayerLayer underneath shows through.
-pub fn App.is_clear(a: App) -> bool {
-    a.is_watching() && a.plane_attached && !a.headless_preview
+/// True when the Main window is showing full-window video (not popped out to PiP).
+pub fn App.shows_video_in_main(a: App) -> bool {
+    a.is_watching() && !a.floating
+}
+
+/// True when the Main window Metal surface should stay transparent so AVPlayerLayer shows through.
+pub fn App.is_clear_main(a: App) -> bool {
+    a.shows_video_in_main() && a.plane_attached && !a.headless_preview
+}
+
+/// True when the Floating PiP window Metal surface should stay transparent so AVPlayerLayer shows through.
+pub fn App.is_clear_float(a: App) -> bool {
+    a.is_watching() && a.floating && a.plane_attached && !a.headless_preview
+}
+
+pub fn App.epg_for(a: App, ch: bloodtv.core.Channel) -> bloodtv.core.NowNext {
+    if a.epg.total_programs == 0 || a.now_unix <= 0 { return bloodtv.core.NowNext {} }
+    let nn = a.epg.now_next(ch.id, a.now_unix)
+    if nn.now is .Some(_) || nn.next is .Some(_) { return nn }
+    if !ch.tvg_name.is_empty() { return a.epg.now_next(ch.tvg_name, a.now_unix) }
+    a.epg.now_next(ch.name, a.now_unix)
 }
 
 pub fn App.tell(mut a: App, msg: str) {
@@ -132,7 +171,25 @@ pub fn App.tell(mut a: App, msg: str) {
 
 pub fn App.hear(mut a: App, move msg: Msg) {
     match move msg {
-        .Tick => {}
+        .Tick => {
+            // Auto-hide OSD after ~3.6s of inactivity while live playing in Main window
+            if a.shows_video_in_main() {
+                match move a.watching {
+                    .Some(w) => {
+                        if w.show_overlay && !w.show_mini_guide && !w.paused && w.stage == "Live" && w.error.is_empty() {
+                            w.osd_idle_ticks += 1
+                            if w.osd_idle_ticks >= 30 {
+                                w.show_overlay = false
+                                w.osd_idle_ticks = 0
+                                a.pending.push(.HideCursor)
+                            }
+                        }
+                        a.watching = .Some(w)
+                    }
+                    .None => a.watching = .None
+                }
+            }
+        }
         .SelectFilter(f) => {
             a.filter = move f
             a.recompute_visible()
@@ -156,6 +213,13 @@ pub fn App.hear(mut a: App, move msg: Msg) {
                 }
             }
         }
+        .RetryStream => {
+            if a.watching is .Some(w) {
+                let ch = w.channel.clone()
+                let idx = w.visible_index
+                a.pending.push(.PlayChannel(ch, idx))
+            }
+        }
         .ToggleFavorite(url) => {
             let added = a.library.toggle_favorite(url)
             if a.filter is .Favorites { a.recompute_visible() }
@@ -164,6 +228,7 @@ pub fn App.hear(mut a: App, move msg: Msg) {
         }
         .StopWatching => {
             a.watching = .None
+            a.floating = false
             a.plane_attached = false
             a.pending.push(.StopPlayback)
         }
@@ -171,6 +236,8 @@ pub fn App.hear(mut a: App, move msg: Msg) {
             match move a.watching {
                 .Some(w) => {
                     w.paused = !w.paused
+                    w.show_overlay = true
+                    w.osd_idle_ticks = 0
                     a.watching = .Some(w)
                     a.pending.push(.TogglePause)
                 }
@@ -214,7 +281,18 @@ pub fn App.hear(mut a: App, move msg: Msg) {
             match move a.watching {
                 .Some(w) => {
                     w.show_overlay = !w.show_overlay
+                    w.osd_idle_ticks = 0
                     if !w.show_overlay { w.show_mini_guide = false }
+                    a.watching = .Some(w)
+                }
+                .None => a.watching = .None
+            }
+        }
+        .WakeOverlay => {
+            match move a.watching {
+                .Some(w) => {
+                    w.show_overlay = true
+                    w.osd_idle_ticks = 0
                     a.watching = .Some(w)
                 }
                 .None => a.watching = .None
@@ -224,11 +302,17 @@ pub fn App.hear(mut a: App, move msg: Msg) {
             match move a.watching {
                 .Some(w) => {
                     w.show_mini_guide = !w.show_mini_guide
+                    w.osd_idle_ticks = 0
                     if w.show_mini_guide { w.show_overlay = true }
                     a.watching = .Some(w)
                 }
                 .None => a.watching = .None
             }
+        }
+        .ToggleFloat => {
+            if !a.is_watching() { return }
+            a.floating = !a.floating
+            a.pending.push(.ToggleFloat(a.floating))
         }
         .ToggleFullscreen => {
             a.pending.push(.ToggleFullscreen)
@@ -238,6 +322,7 @@ pub fn App.hear(mut a: App, move msg: Msg) {
         }
         .OpenUrlDialog => {
             a.url_dialog_open = true
+            a.epg_dialog_open = false
             a.url_input = ""
             a.name_input = ""
         }
@@ -269,6 +354,29 @@ pub fn App.hear(mut a: App, move msg: Msg) {
                 a.pending.push(.LoadFile(label, loc))
                 a.pending.push(.SaveLibrary)
             }
+        }
+        .OpenEpgDialog => {
+            a.epg_dialog_open = true
+            a.url_dialog_open = false
+            a.epg_input = a.library.epg_url.clone()
+        }
+        .CloseEpgDialog => {
+            a.epg_dialog_open = false
+        }
+        .SetEpgInput(u) => {
+            a.epg_input = move u
+        }
+        .SubmitEpgDialog => {
+            let loc = a.epg_input.trim().clone()
+            if loc.is_empty() {
+                a.tell("Enter an XMLTV (.xml or .xml.gz) URL or file path")
+                return
+            }
+            a.epg_dialog_open = false
+            a.loading_epg = true
+            a.library.epg_url = loc.clone()
+            a.pending.push(.LoadEpg(loc))
+            a.pending.push(.SaveLibrary)
         }
         .SelectPlaylist(idx) => {
             if idx < a.library.playlists.len() {

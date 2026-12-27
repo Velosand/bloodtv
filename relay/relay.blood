@@ -234,19 +234,83 @@ pub fn Relay.run_pump(r: Relay) needs { bloodtv.sources.Net, mackit.base.Cf, mac
     }
 }
 
-/// Runs the localhost HTTP server loop on `listener` until `r.is_stopping()`.
-pub fn Relay.serve(r: Relay, listener: std.os.Fd) needs { std.sys.Net, std.sys.Clock, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+priv fn send_relay_worker(ch: std.sync.Channel<Relay>, move r: Relay) {
+    match ch.send(move r) {
+        .Ok(_) => {}
+        .Err(.Full { item }) => item.release()
+        .Err(.Closed { item }) => item.release()
+    }
+}
+
+/// Runs the localhost HTTP server with a 4-worker concurrent pool on `listener` until `r.is_stopping()`.
+/// Concurrent workers prevent `live.m3u8` waits or slow upstream HLS proxy fetches from blocking parallel AVPlayer requests.
+pub fn Relay.serve(r: Relay, listener: std.os.Fd) needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+    let client_ch = std.sync.Channel.new<i32>(32)
+    let worker_relays = std.sync.Channel.new<Relay>(4)
+    send_relay_worker(worker_relays, r.share())
+    send_relay_worker(worker_relays, r.share())
+    send_relay_worker(worker_relays, r.share())
+    send_relay_worker(worker_relays, r.share())
+
+    client_ch.with_receiver { clients_rx =>
+        worker_relays.with_receiver { relays_rx =>
+            scope {
+                let w1 = fork { relay_http_worker(clients_rx.share(), relays_rx.share()) }
+                let w2 = fork { relay_http_worker(clients_rx.share(), relays_rx.share()) }
+                let w3 = fork { relay_http_worker(clients_rx.share(), relays_rx.share()) }
+                let w4 = fork { relay_http_worker(clients_rx.share(), relays_rx.share()) }
+
+                loop {
+                    if r.is_stopping() { break }
+                    match (try std.sys.Net.accept_nonblocking(listener)) {
+                        .Ok(client) => {
+                            let _ = try std.sys.Net.set_nonblocking(client, false)
+                            let raw = std.os.into_raw(move client)
+                            match client_ch.try_send(raw) {
+                                .Ok(_) => {}
+                                .Err(_) => {
+                                    let fd = std.os.from_raw(raw)
+                                    std.sys.Net.close_quiet(move fd)
+                                }
+                            }
+                        }
+                        .Err(_) => std.time.sleep(std.time.millis(6))
+                    }
+                }
+
+                client_ch.close()
+                std.tasks.Task.join_ok(move w1)
+                std.tasks.Task.join_ok(move w2)
+                std.tasks.Task.join_ok(move w3)
+                std.tasks.Task.join_ok(move w4)
+            }
+        }
+    }
+
+    std.sync.Channel.close_drain(move client_ch, { move raw =>
+        let fd = std.os.from_raw(raw)
+        std.sys.Net.close_quiet(move fd)
+    })
+    std.sync.Channel.close_drain(move worker_relays, { move wr => wr.release() })
+}
+
+priv fn relay_http_worker(
+    move clients: std.sync.Receiver<i32>,
+    move relays: std.sync.Receiver<Relay>,
+) needs { std.sys.Net, std.sys.Clock, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+    defer std.sync.Receiver.release(move clients)
+    defer std.sync.Receiver.release(move relays)
+    let got: Option<Relay> = (try relays.recv()).ok()
+    let .Some(r) = move got else { return }
+    defer r.release()
     loop {
-        if r.is_stopping() { break }
-        match (try std.sys.Net.accept_nonblocking(listener)) {
-            .Ok(client) => {
-                let _ = try std.sys.Net.set_nonblocking(client, false)
-                r.handle_client(client)
-                std.sys.Net.close_quiet(move client)
+        match (try clients.recv()) {
+            .Ok(raw) => {
+                let fd = std.os.from_raw(raw)
+                r.handle_client(fd)
+                std.sys.Net.close_quiet(move fd)
             }
-            .Err(_) => {
-                std.time.sleep(std.time.millis(8))
-            }
+            .Err(_) => break
         }
     }
 }

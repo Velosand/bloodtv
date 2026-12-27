@@ -1,4 +1,4 @@
-/// BloodTV native GPU UI views (Guide browser + Live Player OSD + Add Playlist URL dialog).
+/// BloodTV native GPU UI views (Guide with logos & EPG Now/Next, Live Player OSD, Floating PiP, Dialogs).
 namespace bloodtv
 
 pub const SIDEBAR_W: f32 = 248.0
@@ -16,6 +16,7 @@ priv fn c_muted() -> ui.Color { ui.Color.from_rgb(0x9A9AA8, 1.0) }
 priv fn c_live() -> ui.Color { ui.Color.from_rgb(0x2ECC71, 1.0) }
 priv fn c_scrim() -> ui.Color { ui.Color.from_rgb(0x08080B, 0.80) }
 priv fn c_osd() -> ui.Color { ui.Color.from_rgb(0x101016, 0.86) }
+priv fn c_bar_track() -> ui.Color { ui.Color.from_rgb(0xFFFFFF, 0.12) }
 
 priv fn f_title() -> ui.Font { ui.Font { size_pt: 20.0, face: ui.FACE_BOLD, explicit_face: true } }
 priv fn f_heading() -> ui.Font { ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD, explicit_face: true } }
@@ -24,32 +25,68 @@ priv fn f_small() -> ui.Font { ui.Font { size_pt: 11.5, face: ui.FACE_MEDIUM, ex
 priv fn f_mono() -> ui.Font { ui.Font { size_pt: 11.0, face: ui.FACE_MONO, explicit_face: true } }
 
 pub fn draw(a: App, mut v: ui.View<Msg>) {
-    let root_bg: Option<ui.Color> = if a.is_clear() {
+    let root_bg: Option<ui.Color> = if a.is_clear_main() {
         .None
-    } else if a.is_watching() {
-        // Headless preview or before AVPlayerLayer attaches: show cinema backdrop
+    } else if a.shows_video_in_main() {
         .Some(ui.Color.from_rgb(0x07070A, 1.0))
     } else {
         .Some(c_bg())
     }
     let root = v.style(ui.Style { bg: root_bg, color: .Some(c_text()), font: f_body() })
     v.stack("root", ui.Box { h: .Fill, style: root }) { mut v =>
-        if a.watching is .Some(w) {
-            draw_player(a, w, mut v)
+        if a.shows_video_in_main() {
+            if a.watching is .Some(w) { draw_player(a, w, mut v) }
         } else {
             draw_guide(a, mut v)
         }
 
-        if a.url_dialog_open {
-            draw_url_dialog(a, mut v)
-        }
-
-        if !a.notice.is_empty() {
-            draw_notice(a, mut v)
-        }
+        if a.url_dialog_open { draw_url_dialog(a, mut v) }
+        if a.epg_dialog_open { draw_epg_dialog(a, mut v) }
+        if !a.notice.is_empty() { draw_notice(a, mut v) }
     }
 
     bind_keys(a, mut v)
+}
+
+/// Draws the compact Floating Picture-in-Picture (PiP) window overlay.
+pub fn draw_float(a: App, mut v: ui.View<Msg>) {
+    let root_bg: Option<ui.Color> = if a.is_clear_float() {
+        .None
+    } else {
+        .Some(ui.Color.from_rgb(0x07070A, 1.0))
+    }
+    let root = v.style(ui.Style { bg: root_bg, color: .Some(c_text()), font: f_body() })
+    v.stack("float_root", ui.Box { h: .Fill, style: root }) { mut v =>
+        if a.watching is .Some(w) {
+            v.col("float_bar_wrap", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.xy(10.0, 10.0) }) { mut v =>
+                let bar = v.style(ui.Style {
+                    bg: .Some(c_osd())
+                    border: .Some(c_border())
+                    border_w: 1.0
+                    radius: 10.0
+                    pad: ui.Insets.xy(10.0, 7.0)
+                })
+                v.row("float_bar", ui.Box { align: .Center, justify: .SpaceBetween, gap: 8.0, style: bar }) { mut v =>
+                    v.row("fl_l", ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+                        let dot = v.style(ui.Style { bg: .Some(c_live()), radius: 4.0 })
+                        v.row("fl_dot", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: dot }) { mut _v => {} }
+                        let nm_st = v.style(ui.Style { font: f_small(), color: .Some(c_text()) })
+                        v.text_box("fl_nm", w.channel.name, .Fill, .Hug, nm_st)
+                    }
+                    v.row("fl_r", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                        let pp = if w.paused { "Play" } else { "Pause" }
+                        ui.kit.button(mut v, "fl_pp", pp, ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, .TogglePause)
+                        ui.kit.button(mut v, "fl_back", "Expand", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .ToggleFloat)
+                        ui.kit.button(mut v, "fl_close", "X", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .StopWatching)
+                    }
+                }
+            }
+        }
+    }
+    let plain = ui.Mods {}
+    v.key(.Space, plain, .TogglePause)
+    v.key(.Char { ch: 'p' }, plain, .ToggleFloat)
+    v.key(.Escape, plain, .StopWatching)
 }
 
 priv fn bind_keys(a: App, mut v: ui.View<Msg>) {
@@ -57,14 +94,17 @@ priv fn bind_keys(a: App, mut v: ui.View<Msg>) {
     let cmd = ui.Mods { cmd: true }
     v.key(.Char { ch: 'o' }, cmd, .OpenFile)
     v.key(.Char { ch: 'l' }, cmd, .OpenUrlDialog)
+    v.key(.Char { ch: 'e' }, cmd, .OpenEpgDialog)
     v.key(.Char { ch: 'f' }, cmd, .ToggleFullscreen)
 
-    if a.is_watching() {
+    if a.shows_video_in_main() {
         v.key(.Escape, plain, .StopWatching)
         v.key(.Space, plain, .TogglePause)
         v.key(.Char { ch: 'm' }, plain, .ToggleMute)
         v.key(.Char { ch: 'i' }, plain, .ToggleOverlay)
         v.key(.Char { ch: 'g' }, plain, .ToggleMiniGuide)
+        v.key(.Char { ch: 'p' }, plain, .ToggleFloat)
+        v.key(.Char { ch: 'r' }, plain, .RetryStream)
         v.key(.Up, plain, .Zap(-1))
         v.key(.Down, plain, .Zap(1))
         v.key(.Char { ch: '=' }, plain, .StepVolume(1))
@@ -72,6 +112,9 @@ priv fn bind_keys(a: App, mut v: ui.View<Msg>) {
     } else if a.url_dialog_open {
         v.key(.Escape, plain, .CloseUrlDialog)
         v.key(.Enter, plain, .SubmitUrlDialog)
+    } else if a.epg_dialog_open {
+        v.key(.Escape, plain, .CloseEpgDialog)
+        v.key(.Enter, plain, .SubmitEpgDialog)
     }
 }
 
@@ -93,12 +136,13 @@ priv fn draw_sidebar(a: App, mut v: ui.View<Msg>) {
             v.text("name", "BloodTV", brand_st)
         }
 
-        // Playlist actions
+        // Playlist & EPG actions
         v.row("actions", ui.Box { gap: 6.0 }) { mut v =>
             let btn_primary = ui.kit.ButtonStyle { kind: .Primary, size: .Sm, fill: true }
             let btn_sec = ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, fill: true }
             ui.kit.button(mut v, "open_file", "+ File", btn_primary, .Dark, .OpenFile)
             ui.kit.button(mut v, "add_url", "+ URL", btn_sec, .Dark, .OpenUrlDialog)
+            ui.kit.button(mut v, "add_epg", "EPG", btn_sec, .Dark, .OpenEpgDialog)
         }
 
         // Saved playlists section
@@ -171,10 +215,17 @@ priv fn draw_channel_browser(a: App, mut v: ui.View<Msg>) {
                 }
                 let t_st = v.style(ui.Style { font: f_title(), color: .Some(c_text()) })
                 v.text("h", h_title, t_st)
+                let epg_note = if a.loading_epg {
+                    " · Loading EPG..."
+                } else if a.epg.total_programs > 0 {
+                    " · EPG (${a.epg.total_programs} shows)"
+                } else {
+                    ""
+                }
                 let sub = if a.loading_playlist {
                     "Loading playlist..."
                 } else {
-                    "${a.visible.len()} channels shown · AVFoundation + local MPEG-TS -> HLS relay"
+                    "${a.visible.len()} channels shown · AVFoundation + local MPEG-TS -> HLS relay${epg_note}"
                 }
                 let s_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
                 v.text("sub", sub, s_st)
@@ -197,6 +248,24 @@ priv fn draw_channel_browser(a: App, mut v: ui.View<Msg>) {
             }
         }
 
+        // Banner when watching in Floating PiP
+        if a.floating {
+            if a.watching is .Some(w) {
+                let pip_st = v.style(ui.Style {
+                    bg: .Some(c_accent_soft())
+                    border: .Some(c_border())
+                    border_w: 1.0
+                    radius: 8.0
+                    pad: ui.Insets.xy(12.0, 8.0)
+                })
+                v.row("pip_banner", ui.Box { align: .Center, justify: .SpaceBetween, style: pip_st }) { mut v =>
+                    let txt = v.style(ui.Style { font: f_small(), color: .Some(c_text()) })
+                    v.text("pb_t", "Playing in Picture-in-Picture: ${w.channel.name}", txt)
+                    ui.kit.button(mut v, "pb_ret", "Return to Window", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, .ToggleFloat)
+                }
+            }
+        }
+
         // Channel list
         if a.visible.is_empty() {
             v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
@@ -213,7 +282,6 @@ priv fn draw_channel_browser(a: App, mut v: ui.View<Msg>) {
         } else {
             v.scroll("ch_scroll", ui.Box { h: .Fill }) { mut v =>
                 v.col("ch_list", ui.Box { gap: 6.0 }) { mut v =>
-                    // Cap rendered rows at 250 for ultra-snappy layout; search narrows any massive playlist instantly.
                     let shown = std.num.min(a.visible.len(), 250)
                     for i in 0..shown {
                         let ch_idx = a.visible[i]
@@ -231,7 +299,7 @@ priv fn draw_channel_browser(a: App, mut v: ui.View<Msg>) {
 
         // Footer shortcut hint line
         let foot_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-        v.text("foot", "Cmd+O Open .m3u File   ·   Cmd+L Add M3U URL   ·   Click any channel to play   ·   Space Pause   ·   Up/Down Zap   ·   G Mini-Guide", foot_st)
+        v.text("foot", "Cmd+O File  ·  Cmd+L URL  ·  Cmd+E EPG  ·  P Picture-in-Picture  ·  G Mini-Guide  ·  Up/Down Zap  ·  Media Keys Supported", foot_st)
     }
 }
 
@@ -245,28 +313,52 @@ priv fn draw_channel_row(a: App, vis_idx: u64, ch: bloodtv.core.Channel, mut v: 
         pad: ui.Insets.xy(14.0, 10.0)
     })
     v.row("ch_${vis_idx}", ui.Box { align: .Center, justify: .SpaceBetween, gap: 12.0, style: row_st }) { mut v =>
-        // Play area (click anywhere on left to watch)
         v.row("play_hit", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
-            // Channel number badge
-            let num_pill = v.style(ui.Style {
-                bg: .Some(ui.Color.from_rgb(0xFFFFFF, 0.06))
-                radius: 6.0
-                pad: ui.Insets.xy(8.0, 4.0)
-            })
-            let num_txt = v.style(ui.Style { font: f_mono(), color: .Some(c_muted()) })
-            v.row("num_box", ui.Box { w: .Hug, style: num_pill }) { mut v =>
-                v.text("num", "${vis_idx + 1}", num_txt)
+            // Channel logo thumbnail (if decoded) or channel number badge
+            if !ch.logo.is_empty() && a.logos.get_cloned(ch.logo) is .Some(img_id) {
+                let logo_st = v.style(ui.Style { radius: 6.0 })
+                v.image_styled("logo", ui.Size { w: 40.0, h: 28.0 }, img_id, logo_st)
+            } else {
+                let num_pill = v.style(ui.Style {
+                    bg: .Some(ui.Color.from_rgb(0xFFFFFF, 0.06))
+                    radius: 6.0
+                    pad: ui.Insets.xy(8.0, 4.0)
+                })
+                let num_txt = v.style(ui.Style { font: f_mono(), color: .Some(c_muted()) })
+                v.row("num_box", ui.Box { w: .Hug, style: num_pill }) { mut v =>
+                    v.text("num", "${vis_idx + 1}", num_txt)
+                }
             }
 
-            // Name & group
-            v.col("meta", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
-                let name_st = v.style(ui.Style { font: f_heading(), color: .Some(c_text()) })
-                v.text_box("nm", ch.name, .Fill, .Hug, name_st)
-                let sub_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-                v.text_box("grp", ch.group, .Fill, .Hug, sub_st)
+            // Name, group, and EPG Now/Next + progress bar
+            let nn = a.epg_for(ch)
+            v.col("meta", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                v.row("nm_row", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                    let name_st = v.style(ui.Style { font: f_heading(), color: .Some(c_text()) })
+                    v.text("nm", ch.name, name_st)
+                    let grp_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
+                    v.text("grp", ch.group, grp_st)
+                }
+                if nn.now is .Some(now_p) {
+                    v.row("epg_row", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                        let now_st = v.style(ui.Style { font: f_small(), color: .Some(c_text()) })
+                        let next_txt = match nn.next {
+                            .Some(np) => "  ·  Next: ${np.title}"
+                            .None => ""
+                        }
+                        v.text_box("epg_t", "Now: ${now_p.title}${next_txt}", .Fill, .Hug, now_st)
+                    }
+                    // EPG progress bar
+                    let track_st = v.style(ui.Style { bg: .Some(c_bar_track()), radius: 2.0 })
+                    let fill_w = std.num.max(nn.progress * 180.0, 4.0)
+                    let fill_st = v.style(ui.Style { bg: .Some(c_accent()), radius: 2.0 })
+                    v.row("epg_bar", ui.Box { w: .Fixed { pt: 180.0 }, h: .Fixed { pt: 3.0 }, style: track_st }) { mut v =>
+                        v.row("epg_fill", ui.Box { w: .Fixed { pt: fill_w }, h: .Fixed { pt: 3.0 }, style: fill_st }) { mut _v => {} }
+                    }
+                }
             }
 
-            // Stream format badge (HLS / TS / MP4)
+            // Stream format badge (HLS / TS -> HLS / MP4)
             let (kind_lbl, kind_col) = match ch.stream_kind() {
                 .Hls => ("HLS", ui.Color.from_rgb(0x3B82F6, 0.25))
                 .MpegTs => ("TS -> HLS", ui.Color.from_rgb(0xC82342, 0.28))
@@ -293,13 +385,14 @@ priv fn draw_channel_row(a: App, vis_idx: u64, ch: bloodtv.core.Channel, mut v: 
 }
 
 priv fn draw_player(a: App, w: Watching, mut v: ui.View<Msg>) {
+    let nn = a.epg_for(w.channel)
     v.stack("player_root", ui.Box { h: .Fill }) { mut v =>
-        // Click video background to toggle OSD
+        // Click video background to wake/toggle OSD
         v.col("canvas_hit", ui.Box { h: .Fill }) { mut v =>
             v.on_click(.ToggleOverlay)
         }
 
-        // Center loading / error pill when not actively playing
+        // Center loading / error / retry card
         if !w.error.is_empty() || w.stage == "Connecting..." || w.stage == "Buffering..." || a.headless_preview {
             v.col("status_center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
                 let card_st = v.style(ui.Style {
@@ -309,7 +402,7 @@ priv fn draw_player(a: App, w: Watching, mut v: ui.View<Msg>) {
                     radius: 12.0
                     pad: ui.Insets.xy(22.0, 16.0)
                 })
-                v.col("status_card", ui.Box { w: .Hug, align: .Center, gap: 6.0, style: card_st }) { mut v =>
+                v.col("status_card", ui.Box { w: .Hug, align: .Center, gap: 8.0, style: card_st }) { mut v =>
                     let headline = if !w.error.is_empty() {
                         "Stream Error"
                     } else if a.headless_preview {
@@ -328,6 +421,9 @@ priv fn draw_player(a: App, w: Watching, mut v: ui.View<Msg>) {
                     }
                     let d_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
                     v.text("sd", detail, d_st)
+                    if !w.error.is_empty() {
+                        ui.kit.button(mut v, "retry_btn", "Retry Stream (R)", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, .RetryStream)
+                    }
                 }
             }
         }
@@ -340,7 +436,6 @@ priv fn draw_player(a: App, w: Watching, mut v: ui.View<Msg>) {
         // Translucent top + bottom OSD bars
         if w.show_overlay {
             v.col("osd", ui.Box { h: .Fill, justify: .SpaceBetween, pad: ui.Insets { left: 20.0, top: 38.0, right: 20.0, bottom: 20.0 } }) { mut v =>
-                // Top bar
                 let bar_st = v.style(ui.Style {
                     bg: .Some(c_osd())
                     border: .Some(c_border())
@@ -353,10 +448,16 @@ priv fn draw_player(a: App, w: Watching, mut v: ui.View<Msg>) {
                         ui.kit.button(mut v, "back", "<- Guide", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .StopWatching)
                         let live_dot = v.style(ui.Style { bg: .Some(c_live()), radius: 4.0 })
                         v.row("ldot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: live_dot }) { mut _v => {} }
-                        let title_st = v.style(ui.Style { font: f_heading(), color: .Some(c_text()) })
-                        v.text("ch_name", w.channel.name, title_st)
-                        let grp_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-                        v.text("ch_grp", w.channel.group, grp_st)
+                        v.col("ch_titles", ui.Box { w: .Hug, gap: 1.0 }) { mut v =>
+                            let title_st = v.style(ui.Style { font: f_heading(), color: .Some(c_text()) })
+                            v.text("ch_name", w.channel.name, title_st)
+                            let sub_line = match nn.now {
+                                .Some(np) => "Now: ${np.title}"
+                                .None => w.channel.group.clone()
+                            }
+                            let grp_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
+                            v.text("ch_grp", sub_line, grp_st)
+                        }
                     }
 
                     v.row("right", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
@@ -369,6 +470,7 @@ priv fn draw_player(a: App, w: Watching, mut v: ui.View<Msg>) {
                         v.row("route_box", ui.Box { w: .Hug, style: route_pill }) { mut v =>
                             v.text("route", w.route_badge, route_txt)
                         }
+                        ui.kit.button(mut v, "pip", "PiP (P)", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .ToggleFloat)
                         ui.kit.button(mut v, "mini", "Channels (G)", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .ToggleMiniGuide)
                         ui.kit.button(mut v, "fs", "Fullscreen", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .ToggleFullscreen)
                     }
@@ -381,6 +483,7 @@ priv fn draw_player(a: App, w: Watching, mut v: ui.View<Msg>) {
                         ui.kit.button(mut v, "pp", pp_lbl, ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, .TogglePause)
                         ui.kit.button(mut v, "prev", "Prev Ch", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .Zap(-1))
                         ui.kit.button(mut v, "next", "Next Ch", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .Zap(1))
+                        ui.kit.button(mut v, "retry", "Retry", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .RetryStream)
                     }
 
                     let st_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
@@ -460,6 +563,40 @@ priv fn draw_url_dialog(a: App, mut v: ui.View<Msg>) {
             v.row("d_btns", ui.Box { justify: .End, gap: 8.0 }) { mut v =>
                 ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle { kind: .Ghost, size: .Md }, .Dark, .CloseUrlDialog)
                 ui.kit.button(mut v, "add", "Load Playlist", ui.kit.ButtonStyle { kind: .Primary, size: .Md }, .Dark, .SubmitUrlDialog)
+            }
+        }
+    }
+}
+
+priv fn draw_epg_dialog(a: App, mut v: ui.View<Msg>) {
+    let scrim = v.style(ui.Style { bg: .Some(c_scrim()) })
+    v.col("epg_scrim", ui.Box { h: .Fill, align: .Center, justify: .Center, style: scrim }) { mut v =>
+        let card = v.style(ui.Style {
+            bg: .Some(c_sidebar())
+            border: .Some(c_border())
+            border_w: 1.0
+            radius: 14.0
+            pad: ui.Insets.xy(22.0, 20.0)
+        })
+        v.col("epg_card", ui.Box { w: .Fixed { pt: 480.0 }, gap: 12.0, style: card }) { mut v =>
+            let t_st = v.style(ui.Style { font: f_title(), color: .Some(c_text()) })
+            v.text("et", "Load XMLTV EPG Guide", t_st)
+            let sub_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
+            v.text("es", "Paste an XMLTV URL (.xml or .xml.gz) or local file path for Now & Next schedules.", sub_st)
+
+            let f_st = v.style(ui.Style {
+                bg: .Some(c_card())
+                border: .Some(c_border())
+                border_w: 1.0
+                radius: 8.0
+                color: .Some(c_text())
+                pad: ui.Insets.xy(10.0, 6.0)
+            })
+            v.field("epg_in", "https://example.com/epg.xml.gz", a.epg_input, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: f_st }, { move s => .SetEpgInput(move s) })
+
+            v.row("e_btns", ui.Box { justify: .End, gap: 8.0 }) { mut v =>
+                ui.kit.button(mut v, "ecancel", "Cancel", ui.kit.ButtonStyle { kind: .Ghost, size: .Md }, .Dark, .CloseEpgDialog)
+                ui.kit.button(mut v, "eload", "Load EPG", ui.kit.ButtonStyle { kind: .Primary, size: .Md }, .Dark, .SubmitEpgDialog)
             }
         }
     }

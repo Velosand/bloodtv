@@ -4,5 +4,6 @@ Package {
     caps: []
     deps: [
         Dep { name: "fuzzy", source: .Blood }
+        Dep { name: "xml", source: .Blood }
     ]
 }

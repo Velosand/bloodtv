@@ -1,4 +1,4 @@
-/// Unit tests for macOS AppKit & AVPlayerLayer window helpers.
+/// Unit tests for macOS AppKit, AVPlayerLayer, and MediaPlayer remote command helpers.
 namespace bloodtv.window
 
 test "is_fullscreen, toggle_fullscreen, and Plane.open handle invalid host safely" {
@@ -7,5 +7,17 @@ test "is_fullscreen, toggle_fullscreen, and Plane.open handle invalid host safel
         toggle_fullscreen(0)
         let dummy = mackit.base.ref_at(1)
         assert Plane.open(0, dummy) is .None
+    }
+}
+
+test "MediaKeys open, poll, set_now_playing, hide_cursor_until_move, and close" {
+    provide { MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
+        let mk = MediaKeys.open()
+        assert mk.poll().is_empty()
+        set_now_playing("Sky Sports F1 4K", "Formula 1 Grand Prix Live", true)
+        set_now_playing("Sky Sports F1 4K", "", false)
+        set_now_playing("", "", false)
+        hide_cursor_until_move()
+        mk.close()
     }
 }

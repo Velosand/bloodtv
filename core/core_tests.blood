@@ -273,3 +273,44 @@ test "MPEG-TS HEVC keyframe detection, PTS wrap-around, fallback max_seg_bytes c
     let cuts = seg.push(batch.view_of())
     assert cuts >= 1
 }
+
+test "parse_m3u_epg_url extracts url-tvg and x-tvg-url from EXTM3U header" {
+    assert parse_m3u_epg_url("#EXTM3U url-tvg=\"https://epg.example/a.xml.gz,https://epg.example/b.xml\"\n") == .Some("https://epg.example/a.xml.gz")
+    assert parse_m3u_epg_url("#EXTM3U x-tvg-url=https://epg.example/g.xml\n") == .Some("https://epg.example/g.xml")
+    assert parse_m3u_epg_url("#EXTM3U\nhttp://ex/1.ts") is .None
+}
+
+test "XMLTV EPG parser handles timestamps, timezones, CDATA, gzip fallback, and Now/Next progress" {
+    // 2026-12-27 16:00:00 UTC
+    let t_start = parse_xmltv_time("20261227160000 +0000")
+    let t_tz = parse_xmltv_time("20261227110000 -0500")
+    assert t_start is .Some(s1) && t_tz is .Some(s2) && s1 == s2
+    assert parse_xmltv_time("short") is .None
+    assert parse_xmltv_time("20261399999999") is .None
+
+    let xml_doc = """
+<?xml version="1.0" encoding="UTF-8"?>
+<tv>
+  <programme start="20261227160000 +0000" stop="20261227170000 +0000" channel="BBC.One">
+    <title>Evening News &amp; Weather</title>
+    <desc>Live coverage</desc>
+  </programme>
+  <programme start="20261227170000 +0000" stop="20261227180000 +0000" channel="BBC.One">
+    <title>Planet Earth</title>
+  </programme>
+</tv>
+"""
+    let epg = parse_xmltv(std.bytes.of_str(xml_doc))
+    assert epg.total_programs == 2
+
+    let .Some(mid) = parse_xmltv_time("20261227163000 +0000") else { assert false; return }
+    let nn = epg.now_next("bbc.one", mid)
+    assert nn.now is .Some(np) && np.title == "Evening News & Weather" && np.desc == "Live coverage"
+    assert nn.next is .Some(nx) && nx.title == "Planet Earth"
+    assert nn.progress > 0.49 && nn.progress < 0.51
+    assert epg.now_next("unknown", mid).now is .None
+    assert epg.now_next("", mid).now is .None
+
+    // Corrupt gzip returns empty bytes safely
+    assert gunzip_if_needed([0x1F, 0x8B, 0x00, 0x00]).is_empty()
+}

@@ -36,6 +36,52 @@ pub fn stream_kind_of_url(url: str) -> StreamKind {
     .MpegTs
 }
 
+/// Extracts an XMLTV EPG URL from an `#EXTM3U` header (`url-tvg="..."` or `x-tvg-url="..."`), if present.
+pub fn parse_m3u_epg_url(raw: str) -> Option<str> {
+    let text = strip_utf8_bom(raw)
+    for raw_line in text.lines() {
+        let line = raw_line.trim()
+        if line.is_empty() { continue }
+        if !line.starts_with("#EXTM3U") { return .None }
+        let rest = line[7..].trim()
+        let bytes = std.bytes.of_str(rest)
+        let n = bytes.len()
+        let i: u64 = 0
+        while i < n {
+            while i < n && is_space(bytes[i]) { i += 1 }
+            if i >= n { break }
+            let k_start = i
+            while i < n && bytes[i] != '=' && !is_space(bytes[i]) { i += 1 }
+            if i >= n || bytes[i] != '=' {
+                while i < n && !is_space(bytes[i]) { i += 1 }
+                continue
+            }
+            let key = ascii_lower(rest[k_start..i].clone())
+            i += 1
+            if i >= n { break }
+            let val = ""
+            if bytes[i] == '"' {
+                i += 1
+                let v_start = i
+                while i < n && bytes[i] != '"' { i += 1 }
+                val = rest[v_start..i].clone()
+                if i < n && bytes[i] == '"' { i += 1 }
+            } else {
+                let v_start = i
+                while i < n && !is_space(bytes[i]) { i += 1 }
+                val = rest[v_start..i].clone()
+            }
+            if (key == "url-tvg" || key == "x-tvg-url") && !val.is_empty() {
+                // Some playlists list comma-separated EPG URLs; take the first.
+                let first = val.split(",")[0].trim().clone()
+                if !first.is_empty() { return .Some(first) }
+            }
+        }
+        return .None
+    }
+    .None
+}
+
 /// Parses an M3U / M3U8 IPTV playlist into a list of channels.
 /// Supports #EXTINF attributes (tvg-id, tvg-name, tvg-logo, group-title), #EXTGRP,
 /// #EXTVLCOPT:http-user-agent / http-referrer, and Kodi-style `url|Header=Val` suffixes.

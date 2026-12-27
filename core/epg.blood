@@ -1,0 +1,237 @@
+/// Pure XMLTV EPG parser (supporting plain `.xml` and gzipped `.xml.gz`) and Now/Next schedule index.
+namespace bloodtv.core
+
+@derive(Eq, Show)
+pub struct Program {
+    pub channel_id: str
+    pub start: i64
+    pub stop: i64
+    pub title: str
+    pub desc: str = ""
+}
+
+@derive(Eq, Show)
+pub struct NowNext {
+    pub now: Option<Program> = .None
+    pub next: Option<Program> = .None
+    pub progress: f32 = 0.0
+}
+
+pub struct Epg {
+    priv by_channel: Map<str, Vec<Program>> = Map.new()
+    pub total_programs: u64 = 0
+}
+
+pub fn Epg.empty() -> Epg { Epg {} }
+
+/// Decompresses gzip-encoded bytes (magic `0x1F 0x8B`), or returns `raw` unchanged if plain XML.
+pub fn gunzip_if_needed(raw: [u8]) -> Vec<u8> {
+    if raw.len() < 2 || raw[0] != 0x1F || raw[1] != 0x8B {
+        let out: Vec<u8> = []
+        for b in raw { out.push(b) }
+        return out
+    }
+    let dec = std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: 67_108_864 })
+    let out: Vec<u8> = []
+    let pos: u64 = 0
+    while pos < raw.len() {
+        let end = std.num.min(pos + 65_536, raw.len())
+        match (try dec.push_bounded(raw[pos..end], 4_194_304, mut out)) {
+            .Ok((consumed, _)) => {
+                if consumed == 0 { pos = end } else { pos += consumed }
+            }
+            .Err(_) => return []
+        }
+    }
+    let _ = try dec.finish_bounded(4_194_304, mut out)
+    out
+}
+
+/// Parses an XMLTV EPG document (plain UTF-8 XML or `.xml.gz`) into a channel-indexed schedule.
+pub fn parse_xmltv(raw_bytes: [u8]) -> Epg {
+    let bytes = gunzip_if_needed(raw_bytes)
+    let epg = Epg {}
+    if bytes.is_empty() { return epg }
+
+    let scanner = xml.Scanner.new()
+    scanner.push(bytes.view_of())
+    scanner.finish()
+
+    let in_prog = false
+    let cur_ch = ""
+    let cur_start: i64 = 0
+    let cur_stop: i64 = 0
+    let cur_title = ""
+    let cur_desc = ""
+    let capture_kind: u8 = 0 // 0 = none, 1 = title, 2 = desc
+
+    loop {
+        let step = match (try scanner.next()) {
+            .Ok(s) => s
+            .Err(_) => break
+        }
+        match step {
+            .Eof | .NeedMore => break
+            .Token { token } => {
+                let buf = scanner.buffer()
+                match token.kind {
+                    .StartTag => {
+                        if token.named(buf, "programme") {
+                            let ch = match token.attr(buf, "channel") { .Some(a) => a.value(buf), .None => "" }
+                            let st_s = match token.attr(buf, "start") { .Some(a) => a.value(buf), .None => "" }
+                            let sp_s = match token.attr(buf, "stop") { .Some(a) => a.value(buf), .None => "" }
+                            if !ch.is_empty() {
+                                match (parse_xmltv_time(st_s), parse_xmltv_time(sp_s)) {
+                                    (.Some(st), .Some(sp)) => {
+                                        in_prog = true
+                                        cur_ch = ascii_lower(ch.trim().clone())
+                                        cur_start = st
+                                        cur_stop = sp
+                                        cur_title = ""
+                                        cur_desc = ""
+                                        capture_kind = 0
+                                    }
+                                    _ => {}
+                                }
+                            }
+                        } else if in_prog && token.named(buf, "title") && cur_title.is_empty() {
+                            capture_kind = 1
+                        } else if in_prog && token.named(buf, "desc") && cur_desc.is_empty() {
+                            capture_kind = 2
+                        }
+                    }
+                    .Text | .Cdata => {
+                        if in_prog && capture_kind != 0 {
+                            let txt = xml.decode(token.content(buf))
+                            if capture_kind == 1 {
+                                cur_title.push(txt)
+                            } else if capture_kind == 2 {
+                                cur_desc.push(txt)
+                            }
+                        }
+                    }
+                    .EndTag => {
+                        if token.named(buf, "title") || token.named(buf, "desc") {
+                            capture_kind = 0
+                        } else if token.named(buf, "programme") && in_prog {
+                            in_prog = false
+                            capture_kind = 0
+                            let title = cur_title.trim().clone()
+                            if !title.is_empty() && cur_stop > cur_start {
+                                epg.insert_program(Program {
+                                    channel_id: cur_ch.clone()
+                                    start: cur_start
+                                    stop: cur_stop
+                                    title: title
+                                    desc: cur_desc.trim().clone()
+                                })
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    epg
+}
+
+priv fn Epg.insert_program(mut epg: Epg, move prog: Program) {
+    let key = prog.channel_id.clone()
+    let list = match epg.by_channel.get_cloned(key) {
+        .Some(v) => v
+        .None => []
+    }
+    list.push(move prog)
+    epg.by_channel.insert(key, list)
+    epg.total_programs += 1
+}
+
+/// Looks up the currently airing program ("Now") and earliest upcoming program ("Next")
+/// for a channel's `tvg-id` (or fallback `tvg-name`) at Unix timestamp `now_unix`.
+pub fn Epg.now_next(epg: Epg, channel_id: str, now_unix: i64) -> NowNext {
+    let key = ascii_lower(channel_id.trim().clone())
+    if key.is_empty() { return NowNext {} }
+    let .Some(list) = epg.by_channel.get_cloned(key) else { return NowNext {} }
+
+    let now_prog: Option<Program> = .None
+    let next_prog: Option<Program> = .None
+    for p in list {
+        if p.start <= now_unix && now_unix < p.stop {
+            now_prog = .Some(p.clone())
+        } else if p.start >= now_unix {
+            let take = match next_prog {
+                .Some(cur) => p.start < cur.start
+                .None => true
+            }
+            if take { next_prog = .Some(p.clone()) }
+        }
+    }
+
+    let progress: f32 = match now_prog {
+        .Some(p) => {
+            let span = (p.stop - p.start).to_f64()
+            if span > 0.0 {
+                let raw = (now_unix - p.start).to_f64() / span
+                if raw < 0.0 { 0.0 } else if raw > 1.0 { 1.0 } else { raw.to_f32() }
+            } else {
+                0.0
+            }
+        }
+        .None => 0.0
+    }
+
+    NowNext { now: now_prog, next: next_prog, progress }
+}
+
+/// Parses an XMLTV timestamp (`YYYYMMDDHHMMSS [+/-HHMM]`) into Unix epoch seconds.
+pub fn parse_xmltv_time(raw: str) -> Option<i64> {
+    let s = raw.trim()
+    if s.len() < 14 { return .None }
+    let year: Option<i64> = try std.num.parse_i64(s[0..4].clone())
+    let month: Option<i64> = try std.num.parse_i64(s[4..6].clone())
+    let day: Option<i64> = try std.num.parse_i64(s[6..8].clone())
+    let hour: Option<i64> = try std.num.parse_i64(s[8..10].clone())
+    let min: Option<i64> = try std.num.parse_i64(s[10..12].clone())
+    let sec: Option<i64> = try std.num.parse_i64(s[12..14].clone())
+
+    let (.Some(y), .Some(m), .Some(d), .Some(h), .Some(mi), .Some(se)) = (year, month, day, hour, min, sec) else {
+        return .None
+    }
+    if m < 1 || m > 12 || d < 1 || d > 31 || h < 0 || h > 23 || mi < 0 || mi > 59 || se < 0 || se > 60 {
+        return .None
+    }
+
+    let days = days_from_civil(y, m, d)
+    let utc = days * 86_400 + h * 3600 + mi * 60 + se
+
+    // Optional timezone offset (`+HHMM` or `-HHMM`)
+    let rest = s[14..].trim()
+    let tz_secs: i64 = 0
+    if rest.len() >= 5 {
+        let sign_b = rest.byte(0)
+        if sign_b == '+' || sign_b == '-' {
+            let tzh: Option<i64> = try std.num.parse_i64(rest[1..3].clone())
+            let tzm: Option<i64> = try std.num.parse_i64(rest[3..5].clone())
+            match (tzh, tzm) {
+                (.Some(oh), .Some(om)) => {
+                    let mag = oh * 3600 + om * 60
+                    tz_secs = if sign_b == '+' { mag } else { -mag }
+                }
+                _ => {}
+            }
+        }
+    }
+    .Some(utc - tz_secs)
+}
+
+/// Howard Hinnant's exact civil-to-days algorithm (days since 1970-01-01).
+priv fn days_from_civil(y_in: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y_in - 1 } else { y_in }
+    let era = if y >= 0 { y / 400 } else { (y - 399) / 400 }
+    let yoe = y - era * 400
+    let mp = if m > 2 { m - 3 } else { m + 9 }
+    let doy = (153 * mp + 2) / 5 + d - 1
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy
+    era * 146_097 + doe - 719_468
+}

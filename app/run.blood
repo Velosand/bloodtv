@@ -1,17 +1,27 @@
-/// BloodTV main window loop, background workers (relay + playlist fetcher), persistence, and headless `look` renderer.
+/// BloodTV main window loop, concurrent background workers (relay, playlist, EPG, logos),
+/// macOS media keys, Floating PiP, stall auto-recovery, and headless `look` renderer.
 namespace bloodtv
 
-pub bundle Runtime = { std.sys.Host, std.tasks.Tasks, ui.WindowHost, bloodtv.sources.Net, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.Layers, bloodtv.window.Panels, mackit.base.Cf, mackit.base.Runtime }
+pub bundle Runtime = { std.sys.Host, std.tasks.Tasks, ui.WindowHost, bloodtv.sources.Net, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime }
 
 priv struct FetchResult {
     title: str
     channels: Vec<bloodtv.core.Channel>
+    epg_url: Option<str>
+    error: str
+}
+
+priv struct EpgResult {
+    epg: bloodtv.core.Epg
     error: str
 }
 
 priv struct Screen {
     player: Vec<bloodtv.player.MacPlayer> = []
     plane: Option<bloodtv.window.Plane> = .None
+    plane_win: Win = .Main
+    media_keys: Option<bloodtv.window.MediaKeys> = .None
+    last_now_playing: str = ""
 }
 
 /// Runs the BloodTV macOS GUI app. Optionally accepts an initial `.m3u` path or URL on the command line.
@@ -27,9 +37,12 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
         .None => support_dir()
     }
     let _ = try std.sys.Fs.make_dir_all(support)
+    let logo_dir = std.path.join(support, "logos")
+    let _ = try std.sys.Fs.make_dir_all(logo_dir)
     let lib_path = std.path.join(support, "library.json")
 
     let a = App.with_samples()
+    a.now_unix = std.time.wall_ns() / 1_000_000_000
     let saved_raw: Option<str> = try std.sys.Fs.read_text(lib_path)
     if saved_raw is .Some(raw) {
         if (try std.json.decode<bloodtv.core.Library>(raw)) is .Ok(saved) {
@@ -58,6 +71,11 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
         }
     }
 
+    if !a.library.epg_url.is_empty() {
+        a.loading_epg = true
+        a.pending.push(.LoadEpg(a.library.epg_url.clone()))
+    }
+
     let opened: Option<(bloodtv.relay.Relay, std.os.Fd)> = try bloodtv.relay.Relay.open()
     let .Some((relay, listener)) = move opened else {
         std.sys.Stdio.eprintln("BloodTV: failed to open local relay socket")
@@ -66,15 +84,17 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
 
     let fetch_jobs: Shared<Mutex<Vec<(str, str)>>> = Shared.new_mutex<Vec<(str, str)>>([])
     let inbox: Shared<Mutex<Vec<FetchResult>>> = Shared.new_mutex<Vec<FetchResult>>([])
-    let cancel_fetch: Shared<Atomic<bool>> = Shared.new_atomic(false)
+    let epg_jobs: Shared<Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+    let epg_inbox: Shared<Mutex<Vec<EpgResult>>> = Shared.new_mutex<Vec<EpgResult>>([])
+    let logo_jobs: Shared<Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+    let logo_inbox: Shared<Mutex<Vec<DecodedLogo>>> = Shared.new_mutex<Vec<DecodedLogo>>([])
+    let cancel_bg: Shared<Atomic<bool>> = Shared.new_atomic(false)
 
-    // Transfer linear Relay shares to background workers via a buffered Channel.
     let relay_ch = std.sync.Channel.new<bloodtv.relay.Relay>(4)
     send_relay(relay_ch, relay.share())
     send_relay(relay_ch, relay.share())
     let raw_listener = listener.borrow().raw_fd()
 
-    // Run HTTP relay server, MPEG-TS upstream pump, and playlist URL fetcher beside the UI loop.
     let status: u8 = relay_ch.with_receiver { given =>
         let code: u8 = 0
         scope {
@@ -101,20 +121,40 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
             let fetch_task = fork {
                 let q = fetch_jobs.share()
                 let out = inbox.share()
-                let stop = cancel_fetch.share()
+                let stop = cancel_bg.share()
                 run_playlist_fetcher(q, out, stop)
                 Shared.release_mutex(move q)
                 Shared.release_mutex(move out)
                 Shared.release_atomic(move stop)
             }
+            let epg_task = fork {
+                let q = epg_jobs.share()
+                let out = epg_inbox.share()
+                let stop = cancel_bg.share()
+                run_epg_fetcher(q, out, stop)
+                Shared.release_mutex(move q)
+                Shared.release_mutex(move out)
+                Shared.release_atomic(move stop)
+            }
+            let logo_task = fork {
+                let q = logo_jobs.share()
+                let out = logo_inbox.share()
+                let stop = cancel_bg.share()
+                run_logo_fetcher(q, out, logo_dir, stop)
+                Shared.release_mutex(move q)
+                Shared.release_mutex(move out)
+                Shared.release_atomic(move stop)
+            }
 
-            code = window_loop(mut a, relay, fetch_jobs, inbox, lib_path, move script)
+            code = window_loop(mut a, relay, fetch_jobs, inbox, epg_jobs, epg_inbox, logo_jobs, logo_inbox, lib_path, move script)
 
-            cancel_fetch.with { c => c.store(true, .Release) }
+            cancel_bg.with { c => c.store(true, .Release) }
             relay.stop()
             std.tasks.Task.join_ok(move http_task)
             std.tasks.Task.join_ok(move pump_task)
             std.tasks.Task.join_ok(move fetch_task)
+            std.tasks.Task.join_ok(move epg_task)
+            std.tasks.Task.join_ok(move logo_task)
         }
         code
     }
@@ -122,7 +162,11 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
     std.sync.Channel.close_drain(move relay_ch, { move r => r.release() })
     Shared.release_mutex(move fetch_jobs)
     Shared.release_mutex(move inbox)
-    Shared.release_atomic(move cancel_fetch)
+    Shared.release_mutex(move epg_jobs)
+    Shared.release_mutex(move epg_inbox)
+    Shared.release_mutex(move logo_jobs)
+    Shared.release_mutex(move logo_inbox)
+    Shared.release_atomic(move cancel_bg)
     relay.release()
     std.sys.Net.close_quiet(move listener)
     status
@@ -154,12 +198,88 @@ priv fn run_playlist_fetcher(
         let res = try bloodtv.sources.fetch_url(url, opts, { => !stop.with({ c => c.load(.Acquire) }) })
         let item = match res {
             .Ok(reply) => match (try std.text.from_utf8_slice(reply.body.view_of())) {
-                .Ok(text) => FetchResult { title: title.clone(), channels: bloodtv.core.parse_m3u(text), error: "" }
-                .Err(_) => FetchResult { title: title.clone(), channels: [], error: "Playlist is not valid UTF-8" }
+                .Ok(text) => FetchResult {
+                    title: title.clone()
+                    channels: bloodtv.core.parse_m3u(text)
+                    epg_url: bloodtv.core.parse_m3u_epg_url(text)
+                    error: ""
+                }
+                .Err(_) => FetchResult { title: title.clone(), channels: [], epg_url: .None, error: "Playlist is not valid UTF-8" }
             }
-            .Err(e) => FetchResult { title: title.clone(), channels: [], error: "Failed to fetch playlist (${e})" }
+            .Err(e) => FetchResult { title: title.clone(), channels: [], epg_url: .None, error: "Failed to fetch playlist (${e})" }
         }
         inbox.with_mutex { mut out => out.push(item) }
+    }
+}
+
+priv fn run_epg_fetcher(
+    jobs: Shared<Mutex<Vec<str>>>,
+    inbox: Shared<Mutex<Vec<EpgResult>>>,
+    stop: Shared<Atomic<bool>>,
+) needs { bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock, std.sys.Fs } {
+    loop {
+        if stop.with({ c => c.load(.Acquire) }) { break }
+        let next: Option<str> = jobs.with_mutex { mut q =>
+            if q.is_empty() { .None } else { (try q.remove(0)).ok() }
+        }
+        let .Some(loc) = next else {
+            std.time.sleep(std.time.millis(40))
+            continue
+        }
+        let raw: Result<Vec<u8>, str> = if loc.starts_with("http://") || loc.starts_with("https://") {
+            let opts = bloodtv.sources.RequestOpts { max_bytes: 67_108_864, timeout_secs: 45.0 }
+            match (try bloodtv.sources.fetch_url(loc, opts, { => !stop.with({ c => c.load(.Acquire) }) })) {
+                .Ok(reply) => .Ok(reply.body)
+                .Err(e) => .Err("Failed to fetch EPG (${e})")
+            }
+        } else {
+            match (try std.sys.Fs.read(loc)) {
+                .Ok(bytes) => .Ok(bytes)
+                .Err(_) => .Err("Could not read EPG file: ${loc}")
+            }
+        }
+        let item = match move raw {
+            .Ok(bytes) => EpgResult { epg: bloodtv.core.parse_xmltv(bytes.view_of()), error: "" }
+            .Err(msg) => EpgResult { epg: bloodtv.core.Epg.empty(), error: msg }
+        }
+        inbox.with_mutex { mut out => out.push(item) }
+    }
+}
+
+priv fn run_logo_fetcher(
+    jobs: Shared<Mutex<Vec<str>>>,
+    inbox: Shared<Mutex<Vec<DecodedLogo>>>,
+    cache_dir: str,
+    stop: Shared<Atomic<bool>>,
+) needs { bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock, std.sys.Fs } {
+    loop {
+        if stop.with({ c => c.load(.Acquire) }) { break }
+        let next: Option<str> = jobs.with_mutex { mut q =>
+            if q.is_empty() { .None } else { (try q.remove(0)).ok() }
+        }
+        let .Some(url) = next else {
+            std.time.sleep(std.time.millis(45))
+            continue
+        }
+        let cache_path = std.path.join(cache_dir, "${logo_cache_key(url)}.bin")
+        let bytes: Option<Vec<u8>> = match (try std.sys.Fs.read(cache_path)) {
+            .Ok(b) if !b.is_empty() => .Some(b)
+            _ => {
+                let opts = bloodtv.sources.RequestOpts { max_bytes: 4_194_304, timeout_secs: 10.0 }
+                match (try bloodtv.sources.fetch_url(url, opts, { => !stop.with({ c => c.load(.Acquire) }) })) {
+                    .Ok(reply) => {
+                        let _ = try std.sys.Fs.write(cache_path, reply.body.clone())
+                        .Some(reply.body)
+                    }
+                    .Err(_) => .None
+                }
+            }
+        }
+        if bytes is .Some(raw) {
+            if decode_logo_bytes(url, raw.view_of()) is .Some(decoded) {
+                inbox.with_mutex { mut out => out.push(decoded) }
+            }
+        }
     }
 }
 
@@ -168,6 +288,10 @@ priv fn window_loop(
     relay: bloodtv.relay.Relay,
     fetch_jobs: Shared<Mutex<Vec<(str, str)>>>,
     inbox: Shared<Mutex<Vec<FetchResult>>>,
+    epg_jobs: Shared<Mutex<Vec<str>>>,
+    epg_inbox: Shared<Mutex<Vec<EpgResult>>>,
+    logo_jobs: Shared<Mutex<Vec<str>>>,
+    logo_inbox: Shared<Mutex<Vec<DecodedLogo>>>,
     lib_path: str,
     move script: Vec<Msg>,
 ) -> u8 needs { Runtime } {
@@ -175,182 +299,321 @@ priv fn window_loop(
     let r = if headless { ui.app.Runner.open_headless<Win, Msg>() } else { ui.app.Runner.open<Win, Msg>() }
     defer r.close()
     let screen = Screen {}
+    if !headless {
+        screen.media_keys = .Some(bloodtv.window.MediaKeys.open())
+    }
     let script_idx: u64 = 0
     let settle_turns: u64 = 0
 
     loop {
-            let going = r.next(
-                mut a,
-                { a, mut sh => declare_shell(a, mut sh) },
-                { _id, a, mut v => draw(a, mut v) },
-                { mut a, move m, mut _c => a.hear(move m) },
-            )
-            if !going { break }
+        a.now_unix = std.time.wall_ns() / 1_000_000_000
+        let going = r.next(
+            mut a,
+            { a, mut sh => declare_shell(a, mut sh) },
+            { id, a, mut v => if id == .Float { draw_float(a, mut v) } else { draw(a, mut v) } },
+            { mut a, move m, mut _c => a.hear(move m) },
+        )
+        if !going { break }
 
-            if headless {
-                if script_idx < script.len() {
-                    let next_msg = script[script_idx].clone()
-                    script_idx += 1
-                    a.hear(move next_msg)
-                } else {
-                    settle_turns += 1
-                    if settle_turns >= 4 {
-                        r.request_quit()
-                        break
-                    }
+        if headless {
+            if script_idx < script.len() {
+                let next_msg = script[script_idx].clone()
+                script_idx += 1
+                a.hear(move next_msg)
+            } else {
+                settle_turns += 1
+                if settle_turns >= 4 {
+                    r.request_quit()
+                    break
                 }
-                r.invalidate_all()
-                r.wake_now()
             }
+            r.invalidate_all()
+            r.wake_now()
+        }
 
-            let changed = false
+        let changed = false
 
-            // Drain completed playlist loads from background workers
-            let arrived = inbox.with_mutex { mut q => std.mem.take(mut q) }
-            for res in move arrived {
+        // Poll macOS hardware media keys & AirPods
+        if screen.media_keys is .Some(mk) {
+            for cmd in mk.poll() {
                 changed = true
-                a.loading_playlist = false
-                if !res.error.is_empty() {
-                    a.tell(res.error)
-                } else {
-                    let count = res.channels.len()
-                    a.set_channels(res.title, move res.channels)
-                    a.tell("Loaded ${count} channels")
+                match cmd {
+                    .Play => if a.watching is .Some(w) && w.paused { a.hear(.TogglePause) }
+                    .Pause => if a.watching is .Some(w) && !w.paused { a.hear(.TogglePause) }
+                    .Toggle => a.hear(.TogglePause)
+                    .Next => a.hear(.Zap(1))
+                    .Prev => a.hear(.Zap(-1))
                 }
-            }
-
-            // Execute side effects queued by `App.hear`
-            let effects = std.mem.take(mut a.pending)
-            for eff in move effects {
-                changed = true
-                match move eff {
-                    .PlayChannel(ch, vis_idx) => {
-                        close_screen(mut screen, relay)
-                        let (play_url, badge) = relay.prepare(ch)
-                        let opened = bloodtv.player.MacPlayer.open(play_url, a.library.volume, a.library.muted)
-                        match move opened {
-                            .Some(p) => {
-                                let host = r.window_handle(.Main)
-                                let plane: Option<bloodtv.window.Plane> = if host != 0 { bloodtv.window.Plane.open(host, p.raw()) } else { .None }
-                                a.plane_attached = plane is .Some(_)
-                                screen.plane = plane
-                                screen.player.push(p)
-                                a.watching = .Some(Watching {
-                                    channel: ch
-                                    visible_index: vis_idx
-                                    play_url: play_url
-                                    route_badge: badge
-                                    stage: "Connecting..."
-                                })
-                            }
-                            .None => {
-                                a.plane_attached = false
-                                a.tell("Could not open stream URL")
-                            }
-                        }
-                    }
-                    .StopPlayback => {
-                        close_screen(mut screen, relay)
-                        a.plane_attached = false
-                    }
-                    .TogglePause => {
-                        if !screen.player.is_empty() {
-                            if screen.player[0].wants_play {
-                                screen.player[0].pause()
-                            } else {
-                                screen.player[0].play()
-                            }
-                        }
-                    }
-                    .SetMute(m) => {
-                        if !screen.player.is_empty() { screen.player[0].set_muted(m) }
-                    }
-                    .SetVolume(vol) => {
-                        if !screen.player.is_empty() { screen.player[0].set_volume(vol) }
-                    }
-                    .ToggleFullscreen => {
-                        let host = r.window_handle(.Main)
-                        if host != 0 { bloodtv.window.toggle_fullscreen(host) }
-                    }
-                    .OpenFilePanel => {
-                        if bloodtv.window.ask_playlist_file() is .Some(path) {
-                            let label = short_label(path)
-                            let _ = a.library.add_playlist(bloodtv.core.PlaylistSource { name: label.clone(), location: path.clone(), is_file: true })
-                            a.loading_playlist = true
-                            a.pending.push(.LoadFile(label, path))
-                            a.pending.push(.SaveLibrary)
-                        }
-                    }
-                    .LoadFile(title, path) => {
-                        let read_res: Option<str> = try std.sys.Fs.read_text(path)
-                        match read_res {
-                            .Some(text) => {
-                                let chs = bloodtv.core.parse_m3u(text)
-                                let count = chs.len()
-                                a.set_channels(title, move chs)
-                                a.tell("Loaded ${count} channels from file")
-                            }
-                            .None => {
-                                a.loading_playlist = false
-                                a.tell("Could not read playlist file: ${path}")
-                            }
-                        }
-                    }
-                    .LoadUrl(title, url) => {
-                        fetch_jobs.with_mutex { mut q => q.push((title, url)) }
-                    }
-                    .SaveLibrary => {
-                        let _ = try std.sys.write_text(lib_path, std.json.encode(a.library))
-                    }
-                }
-            }
-
-            // Tend AVPlayer & sync playback status into UI state
-            if !screen.player.is_empty() {
-                screen.player[0].tend()
-                let pst = screen.player[0].state()
-                let rst = relay.status()
-                match move a.watching {
-                    .Some(w) => {
-                        let next_stage = match pst {
-                            .Loading => "Connecting..."
-                            .Playing => "Live"
-                            .Buffering => "Buffering..."
-                            .Paused => "Paused"
-                            .Failed(_) => "Failed"
-                        }
-                        let next_err = match pst {
-                            .Failed(e) => e
-                            _ => rst.error.clone()
-                        }
-                        if w.stage != next_stage || w.error != next_err || w.bytes_received != rst.bytes_received || w.segments_ready != rst.segments_ready {
-                            w.stage = next_stage
-                            w.error = next_err
-                            w.bytes_received = rst.bytes_received
-                            w.segments_ready = rst.segments_ready
-                            changed = true
-                        }
-                        a.watching = .Some(w)
-                    }
-                    .None => a.watching = .None
-                }
-            }
-
-            if changed {
-                r.invalidate_all()
-                r.wake_now()
             }
         }
+
+        // Drain completed playlist loads
+        let arrived = inbox.with_mutex { mut q => std.mem.take(mut q) }
+        for res in move arrived {
+            changed = true
+            a.loading_playlist = false
+            if !res.error.is_empty() {
+                a.tell(res.error)
+            } else {
+                let count = res.channels.len()
+                a.set_channels(res.title, move res.channels)
+                a.tell("Loaded ${count} channels")
+                if res.epg_url is .Some(epg_u) && a.library.epg_url.is_empty() {
+                    a.loading_epg = true
+                    a.pending.push(.LoadEpg(epg_u))
+                }
+            }
+        }
+
+        // Drain completed EPG loads
+        let epg_arrived = epg_inbox.with_mutex { mut q => std.mem.take(mut q) }
+        for eres in move epg_arrived {
+            changed = true
+            a.loading_epg = false
+            if !eres.error.is_empty() {
+                a.tell(eres.error)
+            } else {
+                let n = eres.epg.total_programs
+                a.epg = move eres.epg
+                a.tell("Loaded EPG (${n} programmes)")
+            }
+        }
+
+        // Drain decoded channel logos and upload to Metal
+        let logos_arrived = logo_inbox.with_mutex { mut q => std.mem.take(mut q) }
+        for dec in move logos_arrived {
+            let uploaded: Option<ui.ImageId> = .None
+            let _ = r.with_window(.Main) { mut w =>
+                uploaded = .Some(w.upload_image(dec.rgba.view_of(), dec.width, dec.height))
+            }
+            if uploaded is .Some(img_id) {
+                a.logos.insert(dec.url, img_id)
+                changed = true
+            }
+        }
+
+        // Queue visible channel logos for background fetch (up to 40 visible at a time)
+        let to_fetch: Vec<str> = []
+        let lim = std.num.min(a.visible.len(), 40)
+        for i in 0..lim {
+            let ch_idx = a.visible[i]
+            if ch_idx < a.channels.len() {
+                let u = a.channels[ch_idx].logo
+                if (u.starts_with("http://") || u.starts_with("https://")) && !a.logos_requested.contains(u) {
+                    let _ = a.logos_requested.insert(u.clone())
+                    to_fetch.push(u.clone())
+                }
+            }
+        }
+        if !to_fetch.is_empty() {
+            logo_jobs.with_mutex { mut q =>
+                for u in move to_fetch { q.push(u) }
+            }
+        }
+
+        // Execute side effects queued by `App.hear`
+        let effects = std.mem.take(mut a.pending)
+        for eff in move effects {
+            changed = true
+            match move eff {
+                .PlayChannel(ch, vis_idx) => {
+                    close_player_only(mut screen, relay)
+                    let (play_url, badge) = relay.prepare(ch)
+                    let opened = bloodtv.player.MacPlayer.open(play_url, a.library.volume, a.library.muted)
+                    match move opened {
+                        .Some(p) => {
+                            let target_win: Win = if a.floating { .Float } else { .Main }
+                            attach_plane(mut screen, mut r, target_win, p.raw())
+                            a.plane_attached = screen.plane is .Some(_)
+                            screen.player.push(p)
+                            a.watching = .Some(Watching {
+                                channel: ch
+                                visible_index: vis_idx
+                                play_url: play_url
+                                route_badge: badge
+                                stage: "Connecting..."
+                            })
+                        }
+                        .None => {
+                            a.plane_attached = false
+                            a.tell("Could not open stream URL")
+                        }
+                    }
+                }
+                .StopPlayback => {
+                    close_player_only(mut screen, relay)
+                    a.plane_attached = false
+                    bloodtv.window.set_now_playing("", "", false)
+                    screen.last_now_playing = ""
+                }
+                .TogglePause => {
+                    if !screen.player.is_empty() {
+                        if screen.player[0].wants_play {
+                            screen.player[0].pause()
+                        } else {
+                            screen.player[0].play()
+                        }
+                    }
+                }
+                .SetMute(m) => {
+                    if !screen.player.is_empty() { screen.player[0].set_muted(m) }
+                }
+                .SetVolume(vol) => {
+                    if !screen.player.is_empty() { screen.player[0].set_volume(vol) }
+                }
+                .ToggleFullscreen => {
+                    let host = r.window_handle(.Main)
+                    if host != 0 { bloodtv.window.toggle_fullscreen(host) }
+                }
+                .ToggleFloat(to_float) => {
+                    let target: Win = if to_float { .Float } else { .Main }
+                    if !screen.player.is_empty() {
+                        attach_plane(mut screen, mut r, target, screen.player[0].raw())
+                        a.plane_attached = screen.plane is .Some(_)
+                    }
+                }
+                .HideCursor => {
+                    if !headless { bloodtv.window.hide_cursor_until_move() }
+                }
+                .OpenFilePanel => {
+                    if bloodtv.window.ask_playlist_file() is .Some(path) {
+                        let label = short_label(path)
+                        let _ = a.library.add_playlist(bloodtv.core.PlaylistSource { name: label.clone(), location: path.clone(), is_file: true })
+                        a.loading_playlist = true
+                        a.pending.push(.LoadFile(label, path))
+                        a.pending.push(.SaveLibrary)
+                    }
+                }
+                .LoadFile(title, path) => {
+                    let read_res: Option<str> = try std.sys.Fs.read_text(path)
+                    match read_res {
+                        .Some(text) => {
+                            let chs = bloodtv.core.parse_m3u(text)
+                            let epg_u = bloodtv.core.parse_m3u_epg_url(text)
+                            let count = chs.len()
+                            a.set_channels(title, move chs)
+                            a.tell("Loaded ${count} channels from file")
+                            if epg_u is .Some(eu) && a.library.epg_url.is_empty() {
+                                a.loading_epg = true
+                                a.pending.push(.LoadEpg(eu))
+                            }
+                        }
+                        .None => {
+                            a.loading_playlist = false
+                            a.tell("Could not read playlist file: ${path}")
+                        }
+                    }
+                }
+                .LoadUrl(title, url) => {
+                    fetch_jobs.with_mutex { mut q => q.push((title, url)) }
+                }
+                .LoadEpg(loc) => {
+                    epg_jobs.with_mutex { mut q => q.push(loc) }
+                }
+                .SaveLibrary => {
+                    let _ = try std.sys.write_text(lib_path, std.json.encode(a.library))
+                }
+            }
+        }
+
+        // Re-attach AVPlayerLayer if target window opened on this turn (e.g. first turn of Floating PiP)
+        if !screen.player.is_empty() {
+            let want_win: Win = if a.floating { .Float } else { .Main }
+            if screen.plane is .None || screen.plane_win != want_win {
+                let host = r.window_handle(want_win)
+                if host != 0 {
+                    attach_plane(mut screen, mut r, want_win, screen.player[0].raw())
+                    a.plane_attached = screen.plane is .Some(_)
+                    changed = true
+                }
+            }
+        }
+
+        // Tend AVPlayer, sync playback status, auto-retry on prolonged stall, and update Control Center
+        if !screen.player.is_empty() {
+            screen.player[0].tend()
+            let pst = screen.player[0].state()
+            let rst = relay.status()
+            match move a.watching {
+                .Some(w) => {
+                    let next_stage = match pst {
+                        .Loading => "Connecting..."
+                        .Playing => "Live"
+                        .Buffering => "Buffering..."
+                        .Paused => "Paused"
+                        .Failed(_) => "Failed"
+                    }
+                    let next_err = match pst {
+                        .Failed(e) => e
+                        _ => rst.error.clone()
+                    }
+                    if next_stage == "Buffering..." {
+                        w.buffering_ticks += 1
+                        if w.buffering_ticks >= 85 && w.auto_retries < 2 {
+                            w.buffering_ticks = 0
+                            w.auto_retries += 1
+                            a.pending.push(.PlayChannel(w.channel.clone(), w.visible_index))
+                        }
+                    } else {
+                        w.buffering_ticks = 0
+                    }
+
+                    let nn = a.epg.now_next(w.channel.id, a.now_unix)
+                    let sub = match nn.now {
+                        .Some(np) => np.title
+                        .None => w.channel.group.clone()
+                    }
+                    let np_key = "${w.channel.name}|${sub}|${w.paused}"
+                    if !headless && screen.last_now_playing != np_key {
+                        screen.last_now_playing = np_key
+                        bloodtv.window.set_now_playing(w.channel.name, sub, !w.paused)
+                    }
+
+                    if w.stage != next_stage || w.error != next_err || w.bytes_received != rst.bytes_received || w.segments_ready != rst.segments_ready {
+                        w.stage = next_stage
+                        w.error = next_err
+                        w.bytes_received = rst.bytes_received
+                        w.segments_ready = rst.segments_ready
+                        changed = true
+                    }
+                    a.watching = .Some(w)
+                }
+                .None => a.watching = .None
+            }
+        }
+
+        if changed {
+            r.invalidate_all()
+            r.wake_now()
+        }
+    }
 
     close_screen(mut screen, relay)
     let _ = try std.sys.write_text(lib_path, std.json.encode(a.library))
     0
 }
 
+priv fn attach_plane(
+    mut screen: Screen,
+    mut r: ui.app.Runner<Win, Msg>,
+    win: Win,
+    player_ref: mackit.base.Ref,
+) needs { bloodtv.window.AppKit, bloodtv.window.Layers, mackit.base.Cf, mackit.base.Runtime } {
+    if screen.plane is .Some(old) {
+        old.close()
+        screen.plane = .None
+    }
+    let host = r.window_handle(win)
+    if host != 0 {
+        screen.plane = bloodtv.window.Plane.open(host, player_ref)
+        screen.plane_win = win
+    }
+}
+
 priv fn declare_shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {
     let title = match a.watching {
-        .Some(w) => "BloodTV — ${w.channel.name}"
-        .None => "BloodTV"
+        .Some(w) if !a.floating => "BloodTV — ${w.channel.name}"
+        _ => "BloodTV"
     }
     let kind = ui.app.WindowKind.Standard {
         initial_size: ui.app.Size { w: 1180.0, h: 740.0 }
@@ -358,10 +621,21 @@ priv fn declare_shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {
         toolbar: .Unified { sidebar_w: SIDEBAR_W }
     }
     sh.window_with(.Main, title, ui.app.WindowSpec { kind, theme: .Dark })
+
+    if a.floating && a.is_watching() {
+        let p_title = match a.watching { .Some(w) => w.channel.name.clone(), .None => "BloodTV PiP" }
+        let fkind = ui.app.WindowKind.FloatingPanel {
+            size: ui.app.Size { w: 460.0, h: 260.0 }
+            min: .Some(ui.app.Size { w: 300.0, h: 170.0 })
+        }
+        sh.window_with(.Float, p_title, ui.app.WindowSpec { kind: fkind, theme: .Dark })
+        sh.on_close(.ToggleFloat)
+    }
+
     sh.every("tick", std.time.millis(120), .Tick)
 }
 
-priv fn close_screen(mut screen: Screen, relay: bloodtv.relay.Relay) needs { bloodtv.player.Av, bloodtv.window.Layers, mackit.base.Cf } {
+priv fn close_player_only(mut screen: Screen, relay: bloodtv.relay.Relay) needs { bloodtv.player.Av, bloodtv.window.Layers, mackit.base.Cf } {
     if screen.plane is .Some(pl) {
         pl.close()
         screen.plane = .None
@@ -374,36 +648,57 @@ priv fn close_screen(mut screen: Screen, relay: bloodtv.relay.Relay) needs { blo
     relay.stop_stream()
 }
 
+priv fn close_screen(mut screen: Screen, relay: bloodtv.relay.Relay) needs { bloodtv.player.Av, bloodtv.window.Layers, bloodtv.window.MediaDeck, mackit.base.Cf } {
+    close_player_only(mut screen, relay)
+    if screen.media_keys is .Some(mk) {
+        mk.close()
+        screen.media_keys = .None
+    }
+}
+
 priv fn support_dir() -> str needs { std.sys.Env } {
     let home = std.sys.Env.var("HOME") ?? "."
     std.path.join(home, "Library/Application Support/BloodTV")
 }
 
-/// Renders a deterministic headless PNG screenshot of a BloodTV screen (`guide`, `player`, `dialog`).
+/// Renders a deterministic headless PNG screenshot of a BloodTV screen (`guide`, `player`, `dialog`, `epg`, `float`).
 pub fn render_look(page: str, out_path: str) -> bool needs { ui.WindowHost } {
     let a = App.with_samples()
     a.headless_preview = true
+    a.now_unix = 1_798_390_000
     let demo_m3u = """
 #EXTM3U
-#EXTINF:-1 group-title="News",BBC World News HD
+#EXTINF:-1 tvg-id="bbc.news" tvg-logo="https://demo/bbc.png" group-title="News",BBC World News HD
 http://iptv.example/live/bbc_world.ts
-#EXTINF:-1 group-title="News",Al Jazeera English
+#EXTINF:-1 tvg-id="aje.news" tvg-logo="https://demo/aje.png" group-title="News",Al Jazeera English
 https://live-hls-web-aje.getaj.net/AJE/index.m3u8
-#EXTINF:-1 group-title="Sports",Sky Sports F1 4K
+#EXTINF:-1 tvg-id="sky.f1" tvg-logo="https://demo/f1.png" group-title="Sports",Sky Sports F1 4K
 http://iptv.example/live/sky_f1.ts
-#EXTINF:-1 group-title="Sports",Eurosport 1 HD
+#EXTINF:-1 tvg-id="euro.1" tvg-logo="https://demo/euro.png" group-title="Sports",Eurosport 1 HD
 http://iptv.example/live/eurosport1.ts
-#EXTINF:-1 group-title="Movies",Apple BipBop Test
+#EXTINF:-1 tvg-id="apple.bip" group-title="Movies",Apple BipBop Test
 https://devstreaming-cdn.apple.com/videos/streaming/examples/img_bipbop_adv_example_ts/master.m3u8
-#EXTINF:-1 group-title="Movies",Big Buck Bunny HLS
+#EXTINF:-1 tvg-id="mux.bbb" group-title="Movies",Big Buck Bunny HLS
 https://test-streams.mux.dev/x36xhzz/x36xhzz.m3u8
-#EXTINF:-1 group-title="Documentary",NASA TV UHD
+#EXTINF:-1 tvg-id="nasa.uhd" group-title="Documentary",NASA TV UHD
 https://ntv1.akamaized.net/hls/live/2014075/NASA-NTV1-HLS/master.m3u8
 """
+    let demo_epg = """
+<tv>
+  <programme start="20261227160000 +0000" stop="20261227173000 +0000" channel="bbc.news"><title>World News Today</title></programme>
+  <programme start="20261227173000 +0000" stop="20261227183000 +0000" channel="bbc.news"><title>HARDtalk</title></programme>
+  <programme start="20261227160000 +0000" stop="20261227180000 +0000" channel="aje.news"><title>Inside Story</title></programme>
+  <programme start="20261227160000 +0000" stop="20261227183000 +0000" channel="sky.f1"><title>Formula 1 Grand Prix Live</title></programme>
+  <programme start="20261227183000 +0000" stop="20261227193000 +0000" channel="sky.f1"><title>Paddock Post-Race Show</title></programme>
+  <programme start="20261227160000 +0000" stop="20261227174500 +0000" channel="euro.1"><title>Alpine Skiing World Cup</title></programme>
+</tv>
+"""
     a.set_channels("My IPTV Playlist", bloodtv.core.parse_m3u(demo_m3u))
+    a.epg = bloodtv.core.parse_xmltv(std.bytes.of_str(demo_epg))
     let _ = a.library.toggle_favorite("http://iptv.example/live/sky_f1.ts")
     let _ = a.library.toggle_favorite("https://live-hls-web-aje.getaj.net/AJE/index.m3u8")
 
+    let win: Win = .Main
     match page {
         "player" => {
             a.watching = .Some(Watching {
@@ -418,31 +713,55 @@ https://ntv1.akamaized.net/hls/live/2014075/NASA-NTV1-HLS/master.m3u8
                 show_mini_guide: true
             })
         }
+        "float" => {
+            win = .Float
+            a.floating = true
+            a.watching = .Some(Watching {
+                channel: a.channels[2].clone()
+                visible_index: 2
+                play_url: "http://127.0.0.1:52104/s/demo/1/live.m3u8"
+                route_badge: "TS -> HLS Relay"
+                stage: "Live"
+            })
+        }
         "dialog" => {
             a.url_dialog_open = true
             a.name_input = "Living Room IPTV"
             a.url_input = "https://provider.example/get.php?type=m3u_plus"
+        }
+        "epg" => {
+            a.epg_dialog_open = true
+            a.epg_input = "https://epg.example/guide.xml.gz"
         }
         _ => {}
     }
 
     let r = ui.app.Runner.open_headless<Win, Msg>()
     defer r.close()
-    let kind = ui.app.WindowKind.Standard {
-        initial_size: ui.app.Size { w: 1180.0, h: 740.0 }
-        toolbar: .Unified { sidebar_w: SIDEBAR_W }
+    let kind: ui.app.WindowKind = if win == .Float {
+        .FloatingPanel { size: ui.app.Size { w: 460.0, h: 260.0 } }
+    } else {
+        .Standard { initial_size: ui.app.Size { w: 1180.0, h: 740.0 }, toolbar: .Unified { sidebar_w: SIDEBAR_W } }
     }
-    for _ in 0..8u64 {
+    for turn in 0..8u64 {
         let _ = r.next(
             mut a,
-            { _a, mut sh => sh.window_with(.Main, "BloodTV", ui.app.WindowSpec { kind, theme: .Dark, motion: .Instant }) },
-            { _id, a, mut v => draw(a, mut v) },
+            { _a, mut sh => sh.window_with(win, "BloodTV", ui.app.WindowSpec { kind, theme: .Dark, motion: .Instant }) },
+            { id, a, mut v => if id == .Float { draw_float(a, mut v) } else { draw(a, mut v) } },
             { mut a, move m, mut _c => a.hear(move m) },
         )
+        if turn == 1 && win == .Main {
+            let _ = r.with_window(.Main) { mut w =>
+                a.logos.insert("https://demo/bbc.png", w.upload_image(demo_logo_rgba(0xB91C1C).view_of(), 40, 28))
+                a.logos.insert("https://demo/aje.png", w.upload_image(demo_logo_rgba(0xD97706).view_of(), 40, 28))
+                a.logos.insert("https://demo/f1.png", w.upload_image(demo_logo_rgba(0xC82342).view_of(), 40, 28))
+                a.logos.insert("https://demo/euro.png", w.upload_image(demo_logo_rgba(0x2563EB).view_of(), 40, 28))
+            }
+        }
         r.invalidate_all()
         r.wake_now()
     }
     let saved = false
-    let _ = r.with_window(.Main) { mut w => saved = w.screenshot(out_path) }
+    let _ = r.with_window(win) { mut w => saved = w.screenshot(out_path) }
     saved
 }
