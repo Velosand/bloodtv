@@ -256,6 +256,35 @@ Whether you write **Blood**, **Kotlin / Jetpack Compose**, **C / JNI**, or **mac
    - Android TV changes: `./scripts/build_android`.
 3. **Test on real hardware:** Feedback from Nvidia Shield TV, Google TV Streamer, Android TV boxes, and real-world M3U/Xtream/XMLTV feeds is especially valuable.
 
+#### Contribute with an AI Coding Agent (Gemini, Claude, Codex, etc.)
+
+Want to pair with your AI coding agent to pick up a roadmap item? Copy and paste this prompt directly into your agent:
+
+````text
+You are helping me contribute to BloodTV (https://github.com/isbkch/bloodtv), a native macOS (Apple Silicon) & Android TV IPTV player written in Blood (v0.0.25) with a shared C-ABI core (`core_ffi/` -> `libbloodtv_core.so`) and a Jetpack Compose + Media3 ExoPlayer Android TV shell (`android/`).
+
+1. Setup & Environment:
+   - Clone https://github.com/isbkch/bloodtv (or inspect the current checkout if already cloned) and read `README.md` and `workspace.blood`.
+   - Check if `blood` (v0.0.25) is installed (`export PATH="$HOME/.blood/bin:$PATH" && blood --version`). If missing, install it with:
+     `curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh`
+   - Run `blood check && blood test` to confirm a clean baseline.
+   - If we are working on Android TV, also verify Android SDK/NDK (API 28+) and JDK 21 are available for `./scripts/build_android`.
+
+2. Pick a Roadmap Item:
+   - Read the "Roadmap to v1.0.0" section in `README.md` and list the unchecked items for `v0.5.0`, `v0.6.0`, and `v1.0.0` (and check open GitHub issues if `gh` is available).
+   - Ask me which item I want to work on, then propose a concise implementation plan before editing code.
+
+3. Engineering Rules & Verification:
+   - Create a dedicated feature branch (e.g., `feat/<short-name>`).
+   - Keep macOS strictly zero external dylibs (Apple system frameworks only) and keep shared IPTV parsing/EPG/search logic in pure Blood (`core/` + `core_ffi/`) so both macOS and Android TV benefit.
+   - Write thorough unit/integration tests and update `tools/cov/main.blood` if new Blood functions are added.
+   - Before finishing, verify all gates pass:
+     - `blood check`
+     - `./scripts/coverage` (must pass >= 90% LLVM PGO function coverage)
+     - `./scripts/bundle` (macOS changes) and/or `./scripts/build_android` (Android TV / `core_ffi` changes)
+   - Summarize the changes, test results, and help me open a clean Pull Request against `main`.
+````
+
 ---
 
 ## Built On & Inspiration
