@@ -1,20 +1,36 @@
 #!/bin/sh
 # Builds a standalone macOS application bundle at build/BloodTV.app.
+# Options:
+#   --dmg     Also package build/BloodTV-<version>-macos-arm64.dmg and .zip with SHA256SUMS.txt
+#   --sign ID Sign with a Developer ID certificate instead of ad-hoc (`-`)
 set -eu
 
 root=$(cd "$(dirname "$0")/.." && pwd)
 out="$root/build"
 app="$out/BloodTV.app"
 bin="$app/Contents/MacOS/bloodtv"
+version="0.1.0"
+make_dmg=0
+sign="-"
+
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --dmg) make_dmg=1; shift ;;
+    --sign) sign="${2:?--sign requires a signing identity}"; shift 2 ;;
+    --version) version="${2:?--version requires a version}"; shift 2 ;;
+    *) echo "Unknown option: $1" >&2; exit 2 ;;
+  esac
+done
 
 export PATH="$HOME/.blood/bin:$PATH"
 
+rm -rf "$app"
 mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 
-echo "Building bloodtv (release)..."
-blood build bloodtv.main -o "$bin"
+echo "Building bloodtv $version (release, arm64)..."
+blood build bloodtv.main --release -o "$bin"
 
-cat > "$app/Contents/Info.plist" <<'PLIST'
+cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
@@ -25,7 +41,7 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
-  <key>CFBundleShortVersionString</key><string>0.1.0</string>
+  <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>LSArchitecturePriority</key><array><string>arm64</string></array>
@@ -38,6 +54,26 @@ cat > "$app/Contents/Info.plist" <<'PLIST'
 </dict></plist>
 PLIST
 
-codesign --force --deep --sign - "$app"
+codesign --force --deep --sign "$sign" "$app"
+codesign --verify --deep --strict "$app"
 size=$(du -sh "$app" | awk '{print $1}')
 echo "Built $app ($size)"
+
+if [ "$make_dmg" -eq 1 ]; then
+  dmg="$out/BloodTV-$version-macos-arm64.dmg"
+  zip="$out/BloodTV-$version-macos-arm64.zip"
+  sums="$out/SHA256SUMS.txt"
+  stage=$(mktemp -d "${TMPDIR:-/tmp}/bloodtv-dmg.XXXXXX")
+  trap 'rm -rf "$stage"' EXIT
+
+  cp -R "$app" "$stage/BloodTV.app"
+  ln -s /Applications "$stage/Applications"
+
+  rm -f "$dmg" "$zip" "$sums"
+  hdiutil create -volname "BloodTV $version" -srcfolder "$stage" -ov -format UDZO "$dmg" >/dev/null
+  ditto -c -k --sequesterRsrc --keepParent "$app" "$zip"
+  (cd "$out" && shasum -a 256 "$(basename "$dmg")" "$(basename "$zip")" > "$sums")
+
+  echo "Packaged:"
+  ls -lh "$dmg" "$zip" "$sums"
+fi

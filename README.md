@@ -7,6 +7,7 @@
 Built in [Blood](https://github.com/anomalyco/blood) with Apple's native `AVFoundation`, `Metal`, and `NSURLSession`, plus a pure-Blood local MPEG-TS → Live HLS relay.
 
 <p>
+  <a href="https://github.com/isbkch/bloodtv/releases/latest"><img src="https://img.shields.io/github/v/release/isbkch/bloodtv?label=download&amp;labelColor=1A1A22&amp;color=C82342" alt="Latest release"></a>
   <img src="https://img.shields.io/badge/macOS-15%2B_Apple_Silicon-C82342?labelColor=1A1A22" alt="macOS 15+ Apple Silicon">
   <img src="https://img.shields.io/badge/bundle_size-2.1_MB-C82342?labelColor=1A1A22" alt="2.1 MB app bundle">
   <img src="https://img.shields.io/badge/external_dylibs-0-2ECC71?labelColor=1A1A22" alt="Zero external dylibs">
@@ -14,6 +15,8 @@ Built in [Blood](https://github.com/anomalyco/blood) with Apple's native `AVFoun
   <img src="https://img.shields.io/badge/made_in-Blood_0.0.25-C82342?labelColor=1A1A22" alt="Made in Blood">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-PolyForm_Noncommercial_1.0.0-3B82F6?labelColor=1A1A22" alt="PolyForm Noncommercial 1.0.0"></a>
 </p>
+
+**[⬇ Download BloodTV for macOS (Apple Silicon)](https://github.com/isbkch/bloodtv/releases/latest)**
 
 <img src="docs/images/guide.png" width="880" alt="BloodTV channel guide showing playlists, channel groups, favorites, fuzzy search, and HLS / TS-to-HLS stream badges">
 
@@ -69,7 +72,20 @@ Paste any remote playlist URL or local `.m3u` path (or press `Cmd+O` for the nat
 
 ---
 
-## Quick Start
+## Install (Prebuilt Binary)
+
+1. **[Download the latest `.dmg` from GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest)** (macOS 15+, Apple Silicon — 1.5 MB DMG / 1.0 MB ZIP).
+2. Open the disk image and drag **BloodTV.app** into **Applications**.
+3. Since this release is ad-hoc signed (not yet Apple-notarized), clear macOS Gatekeeper quarantine once before first launch:
+
+```sh
+xattr -cr /Applications/BloodTV.app
+open /Applications/BloodTV.app
+```
+
+---
+
+## Build From Source
 
 ### Requirements
 
