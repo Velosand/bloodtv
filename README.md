@@ -223,6 +223,41 @@ BloodTV ships with **26 unit and loopback integration tests** across every packa
 
 ---
 
+## Roadmap to v1.0.0 & Contributing
+
+BloodTV is actively moving toward a rock-solid **`v1.0.0`** for both **macOS (Apple Silicon)** and **Android TV (`arm64-v8a`)**. Contributions, bug reports, real-world playlist/EPG edge cases, and PRs are very welcome!
+
+### Planned Milestones
+
+#### `v0.5.0` — Scale, Series & Seamless TV Setup
+- [ ] **SQLite channel & EPG cache (`pkg/bsqlite`)** for instant startup and flat memory on 50k–200k channel playlists
+- [ ] **Xtream Codes Series (Seasons & Episodes)** + VOD resume playback position
+- [ ] **Mac → Android TV QR / LAN playlist sync** & JSON backup export/import (no typing long URLs with a TV remote)
+
+#### `v0.6.0` — Playback Hardening & Native Polish
+- [ ] **macOS `AudioToolbox` audio fallback** for MPEG-TS feeds using `MP2` / `AC3` / `DTS` (keeping zero external dylibs)
+- [ ] **MPEG-TS 33-bit PTS wrap-around & exponential-backoff reconnects** for 24/7 live streams
+- [ ] **Android TV in-player Quick Channel Zap mini-guide**, local `.m3u` USB/storage import, and emulator/device UI tests
+- [ ] **macOS AirPlay (`AVRoutePickerView`)** and drag-and-drop `.m3u` window support
+
+#### `v1.0.0` — Production Release
+- [ ] **Apple Developer ID signing & notarization** (removes the `xattr -cr` Gatekeeper step on macOS)
+- [ ] **Dedicated Android release keystore** for seamless in-place APK upgrades
+- [ ] **GitHub Actions CI/CD** running `blood check`, `blood test`, `./scripts/coverage` (≥90% gate), and `./scripts/build_android` on every PR and tag
+- [ ] **In-app update notifications** via GitHub Releases
+
+### How to Collaborate
+
+Whether you write **Blood**, **Kotlin / Jetpack Compose**, **C / JNI**, or **macOS AppKit/AVFoundation**, there's an easy place to jump in:
+
+1. **Pick an item above or open an issue** at [github.com/isbkch/bloodtv/issues](https://github.com/isbkch/bloodtv/issues) to share ideas, report stream/EPG parsing edge cases, or claim a milestone task.
+2. **Fork, branch, and run the checks** before opening a Pull Request:
+   - Blood changes: `blood check && ./scripts/coverage` (must stay **≥ 90%** LLVM PGO function coverage).
+   - Android TV changes: `./scripts/build_android`.
+3. **Test on real hardware:** Feedback from Nvidia Shield TV, Google TV Streamer, Android TV boxes, and real-world M3U/Xtream/XMLTV feeds is especially valuable.
+
+---
+
 ## Built On & Inspiration
 
 - Inspired by [Bloodstream](https://github.com/erik-kroon/bloodstream) by Erik Kroon.
