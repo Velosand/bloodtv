@@ -9,7 +9,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 out="$root/build"
 app="$out/BloodTV.app"
 bin="$app/Contents/MacOS/bloodtv"
-version="0.2.0"
+version="0.3.0"
 make_dmg=0
 sign="-"
 
@@ -30,6 +30,11 @@ mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
 echo "Building bloodtv $version (release, arm64)..."
 blood build bloodtv.main --release -o "$bin"
 
+if [ ! -f "$root/assets/BloodTV.icns" ]; then
+  python3 "$root/scripts/make_icon"
+fi
+cp "$root/assets/BloodTV.icns" "$app/Contents/Resources/BloodTV.icns"
+
 cat > "$app/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -38,6 +43,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundleDisplayName</key><string>BloodTV</string>
   <key>CFBundleIdentifier</key><string>dev.bloodtv.BloodTV</string>
   <key>CFBundleExecutable</key><string>bloodtv</string>
+  <key>CFBundleIconFile</key><string>BloodTV</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>

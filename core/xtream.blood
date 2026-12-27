@@ -1,0 +1,136 @@
+/// Pure Xtream Codes API (`player_api.php`) URL builders and resilient JSON decoders for Live TV & VOD Movies.
+namespace bloodtv.core
+
+@derive(Eq, Show, std.Json)
+pub struct XtreamConfig {
+    pub server: str
+    pub username: str
+    pub password: str
+}
+
+/// Normalizes the Xtream server URL (trims whitespace and trailing slashes).
+pub fn XtreamConfig.base_url(cfg: XtreamConfig) -> str {
+    let s = cfg.server.trim().clone()
+    while s.ends_with("/") && s.len() > 1 {
+        s = s[0..(s.len() - 1)].clone()
+    }
+    s
+}
+
+/// Builds a `player_api.php` endpoint URL for the given action (e.g. `get_live_streams`, `get_vod_streams`).
+pub fn XtreamConfig.api_url(cfg: XtreamConfig, action: str) -> str {
+    let base = cfg.base_url()
+    if action.is_empty() {
+        "${base}/player_api.php?username=${cfg.username}&password=${cfg.password}"
+    } else {
+        "${base}/player_api.php?username=${cfg.username}&password=${cfg.password}&action=${action}"
+    }
+}
+
+/// Builds the provider's XMLTV EPG URL (`xmltv.php`).
+pub fn XtreamConfig.epg_url(cfg: XtreamConfig) -> str {
+    "${cfg.base_url()}/xmltv.php?username=${cfg.username}&password=${cfg.password}"
+}
+
+/// Builds a live stream playback URL (MPEG-TS `.ts`).
+pub fn XtreamConfig.live_stream_url(cfg: XtreamConfig, stream_id: str) -> str {
+    "${cfg.base_url()}/live/${cfg.username}/${cfg.password}/${stream_id}.ts"
+}
+
+/// Builds a VOD movie playback URL with the provider's container extension (defaults to `mp4`).
+pub fn XtreamConfig.vod_stream_url(cfg: XtreamConfig, stream_id: str, ext: str) -> str {
+    let clean_ext = ext.trim()
+    let use_ext = if clean_ext.is_empty() { "mp4" } else { clean_ext }
+    "${cfg.base_url()}/movie/${cfg.username}/${cfg.password}/${stream_id}.${use_ext}"
+}
+
+/// Decodes `get_live_categories` or `get_vod_categories` JSON into a `category_id -> category_name` map.
+pub fn parse_xtream_categories(raw: str) -> Map<str, str> {
+    let out: Map<str, str> = Map.new()
+    let .Ok(val) = (try std.json.decode<std.json.Value>(raw)) else { return out }
+    let .List { items } = val else { return out }
+    for i in 0..items.len() {
+        let item = items[i]
+        let id = json_field_str(item, "category_id")
+        let name = json_field_str(item, "category_name")
+        if !id.is_empty() && !name.is_empty() {
+            out.insert(id, name)
+        }
+    }
+    out
+}
+
+/// Decodes `get_live_streams` JSON into `Vec<Channel>`.
+pub fn parse_xtream_live(cfg: XtreamConfig, raw: str, cats: Map<str, str>) -> Vec<Channel> {
+    let out: Vec<Channel> = []
+    let .Ok(val) = (try std.json.decode<std.json.Value>(raw)) else { return out }
+    let .List { items } = val else { return out }
+    for i in 0..items.len() {
+        let item = items[i]
+        let sid = json_field_str(item, "stream_id")
+        if sid.is_empty() { continue }
+        let name = json_field_str(item, "name")
+        let ch_name = if name.is_empty() { "Channel ${sid}" } else { name }
+        let cat_id = json_field_str(item, "category_id")
+        let group = match cats.get_cloned(cat_id) {
+            .Some(g) => g
+            .None => "Live TV"
+        }
+        let epg_id = json_field_str(item, "epg_channel_id")
+        let logo = json_field_str(item, "stream_icon")
+        out.push(Channel {
+            id: if epg_id.is_empty() { sid.clone() } else { epg_id }
+            name: ch_name
+            url: cfg.live_stream_url(sid)
+            group: group
+            logo: logo
+            is_vod: false
+        })
+    }
+    out
+}
+
+/// Decodes `get_vod_streams` JSON into `Vec<Channel>` with `is_vod = true`.
+pub fn parse_xtream_vod(cfg: XtreamConfig, raw: str, cats: Map<str, str>) -> Vec<Channel> {
+    let out: Vec<Channel> = []
+    let .Ok(val) = (try std.json.decode<std.json.Value>(raw)) else { return out }
+    let .List { items } = val else { return out }
+    for i in 0..items.len() {
+        let item = items[i]
+        let sid = json_field_str(item, "stream_id")
+        if sid.is_empty() { continue }
+        let name = json_field_str(item, "name")
+        let ch_name = if name.is_empty() { "Movie ${sid}" } else { name }
+        let cat_id = json_field_str(item, "category_id")
+        let group = match cats.get_cloned(cat_id) {
+            .Some(g) => "Movies · ${g}"
+            .None => "Movies"
+        }
+        let ext = json_field_str(item, "container_extension")
+        let logo = json_field_str(item, "stream_icon")
+        out.push(Channel {
+            id: "vod.${sid}"
+            name: ch_name
+            url: cfg.vod_stream_url(sid, ext)
+            group: group
+            logo: logo
+            is_vod: true
+        })
+    }
+    out
+}
+
+priv fn json_field_str(val: std.json.Value, key: str) -> str {
+    let .Object { keys, values } = val else { return "" }
+    let n = std.num.min(keys.len(), values.len())
+    for i in 0..n {
+        if keys[i] == key {
+            return match values[i] {
+                .Str { value } => value.trim().clone()
+                .Number { value } => value.text.trim().clone()
+                _ => ""
+            }
+        }
+    }
+    ""
+}

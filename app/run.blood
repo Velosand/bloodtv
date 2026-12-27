@@ -4,6 +4,11 @@ namespace bloodtv
 
 pub bundle Runtime = { std.sys.Host, std.tasks.Tasks, ui.WindowHost, bloodtv.sources.Net, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime }
 
+priv enum FetchJob {
+    M3uUrl(str, str)
+    Xtream(str, bloodtv.core.XtreamConfig)
+}
+
 priv struct FetchResult {
     title: str
     channels: Vec<bloodtv.core.Channel>
@@ -64,7 +69,13 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
         let idx = if a.library.active_playlist < a.library.playlists.len() { a.library.active_playlist } else { 0 }
         let p = a.library.playlists[idx].clone()
         a.loading_playlist = true
-        if p.is_file {
+        if p.is_xtream {
+            a.pending.push(.LoadXtream(p.name, bloodtv.core.XtreamConfig {
+                server: p.location
+                username: p.username
+                password: p.password
+            }))
+        } else if p.is_file {
             a.pending.push(.LoadFile(p.name, p.location))
         } else {
             a.pending.push(.LoadUrl(p.name, p.location))
@@ -82,7 +93,7 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
         return 1
     }
 
-    let fetch_jobs: Shared<Mutex<Vec<(str, str)>>> = Shared.new_mutex<Vec<(str, str)>>([])
+    let fetch_jobs: Shared<Mutex<Vec<FetchJob>>> = Shared.new_mutex<Vec<FetchJob>>([])
     let inbox: Shared<Mutex<Vec<FetchResult>>> = Shared.new_mutex<Vec<FetchResult>>([])
     let epg_jobs: Shared<Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
     let epg_inbox: Shared<Mutex<Vec<EpgResult>>> = Shared.new_mutex<Vec<EpgResult>>([])
@@ -181,34 +192,85 @@ priv fn send_relay(ch: std.sync.Channel<bloodtv.relay.Relay>, move r: bloodtv.re
 }
 
 priv fn run_playlist_fetcher(
-    jobs: Shared<Mutex<Vec<(str, str)>>>,
+    jobs: Shared<Mutex<Vec<FetchJob>>>,
     inbox: Shared<Mutex<Vec<FetchResult>>>,
     stop: Shared<Atomic<bool>>,
 ) needs { bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } {
     loop {
         if stop.with({ c => c.load(.Acquire) }) { break }
-        let next: Option<(str, str)> = jobs.with_mutex { mut q =>
+        let next: Option<FetchJob> = jobs.with_mutex { mut q =>
             if q.is_empty() { .None } else { (try q.remove(0)).ok() }
         }
-        let .Some((title, url)) = next else {
+        let .Some(job) = move next else {
             std.time.sleep(std.time.millis(30))
             continue
         }
-        let opts = bloodtv.sources.RequestOpts { max_bytes: 134_217_728, timeout_secs: 40.0 }
-        let res = try bloodtv.sources.fetch_url(url, opts, { => !stop.with({ c => c.load(.Acquire) }) })
-        let item = match res {
-            .Ok(reply) => match (try std.text.from_utf8_slice(reply.body.view_of())) {
-                .Ok(text) => FetchResult {
-                    title: title.clone()
-                    channels: bloodtv.core.parse_m3u(text)
-                    epg_url: bloodtv.core.parse_m3u_epg_url(text)
-                    error: ""
+        let item = match move job {
+            .M3uUrl(title, url) => {
+                let opts = bloodtv.sources.RequestOpts { max_bytes: 134_217_728, timeout_secs: 40.0 }
+                let res = try bloodtv.sources.fetch_url(url, opts, { => !stop.with({ c => c.load(.Acquire) }) })
+                match res {
+                    .Ok(reply) => match (try std.text.from_utf8_slice(reply.body.view_of())) {
+                        .Ok(text) => FetchResult {
+                            title: title.clone()
+                            channels: bloodtv.core.parse_m3u(text)
+                            epg_url: bloodtv.core.parse_m3u_epg_url(text)
+                            error: ""
+                        }
+                        .Err(_) => FetchResult { title: title.clone(), channels: [], epg_url: .None, error: "Playlist is not valid UTF-8" }
+                    }
+                    .Err(e) => FetchResult { title: title.clone(), channels: [], epg_url: .None, error: "Failed to fetch playlist (${e})" }
                 }
-                .Err(_) => FetchResult { title: title.clone(), channels: [], epg_url: .None, error: "Playlist is not valid UTF-8" }
             }
-            .Err(e) => FetchResult { title: title.clone(), channels: [], epg_url: .None, error: "Failed to fetch playlist (${e})" }
+            .Xtream(title, cfg) => fetch_xtream_source(title, cfg, stop)
         }
         inbox.with_mutex { mut out => out.push(item) }
+    }
+}
+
+priv fn fetch_xtream_source(
+    title: str,
+    cfg: bloodtv.core.XtreamConfig,
+    stop: Shared<Atomic<bool>>,
+) -> FetchResult needs { bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } {
+    let opts = bloodtv.sources.RequestOpts { max_bytes: 67_108_864, timeout_secs: 30.0 }
+    let live_cats: Map<str, str> = match (try bloodtv.sources.fetch_url(cfg.api_url("get_live_categories"), opts, { => !stop.with({ c => c.load(.Acquire) }) })) {
+        .Ok(r) => match (try std.text.from_utf8_slice(r.body.view_of())) {
+            .Ok(t) => bloodtv.core.parse_xtream_categories(t)
+            .Err(_) => Map.new()
+        }
+        .Err(_) => Map.new()
+    }
+    let live_res = try bloodtv.sources.fetch_url(cfg.api_url("get_live_streams"), opts, { => !stop.with({ c => c.load(.Acquire) }) })
+    let channels: Vec<bloodtv.core.Channel> = match live_res {
+        .Ok(r) => match (try std.text.from_utf8_slice(r.body.view_of())) {
+            .Ok(t) => bloodtv.core.parse_xtream_live(cfg, t, live_cats)
+            .Err(_) => return FetchResult { title: title.clone(), channels: [], epg_url: .None, error: "Xtream response is not valid UTF-8" }
+        }
+        .Err(e) => return FetchResult { title: title.clone(), channels: [], epg_url: .None, error: "Xtream login failed (${e})" }
+    }
+
+    // Also fetch VOD Movies categories & streams (best-effort)
+    let vod_cats: Map<str, str> = match (try bloodtv.sources.fetch_url(cfg.api_url("get_vod_categories"), opts, { => !stop.with({ c => c.load(.Acquire) }) })) {
+        .Ok(r) => match (try std.text.from_utf8_slice(r.body.view_of())) {
+            .Ok(t) => bloodtv.core.parse_xtream_categories(t)
+            .Err(_) => Map.new()
+        }
+        .Err(_) => Map.new()
+    }
+    if (try bloodtv.sources.fetch_url(cfg.api_url("get_vod_streams"), opts, { => !stop.with({ c => c.load(.Acquire) }) })) is .Ok(vr) {
+        if (try std.text.from_utf8_slice(vr.body.view_of())) is .Ok(vt) {
+            for mv in bloodtv.core.parse_xtream_vod(cfg, vt, vod_cats) {
+                channels.push(mv.clone())
+            }
+        }
+    }
+
+    FetchResult {
+        title: title.clone()
+        channels: channels
+        epg_url: .Some(cfg.epg_url())
+        error: ""
     }
 }
 
@@ -286,7 +348,7 @@ priv fn run_logo_fetcher(
 priv fn window_loop(
     mut a: App,
     relay: bloodtv.relay.Relay,
-    fetch_jobs: Shared<Mutex<Vec<(str, str)>>>,
+    fetch_jobs: Shared<Mutex<Vec<FetchJob>>>,
     inbox: Shared<Mutex<Vec<FetchResult>>>,
     epg_jobs: Shared<Mutex<Vec<str>>>,
     epg_inbox: Shared<Mutex<Vec<EpgResult>>>,
@@ -461,6 +523,12 @@ priv fn window_loop(
                 .SetVolume(vol) => {
                     if !screen.player.is_empty() { screen.player[0].set_volume(vol) }
                 }
+                .SelectAudioTrack(idx) => {
+                    if !screen.player.is_empty() { screen.player[0].select_audio(idx) }
+                }
+                .SelectSubTrack(idx) => {
+                    if !screen.player.is_empty() { screen.player[0].select_subtitle(idx) }
+                }
                 .ToggleFullscreen => {
                     let host = r.window_handle(.Main)
                     if host != 0 { bloodtv.window.toggle_fullscreen(host) }
@@ -505,7 +573,10 @@ priv fn window_loop(
                     }
                 }
                 .LoadUrl(title, url) => {
-                    fetch_jobs.with_mutex { mut q => q.push((title, url)) }
+                    fetch_jobs.with_mutex { mut q => q.push(.M3uUrl(title, url)) }
+                }
+                .LoadXtream(title, cfg) => {
+                    fetch_jobs.with_mutex { mut q => q.push(.Xtream(title, cfg)) }
                 }
                 .LoadEpg(loc) => {
                     epg_jobs.with_mutex { mut q => q.push(loc) }
@@ -567,6 +638,32 @@ priv fn window_loop(
                     if !headless && screen.last_now_playing != np_key {
                         screen.last_now_playing = np_key
                         bloodtv.window.set_now_playing(w.channel.name, sub, !w.paused)
+                    }
+
+                    if w.audio_tracks.is_empty() && next_stage == "Live" {
+                        let tl = screen.player[0].tracks()
+                        if !tl.audio.is_empty() {
+                            let auds: Vec<str> = []
+                            let sel_a: u64 = 0
+                            for t in tl.audio {
+                                if t.selected { sel_a = t.index }
+                                auds.push(t.label.clone())
+                            }
+                            w.audio_tracks = auds
+                            w.audio_selected = sel_a
+                            changed = true
+                        }
+                        if !tl.subtitles.is_empty() {
+                            let subs: Vec<str> = []
+                            let sel_s: Option<u64> = .None
+                            for t in tl.subtitles {
+                                if t.selected { sel_s = .Some(t.index) }
+                                subs.push(t.label.clone())
+                            }
+                            w.sub_tracks = subs
+                            w.sub_selected = sel_s
+                            changed = true
+                        }
                     }
 
                     if w.stage != next_stage || w.error != next_err || w.bytes_received != rst.bytes_received || w.segments_ready != rst.segments_ready {
@@ -711,7 +808,22 @@ https://ntv1.akamaized.net/hls/live/2014075/NASA-NTV1-HLS/master.m3u8
                 segments_ready: 4
                 show_overlay: true
                 show_mini_guide: true
+                audio_tracks: ["English (Dolby)", "Spanish", "Stadium FX"]
+                audio_selected: 0
+                sub_tracks: ["English CC", "French"]
+                sub_selected: .Some(0)
             })
+        }
+        "tvguide" => {
+            a.tv_guide_open = true
+        }
+        "xtream" => {
+            a.url_dialog_open = true
+            a.dialog_xtream = true
+            a.name_input = "Home Xtream Provider"
+            a.url_input = "http://iptv.provider.example:8080"
+            a.xtream_user = "alex_tv"
+            a.xtream_pass = "••••••••••••"
         }
         "float" => {
             win = .Float

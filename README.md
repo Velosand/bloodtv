@@ -2,7 +2,7 @@
 
 # BloodTV
 
-**A 2.9 MB native macOS IPTV player — zero Electron, zero FFmpeg, zero external dylibs.**
+**A 3.4 MB native macOS IPTV player — zero Electron, zero FFmpeg, zero external dylibs.**
 
 Built in [Blood](https://github.com/anomalyco/blood) with Apple's native `AVFoundation`, `Metal`, and `NSURLSession`, plus a pure-Blood local MPEG-TS → Live HLS relay.
 
@@ -11,11 +11,11 @@ Built in [Blood](https://github.com/anomalyco/blood) with Apple's native `AVFoun
 </p>
 
 <p>
-  <a href="https://github.com/isbkch/bloodtv/releases/latest"><img src="docs/images/badges/release.svg" alt="release: v0.2.0"></a>
+  <a href="https://github.com/isbkch/bloodtv/releases/latest"><img src="docs/images/badges/release.svg" alt="release: v0.3.0"></a>
   <img src="docs/images/badges/platform.svg" alt="macOS: 15+ Apple Silicon">
-  <img src="docs/images/badges/size.svg" alt="bundle: 2.9 MB">
+  <img src="docs/images/badges/size.svg" alt="bundle: 3.4 MB">
   <img src="docs/images/badges/dylibs.svg" alt="external dylibs: 0">
-  <img src="docs/images/badges/coverage.svg" alt="coverage: 98.2%">
+  <img src="docs/images/badges/coverage.svg" alt="coverage: 97.7%">
   <a href="https://github.com/anomalyco/blood"><img src="docs/images/badges/blood.svg" alt="made in: Blood 0.0.25"></a>
   <a href="LICENSE"><img src="docs/images/badges/license.svg" alt="license: PolyForm NC 1.0"></a>
 </p>
@@ -32,7 +32,7 @@ Most desktop IPTV apps either wrap a browser in Electron (150–300 MB, sluggish
 
 | | BloodTV | Typical Electron / Web IPTV | Bundled VLC / FFmpeg Apps |
 | :--- | :--- | :--- | :--- |
-| **App bundle size** | **2.9 MB** | 150–300 MB | 50–120 MB |
+| **App bundle size** | **3.4 MB** (incl. `.icns` icon) | 150–300 MB | 50–120 MB |
 | **Third-party dylibs** | **0** (Apple system frameworks only) | Chromium + Node | libvlc / libav* / libmpv |
 | **Video decoding** | Hardware `AVFoundation` + `AVPlayerLayer` | WebView / software mux | Mixed |
 | **UI rendering** | Native Metal GPU (`blood` `ui`) | HTML/CSS/JS DOM | Qt / AppKit |
@@ -42,9 +42,10 @@ Most desktop IPTV apps either wrap a browser in Electron (150–300 MB, sluggish
 
 ### Key Advantages
 
-- **2.9 MB native binary, zero external dependencies:** Links strictly against Apple system frameworks (`AVFoundation`, `AppKit`, `CFNetwork`, `Foundation`, `MediaPlayer`, `Metal`, `QuartzCore`). No Homebrew packages or bundled codecs required.
-- **Plays raw MPEG-TS IPTV feeds on `AVFoundation`:** Apple's `AVPlayer` doesn't natively play raw `.ts` live streams. BloodTV includes a pure-Blood **188-byte MPEG-TS → Live HLS segmenter** (`core/ts.blood` + `relay/relay.blood`) served by a **4-worker concurrent localhost HTTP pool** that syncs `0x47` packets, extracts PAT/PMT and video PIDs, cuts clean segments on H.264/HEVC keyframe & RAI boundaries using 90 kHz PTS timestamps, and serves a sliding-window live `.m3u8` over `127.0.0.1`.
-- **XMLTV EPG ("Now & Next") + Channel Logos:** Parses plain `.xml` and gzipped `.xml.gz` XMLTV feeds (auto-discovered from `#EXTM3U url-tvg=...` or loaded via `Cmd+E`), showing current/next programs and progress bars in the channel guide, player OSD, and macOS Control Center — plus async disk-cached `tvg-logo` thumbnails decoded with Blood's `image` package.
+- **3.4 MB native binary, zero external dependencies:** Links strictly against Apple system frameworks (`AVFoundation`, `AppKit`, `CFNetwork`, `Foundation`, `MediaPlayer`, `Metal`, `QuartzCore`) with a custom macOS `.icns` icon. No Homebrew packages or bundled codecs required.
+- **Xtream Codes API + Movies (VOD) + M3U/M3U8:** Sign in with your provider's Xtream Codes server, username, and password (`player_api.php`) to load Live TV categories/channels, Movies (VOD), and automatic XMLTV EPG (`xmltv.php`), or open local/remote M3U playlists with full refresh/delete management and paged browsing for 50k+ channel lists.
+- **2D EPG TV Guide Timeline (`G`) + Channel Logos:** Parses plain `.xml` and gzipped `.xml.gz` XMLTV feeds (auto-discovered from `#EXTM3U url-tvg=...` or Xtream `xmltv.php`), rendering both a proportional 3-hour 2D TV Guide grid (`-2h` / `Now` / `+2h`) and Now/Next progress bars in channel rows, player OSD, and macOS Control Center — plus async disk-cached `tvg-logo` thumbnails.
+- **Audio & Subtitle Track Picker (`A` / `C`):** Native `AVMediaSelectionGroup` integration lets you switch audio languages and toggle closed captions / HLS subtitles right from the player OSD.
 - **Floating Picture-in-Picture (`P`) & macOS Media Keys:** Pop any live channel into a floating window over all macOS Spaces while browsing the guide, control playback with hardware media keys / AirPods (`MPRemoteCommandCenter`), and enjoy auto-hiding OSD + stall auto-recovery.
 - **Zero-copy hardware video compositing:** An `AVPlayerLayer`-backed `NSView` sits directly underneath Blood's transparent Metal `UiMetalView` (`window/plane.blood`). macOS composites video frames natively at 60fps with minimal CPU and battery draw while Blood renders translucent OSD controls and the quick-zap mini-guide on top.
 - **Smart stream routing:**
@@ -60,25 +61,32 @@ Most desktop IPTV apps either wrap a browser in Electron (150–300 MB, sluggish
 
 ## Screenshots
 
-### Live Player & Quick Channel Zap Mini-Guide
-Translucent top/bottom playback controls and a slide-in channel zapper rendered by Metal directly over `AVPlayerLayer`:
+### 2D EPG TV Guide Timeline (`G`)
+Proportional 3-hour schedule grid with live program highlighting, `-2h / Now / +2h` navigation, and click-to-watch:
 
 <p align="center">
-  <img src="docs/images/player.png" width="880" alt="BloodTV live player overlay with Quick Channel Zap mini-guide, live status, route badge, and playback controls">
+  <img src="docs/images/tvguide.png" width="880" alt="BloodTV 2D EPG TV Guide timeline showing channels, half-hour time ruler, and live program blocks">
 </p>
 
-### Add M3U / M3U8 Playlist Dialog
-Paste any remote playlist URL or local `.m3u` path (or press `Cmd+O` for the native macOS file picker):
+### Live Player, Audio/Subtitles & Quick Channel Zap Mini-Guide
+Translucent top/bottom playback controls (`Audio` & `CC` track pickers, PiP, Retry) and a slide-in channel zapper rendered by Metal directly over `AVPlayerLayer`:
 
 <p align="center">
-  <img src="docs/images/dialog.png" width="880" alt="BloodTV Add M3U / M3U8 Playlist dialog">
+  <img src="docs/images/player.png" width="880" alt="BloodTV live player overlay with Quick Channel Zap mini-guide, Audio/CC pickers, live status, route badge, and playback controls">
+</p>
+
+### Xtream Codes & M3U Source Dialog (`Cmd+L`)
+Switch between M3U/M3U8 URLs and Xtream Codes API login (auto-loading Live TV, Movies VOD, and XMLTV EPG):
+
+<p align="center">
+  <img src="docs/images/xtream.png" width="880" alt="BloodTV Add IPTV Source dialog with Xtream Codes login tab">
 </p>
 
 ---
 
 ## Install (Prebuilt Binary)
 
-1. **[Download the latest `.dmg` from GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest)** (macOS 15+, Apple Silicon — 1.9 MB DMG / 1.5 MB ZIP).
+1. **[Download the latest `.dmg` from GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest)** (macOS 15+, Apple Silicon — 2.3 MB DMG / 1.9 MB ZIP).
 2. Open the disk image and drag **BloodTV.app** into **Applications**.
 3. Since this release is ad-hoc signed (not yet Apple-notarized), clear macOS Gatekeeper quarantine once before first launch:
 
@@ -143,14 +151,16 @@ To regenerate headless Metal GPU screenshots of the UI without opening a window:
 | Shortcut | Action |
 | :--- | :--- |
 | `Cmd+O` | Open local `.m3u` / `.m3u8` file (`NSOpenPanel`) |
-| `Cmd+L` | Open Add Playlist URL dialog |
+| `Cmd+L` | Open Add Source dialog (M3U / M3U8 & Xtream Codes) |
 | `Cmd+E` | Load XMLTV EPG guide (`.xml` or `.xml.gz`) |
+| `Cmd+R` | Refresh active playlist & EPG |
 | `Cmd+F` | Toggle native fullscreen |
+| `G` | Toggle 2D TV Guide Timeline (browsing) or Quick Channel Zap mini-guide (watching) |
+| `A` / `C` | Cycle audio tracks / cycle subtitles & closed captions |
 | `P` | Toggle Floating Picture-in-Picture window |
 | `R` | Retry / reconnect stream |
 | `Space` | Play / Pause (or hardware Play/Pause media key) |
 | `Up` / `Down` | Previous / Next channel (or media Next/Prev keys) |
-| `G` | Toggle Quick Channel Zap mini-guide over video |
 | `I` | Show / hide player OSD |
 | `M` | Mute / Unmute |
 | `-` / `=` | Volume down / Volume up |
@@ -176,17 +186,17 @@ BloodTV is organized into 7 small, cleanly separated Blood packages:
 
 ## Testing & Coverage
 
-BloodTV ships with **22 unit and loopback integration tests** across every package (`core`, `sources`, `relay`, `player`, `window`, `app`) plus an LLVM PGO-instrumented coverage gate ([`scripts/coverage`](scripts/coverage)) that enforces **≥ 90% function coverage**:
+BloodTV ships with **25 unit and loopback integration tests** across every package (`core`, `sources`, `relay`, `player`, `window`, `app`) plus an LLVM PGO-instrumented coverage gate ([`scripts/coverage`](scripts/coverage)) that enforces **≥ 90% function coverage**:
 
 | Package | Function Coverage | What's Tested |
 | :--- | :---: | :--- |
-| `bloodtv` (`app/`) | **100.0%** (47/47) | All `Msg` transitions, EPG Now/Next, logo cache, PiP, OSD auto-hide, headless Metal UI (`guide`, `player`, `dialog`, `epg`, `float`), full scripted `run_gui_with` loop |
-| `bloodtv.core` | **100.0%** (24/24) | M3U/M3U8 & `url-tvg` parser, XMLTV EPG & `.xml.gz` gunzip, favorites/recents/fuzzy search, 188-byte MPEG-TS → live HLS segmenter |
+| `bloodtv` (`app/`) | **98.1%** (52/53) | All `Msg` transitions, Xtream dialog, 2D TV Guide, pagination, Audio/CC cycling, EPG Now/Next, logo cache, PiP, OSD auto-hide, headless Metal UI, full scripted `run_gui_with` loop |
+| `bloodtv.core` | **100.0%** (35/35) | M3U/M3U8 & `url-tvg` parser, Xtream Codes Live/VOD decoders, XMLTV EPG & `.xml.gz` gunzip, TV Guide windowing, favorites/recents/fuzzy search, 188-byte MPEG-TS → live HLS segmenter |
 | `bloodtv.relay` | **100.0%** (14/14) | 4-worker concurrent localhost HTTP server (`live.m3u8`, `seg-N.ts`, `HEAD`, `400`/`404`/`405`), live TS upstream pump, HLS header proxy |
-| `bloodtv.player` | **100.0%** (9/9) | `CMTime`/`Moment` math, `AVPlayer` open/play/pause/volume/mute/tend/state/idempotent close |
+| `bloodtv.player` | **100.0%** (13/13) | `CMTime`/`Moment` math, `AVPlayer` open/play/pause/volume/mute/tend/state/idempotent close, `AVMediaSelectionGroup` audio & subtitle track API |
 | `bloodtv.sources` | **100.0%** (8/8) | Real loopback `NSURLSession` one-shot GET & live chunked streaming (`200`, `404`, `503`, `TooLarge`, `Cancelled`, `BadUrl`) |
 | `bloodtv.window` | **80.0%** (8/10) | `AVPlayerLayer` attachment on hidden `NSWindow`, fullscreen check/toggle, `MPRemoteCommandCenter` & `MPNowPlayingInfoCenter` |
-| **Total** | **98.2%** (110/112) | Enforced via `./scripts/coverage` (`blood build --pgo=generate` + `llvm-profdata`) |
+| **Total** | **97.7%** (130/133) | Enforced via `./scripts/coverage` (`blood build --pgo=generate` + `llvm-profdata`) |
 
 ---
 

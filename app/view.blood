@@ -1,7 +1,7 @@
-/// BloodTV native GPU UI views (Guide with logos & EPG Now/Next, Live Player OSD, Floating PiP, Dialogs).
+/// BloodTV native GPU UI views (Guide with logos & EPG Now/Next, 2D TV Guide Timeline, Live Player OSD with Audio/Subtitles, Floating PiP, M3U/Xtream Dialogs).
 namespace bloodtv
 
-pub const SIDEBAR_W: f32 = 248.0
+pub const SIDEBAR_W: f32 = 256.0
 
 // Dark cinema palette (inspired by Bloodstream)
 priv fn c_bg() -> ui.Color { ui.Color.from_rgb(0x0D0D10, 1.0) }
@@ -95,6 +95,7 @@ priv fn bind_keys(a: App, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'o' }, cmd, .OpenFile)
     v.key(.Char { ch: 'l' }, cmd, .OpenUrlDialog)
     v.key(.Char { ch: 'e' }, cmd, .OpenEpgDialog)
+    v.key(.Char { ch: 'r' }, cmd, .RefreshActive)
     v.key(.Char { ch: 'f' }, cmd, .ToggleFullscreen)
 
     if a.shows_video_in_main() {
@@ -105,6 +106,8 @@ priv fn bind_keys(a: App, mut v: ui.View<Msg>) {
         v.key(.Char { ch: 'g' }, plain, .ToggleMiniGuide)
         v.key(.Char { ch: 'p' }, plain, .ToggleFloat)
         v.key(.Char { ch: 'r' }, plain, .RetryStream)
+        v.key(.Char { ch: 'a' }, plain, .CycleAudio)
+        v.key(.Char { ch: 'c' }, plain, .CycleSubtitle)
         v.key(.Up, plain, .Zap(-1))
         v.key(.Down, plain, .Zap(1))
         v.key(.Char { ch: '=' }, plain, .StepVolume(1))
@@ -115,6 +118,8 @@ priv fn bind_keys(a: App, mut v: ui.View<Msg>) {
     } else if a.epg_dialog_open {
         v.key(.Escape, plain, .CloseEpgDialog)
         v.key(.Enter, plain, .SubmitEpgDialog)
+    } else {
+        v.key(.Char { ch: 'g' }, plain, .ToggleTvGuide)
     }
 }
 
@@ -141,11 +146,11 @@ priv fn draw_sidebar(a: App, mut v: ui.View<Msg>) {
             let btn_primary = ui.kit.ButtonStyle { kind: .Primary, size: .Sm, fill: true }
             let btn_sec = ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, fill: true }
             ui.kit.button(mut v, "open_file", "+ File", btn_primary, .Dark, .OpenFile)
-            ui.kit.button(mut v, "add_url", "+ URL", btn_sec, .Dark, .OpenUrlDialog)
+            ui.kit.button(mut v, "add_url", "+ Source", btn_sec, .Dark, .OpenUrlDialog)
             ui.kit.button(mut v, "add_epg", "EPG", btn_sec, .Dark, .OpenEpgDialog)
         }
 
-        // Saved playlists section
+        // Saved playlists section with Reload & Delete controls
         let sec_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
         v.text("pl_hdr", "PLAYLISTS", sec_st)
         v.col("pl_list", ui.Box { gap: 3.0 }) { mut v =>
@@ -154,8 +159,14 @@ priv fn draw_sidebar(a: App, mut v: ui.View<Msg>) {
             for i in 0..a.library.playlists.len() {
                 let p = a.library.playlists[i]
                 let active = a.active_playlist_name == p.name
-                let tag = if p.is_file { "FILE" } else { "URL" }
-                sidebar_item(mut v, "pl_${i}", p.name, tag, active, .SelectPlaylist(i))
+                let tag = if p.is_xtream { "XTR" } else if p.is_file { "FILE" } else { "URL" }
+                v.row("pl_row_${i}", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
+                    v.col("pl_hit_${i}", ui.Box { w: .Fill }) { mut v =>
+                        sidebar_item(mut v, "pl_${i}", p.name, tag, active, .SelectPlaylist(i))
+                    }
+                    ui.kit.button(mut v, "pl_ref_${i}", "↻", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .RefreshPlaylist(i))
+                    ui.kit.button(mut v, "pl_del_${i}", "×", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .RemovePlaylist(i))
+                }
             }
         }
 
@@ -165,6 +176,9 @@ priv fn draw_sidebar(a: App, mut v: ui.View<Msg>) {
         v.text("grp_hdr", "CHANNELS", sec_st)
         sidebar_item(mut v, "f_all", "All Channels", "${a.channels.len()}", a.filter is .All, .SelectFilter(.All))
         sidebar_item(mut v, "f_fav", "Favorites", "${a.library.favorites.len()}", a.filter is .Favorites, .SelectFilter(.Favorites))
+        if a.vod_count > 0 {
+            sidebar_item(mut v, "f_vod", "Movies (VOD)", "${a.vod_count}", a.filter is .Vod, .SelectFilter(.Vod))
+        }
 
         v.scroll("groups_scroll", ui.Box { h: .Fill }) { mut v =>
             v.col("groups_list", ui.Box { gap: 2.0 }) { mut v =>
@@ -211,6 +225,7 @@ priv fn draw_channel_browser(a: App, mut v: ui.View<Msg>) {
                 let h_title = match a.filter {
                     .All => a.active_playlist_name.clone()
                     .Favorites => "Favorites"
+                    .Vod => "Movies (VOD)"
                     .Group(g) => g.clone()
                 }
                 let t_st = v.style(ui.Style { font: f_title(), color: .Some(c_text()) })
@@ -225,25 +240,32 @@ priv fn draw_channel_browser(a: App, mut v: ui.View<Msg>) {
                 let sub = if a.loading_playlist {
                     "Loading playlist..."
                 } else {
-                    "${a.visible.len()} channels shown · AVFoundation + local MPEG-TS -> HLS relay${epg_note}"
+                    "${a.visible.len()} channels · AVFoundation + local MPEG-TS -> HLS relay${epg_note}"
                 }
                 let s_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
                 v.text("sub", sub, s_st)
             }
 
-            // Search box
-            v.row("search_wrap", ui.Box { w: .Fixed { pt: 290.0 }, align: .Center, gap: 6.0 }) { mut v =>
-                let field_st = v.style(ui.Style {
-                    bg: .Some(c_card())
-                    border: .Some(c_border())
-                    border_w: 1.0
-                    radius: 8.0
-                    color: .Some(c_text())
-                    pad: ui.Insets.xy(10.0, 6.0)
-                })
-                v.field("search", "Search channels...", a.search, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 34.0 }, style: field_st }, { move s => .SetSearch(move s) })
-                if !a.search.is_empty() {
-                    ui.kit.button(mut v, "clr", "Clear", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .ClearSearch)
+            // View toggle (TV Guide / List), Refresh, and Search box
+            v.row("top_tools", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                let guide_lbl = if a.tv_guide_open { "List View" } else { "TV Guide (G)" }
+                let guide_kind: ui.kit.ButtonKind = if a.tv_guide_open { .Primary } else { .Secondary }
+                ui.kit.button(mut v, "tvg_btn", guide_lbl, ui.kit.ButtonStyle { kind: guide_kind, size: .Sm }, .Dark, .ToggleTvGuide)
+                ui.kit.button(mut v, "ref_btn", "Refresh", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .RefreshActive)
+
+                v.row("search_wrap", ui.Box { w: .Fixed { pt: 240.0 }, align: .Center, gap: 6.0 }) { mut v =>
+                    let field_st = v.style(ui.Style {
+                        bg: .Some(c_card())
+                        border: .Some(c_border())
+                        border_w: 1.0
+                        radius: 8.0
+                        color: .Some(c_text())
+                        pad: ui.Insets.xy(10.0, 6.0)
+                    })
+                    v.field("search", "Search channels...", a.search, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 34.0 }, style: field_st }, { move s => .SetSearch(move s) })
+                    if !a.search.is_empty() {
+                        ui.kit.button(mut v, "clr", "Clear", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .ClearSearch)
+                    }
                 }
             }
         }
@@ -266,32 +288,34 @@ priv fn draw_channel_browser(a: App, mut v: ui.View<Msg>) {
             }
         }
 
-        // Channel list
+        // Main content: 2D TV Guide Timeline OR paginated channel list
         if a.visible.is_empty() {
             v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
                 let msg = if a.loading_playlist {
-                    "Fetching M3U playlist..."
+                    "Fetching playlist..."
                 } else if !a.search.is_empty() {
                     "No channels match \"${a.search}\""
                 } else {
-                    "No channels here yet. Open an .m3u file or add a playlist URL."
+                    "No channels here yet. Open an .m3u file or add an M3U / Xtream source."
                 }
                 let m_st = v.style(ui.Style { font: f_heading(), color: .Some(c_muted()) })
                 v.text("empty_lbl", msg, m_st)
             }
+        } else if a.tv_guide_open {
+            draw_tv_guide(a, mut v)
         } else {
+            let start = a.page * PAGE_SIZE
+            let end = std.num.min(start + PAGE_SIZE, a.visible.len())
             v.scroll("ch_scroll", ui.Box { h: .Fill }) { mut v =>
                 v.col("ch_list", ui.Box { gap: 6.0 }) { mut v =>
-                    let shown = std.num.min(a.visible.len(), 250)
-                    for i in 0..shown {
+                    for i in start..end {
                         let ch_idx = a.visible[i]
                         if ch_idx < a.channels.len() {
                             draw_channel_row(a, i, a.channels[ch_idx], mut v)
                         }
                     }
-                    if a.visible.len() > shown {
-                        let more_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()), pad: ui.Insets.xy(8.0, 10.0) })
-                        v.text("more", "Showing first ${shown} of ${a.visible.len()} channels — type in Search to filter instantaneously.", more_st)
+                    if a.page_count() > 1 {
+                        draw_pagination(a, mut v)
                     }
                 }
             }
@@ -299,7 +323,173 @@ priv fn draw_channel_browser(a: App, mut v: ui.View<Msg>) {
 
         // Footer shortcut hint line
         let foot_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-        v.text("foot", "Cmd+O File  ·  Cmd+L URL  ·  Cmd+E EPG  ·  P Picture-in-Picture  ·  G Mini-Guide  ·  Up/Down Zap  ·  Media Keys Supported", foot_st)
+        v.text("foot", "Cmd+O File  ·  Cmd+L M3U/Xtream  ·  Cmd+E EPG  ·  G TV Guide  ·  P PiP  ·  A Audio  ·  C Subtitles  ·  Up/Down Zap", foot_st)
+    }
+}
+
+priv fn draw_pagination(a: App, mut v: ui.View<Msg>) {
+    let pages = a.page_count()
+    let bar_st = v.style(ui.Style {
+        bg: .Some(c_card())
+        border: .Some(c_border())
+        border_w: 1.0
+        radius: 8.0
+        pad: ui.Insets.xy(12.0, 8.0)
+    })
+    v.row("pager", ui.Box { align: .Center, justify: .SpaceBetween, style: bar_st }) { mut v =>
+        let start = a.page * PAGE_SIZE + 1
+        let end = std.num.min((a.page + 1) * PAGE_SIZE, a.visible.len())
+        let info_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
+        v.text("pg_info", "Showing ${start}-${end} of ${a.visible.len()} (Page ${a.page + 1} / ${pages})", info_st)
+        v.row("pg_btns", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
+            if a.page > 0 {
+                ui.kit.button(mut v, "pg_prev", "<- Prev", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .SetPage(a.page - 1))
+            }
+            if a.page + 1 < pages {
+                ui.kit.button(mut v, "pg_next", "Next ->", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .SetPage(a.page + 1))
+            }
+        }
+    }
+}
+
+/// 2D EPG TV Guide Timeline: channels along the left, 3-hour proportional program blocks on the right.
+priv fn draw_tv_guide(a: App, mut v: ui.View<Msg>) {
+    let now = if a.now_unix > 0 { a.now_unix } else { 1_798_390_000 }
+    let base_t = (now / 1800) * 1800 + a.epg_offset_hours * 3600
+    let win_span: i64 = 10_800 // 3 hours
+    let win_end = base_t + win_span
+    let track_w: f32 = 660.0
+
+    v.col("tvg_wrap", ui.Box { h: .Fill, gap: 8.0 }) { mut v =>
+        // Timeline navigation & time ruler header
+        let hdr_st = v.style(ui.Style {
+            bg: .Some(c_sidebar())
+            border: .Some(c_border())
+            border_w: 1.0
+            radius: 10.0
+            pad: ui.Insets.xy(12.0, 8.0)
+        })
+        v.row("tvg_hdr", ui.Box { align: .Center, gap: 10.0, style: hdr_st }) { mut v =>
+            v.row("tvg_nav", ui.Box { w: .Fixed { pt: 196.0 }, align: .Center, gap: 4.0 }) { mut v =>
+                ui.kit.button(mut v, "epg_prev", "-2h", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .ShiftEpgWindow(-2))
+                ui.kit.button(mut v, "epg_now", "Now", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, .ShiftEpgWindow(0))
+                ui.kit.button(mut v, "epg_next", "+2h", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .ShiftEpgWindow(2))
+            }
+            v.row("tvg_ruler", ui.Box { w: .Fixed { pt: track_w }, align: .Center }) { mut v =>
+                let tick_st = v.style(ui.Style { font: f_mono(), color: .Some(c_muted()) })
+                for slot in 0..6i64 {
+                    let t = base_t + slot * 1800
+                    v.row("tk_${slot}", ui.Box { w: .Fixed { pt: track_w / 6.0 } }) { mut v =>
+                        v.text("tkl", bloodtv.core.format_hhmm(t), tick_st)
+                    }
+                }
+            }
+        }
+
+        // Scrollable channel timeline rows
+        let start = a.page * PAGE_SIZE
+        let end = std.num.min(start + PAGE_SIZE, a.visible.len())
+        v.scroll("tvg_scroll", ui.Box { h: .Fill }) { mut v =>
+            v.col("tvg_rows", ui.Box { gap: 6.0 }) { mut v =>
+                for i in start..end {
+                    let ch_idx = a.visible[i]
+                    if ch_idx < a.channels.len() {
+                        draw_tv_guide_row(a, i, a.channels[ch_idx], base_t, win_end, now, track_w, mut v)
+                    }
+                }
+                if a.page_count() > 1 {
+                    draw_pagination(a, mut v)
+                }
+            }
+        }
+    }
+}
+
+priv fn draw_tv_guide_row(
+    a: App,
+    vis_idx: u64,
+    ch: bloodtv.core.Channel,
+    win_start: i64,
+    win_end: i64,
+    now: i64,
+    track_w: f32,
+    mut v: ui.View<Msg>,
+) {
+    let span_f = (win_end - win_start).to_f64()
+    let progs = a.epg_window_for(ch, win_start, win_end)
+    let row_st = v.style(ui.Style {
+        bg: .Some(c_card())
+        border: .Some(c_border())
+        border_w: 1.0
+        radius: 10.0
+        pad: ui.Insets.xy(10.0, 8.0)
+    })
+    v.row("tgr_${vis_idx}", ui.Box { align: .Center, gap: 10.0, style: row_st }) { mut v =>
+        // Left fixed channel cell (click to play)
+        let ch_st = v.style(ui.Style { hover_bg: .Some(c_card_hover()), radius: 6.0, pad: ui.Insets.xy(6.0, 4.0) })
+        v.row("tgch", ui.Box { w: .Fixed { pt: 196.0 }, align: .Center, gap: 8.0, style: ch_st }) { mut v =>
+            if !ch.logo.is_empty() && a.logos.get_cloned(ch.logo) is .Some(img_id) {
+                let logo_st = v.style(ui.Style { radius: 4.0 })
+                v.image_styled("tgl", ui.Size { w: 32.0, h: 22.0 }, img_id, logo_st)
+            }
+            v.col("tgm", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                let nm_st = v.style(ui.Style { font: f_heading(), color: .Some(c_text()) })
+                v.text_box("tgn", ch.name, .Fill, .Hug, nm_st)
+                let gr_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
+                v.text_box("tgg", ch.group, .Fill, .Hug, gr_st)
+            }
+            v.on_click(.PlayVisible(vis_idx))
+        }
+
+        // Right proportional program blocks
+        v.row("tg_track", ui.Box { w: .Fixed { pt: track_w }, align: .Center, gap: 4.0 }) { mut v =>
+            if progs.is_empty() {
+                let empty_st = v.style(ui.Style {
+                    bg: .Some(ui.Color.from_rgb(0xFFFFFF, 0.03))
+                    radius: 6.0
+                    pad: ui.Insets.xy(10.0, 8.0)
+                })
+                v.row("tg_none", ui.Box { w: .Fill, style: empty_st }) { mut v =>
+                    let ns = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
+                    v.text("tgn_t", "No schedule data for this window", ns)
+                    v.on_click(.PlayVisible(vis_idx))
+                }
+            } else {
+                let cursor = win_start
+                for pi in 0..progs.len() {
+                    let p = progs[pi]
+                    let p_start = if p.start < cursor { cursor } else { p.start }
+                    let p_stop = if p.stop > win_end { win_end } else { p.stop }
+                    if p_stop <= p_start { continue }
+                    if p_start > cursor {
+                        let gap_w = (((p_start - cursor).to_f64() / span_f) * track_w.to_f64()).to_f32()
+                        if gap_w >= 4.0 {
+                            v.row("tggap_${pi}", ui.Box { w: .Fixed { pt: gap_w }, h: .Fixed { pt: 36.0 } }) { mut _v => {} }
+                        }
+                    }
+                    let raw_w = (((p_stop - p_start).to_f64() / span_f) * track_w.to_f64()).to_f32()
+                    let blk_w = std.num.max(raw_w - 4.0, 56.0)
+                    let is_live = p.start <= now && now < p.stop
+                    let blk_st = v.style(ui.Style {
+                        bg: .Some(if is_live { c_accent_soft() } else { ui.Color.from_rgb(0xFFFFFF, 0.05) })
+                        hover_bg: .Some(if is_live { c_accent_soft() } else { c_card_hover() })
+                        border: .Some(if is_live { c_accent() } else { c_border() })
+                        border_w: 1.0
+                        radius: 7.0
+                        pad: ui.Insets.xy(8.0, 6.0)
+                    })
+                    v.col("tgp_${pi}", ui.Box { w: .Fixed { pt: blk_w }, gap: 2.0, style: blk_st }) { mut v =>
+                        let pt_st = v.style(ui.Style { font: f_small(), color: .Some(c_text()) })
+                        v.text_box("tgp_t", p.title, .Fill, .Hug, pt_st)
+                        let tm_st = v.style(ui.Style { font: f_mono(), color: .Some(if is_live { c_live() } else { c_muted() }) })
+                        let tm_lbl = "${bloodtv.core.format_hhmm(p.start)}-${bloodtv.core.format_hhmm(p.stop)}"
+                        v.text_box("tgp_m", tm_lbl, .Fill, .Hug, tm_st)
+                        v.on_click(.PlayVisible(vis_idx))
+                    }
+                    cursor = p_stop
+                }
+            }
+        }
     }
 }
 
@@ -358,11 +548,15 @@ priv fn draw_channel_row(a: App, vis_idx: u64, ch: bloodtv.core.Channel, mut v: 
                 }
             }
 
-            // Stream format badge (HLS / TS -> HLS / MP4)
-            let (kind_lbl, kind_col) = match ch.stream_kind() {
-                .Hls => ("HLS", ui.Color.from_rgb(0x3B82F6, 0.25))
-                .MpegTs => ("TS -> HLS", ui.Color.from_rgb(0xC82342, 0.28))
-                .Direct => ("MP4", ui.Color.from_rgb(0x10B981, 0.25))
+            // Stream format badge (VOD / HLS / TS -> HLS / MP4)
+            let (kind_lbl, kind_col) = if ch.is_vod {
+                ("VOD", ui.Color.from_rgb(0xF59E0B, 0.28))
+            } else {
+                match ch.stream_kind() {
+                    .Hls => ("HLS", ui.Color.from_rgb(0x3B82F6, 0.25))
+                    .MpegTs => ("TS -> HLS", ui.Color.from_rgb(0xC82342, 0.28))
+                    .Direct => ("MP4", ui.Color.from_rgb(0x10B981, 0.25))
+                }
             }
             let badge_pill = v.style(ui.Style {
                 bg: .Some(kind_col)
@@ -476,7 +670,7 @@ priv fn draw_player(a: App, w: Watching, mut v: ui.View<Msg>) {
                     }
                 }
 
-                // Bottom playback bar
+                // Bottom playback bar with Audio & Subtitle pickers
                 v.row("bot_bar", ui.Box { align: .Center, justify: .SpaceBetween, gap: 12.0, style: bar_st }) { mut v =>
                     v.row("controls", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
                         let pp_lbl = if w.paused { "Play" } else { "Pause" }
@@ -486,8 +680,21 @@ priv fn draw_player(a: App, w: Watching, mut v: ui.View<Msg>) {
                         ui.kit.button(mut v, "retry", "Retry", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .RetryStream)
                     }
 
-                    let st_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-                    v.text("stage", w.stage, st_st)
+                    v.row("tracks", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
+                        let aud_lbl = if !w.audio_tracks.is_empty() && w.audio_selected < w.audio_tracks.len() {
+                            "Audio: ${w.audio_tracks[w.audio_selected]}"
+                        } else {
+                            "Audio (A)"
+                        }
+                        let sub_lbl = match w.sub_selected {
+                            .Some(si) if si < w.sub_tracks.len() => "CC: ${w.sub_tracks[si]}"
+                            _ => "CC: Off"
+                        }
+                        ui.kit.button(mut v, "aud_btn", aud_lbl, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .CycleAudio)
+                        ui.kit.button(mut v, "sub_btn", sub_lbl, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .CycleSubtitle)
+                        let st_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
+                        v.text("stage", w.stage, st_st)
+                    }
 
                     v.row("vol", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
                         let mute_lbl = if a.library.muted { "Unmute" } else { "Mute" }
@@ -543,11 +750,25 @@ priv fn draw_url_dialog(a: App, mut v: ui.View<Msg>) {
             radius: 14.0
             pad: ui.Insets.xy(22.0, 20.0)
         })
-        v.col("dialog_card", ui.Box { w: .Fixed { pt: 480.0 }, gap: 12.0, style: card }) { mut v =>
+        v.col("dialog_card", ui.Box { w: .Fixed { pt: 500.0 }, gap: 12.0, style: card }) { mut v =>
             let t_st = v.style(ui.Style { font: f_title(), color: .Some(c_text()) })
-            v.text("dt", "Add M3U / M3U8 Playlist", t_st)
+            v.text("dt", "Add IPTV Source", t_st)
+
+            // Mode switcher: M3U / M3U8 vs Xtream Codes
+            v.row("mode_tabs", ui.Box { gap: 8.0 }) { mut v =>
+                let m3u_kind: ui.kit.ButtonKind = if !a.dialog_xtream { .Primary } else { .Secondary }
+                let xtr_kind: ui.kit.ButtonKind = if a.dialog_xtream { .Primary } else { .Secondary }
+                ui.kit.button(mut v, "tab_m3u", "M3U / M3U8", ui.kit.ButtonStyle { kind: m3u_kind, size: .Sm, fill: true }, .Dark, .SetDialogXtream(false))
+                ui.kit.button(mut v, "tab_xtr", "Xtream Codes", ui.kit.ButtonStyle { kind: xtr_kind, size: .Sm, fill: true }, .Dark, .SetDialogXtream(true))
+            }
+
+            let sub_txt = if a.dialog_xtream {
+                "Sign in with your provider's Xtream Codes API server, username, and password (loads Live TV, Movies VOD & XMLTV EPG)."
+            } else {
+                "Paste an IPTV playlist URL (http:// or https://) or local .m3u path."
+            }
             let sub_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-            v.text("ds", "Paste an IPTV playlist URL (http:// or https://) or local .m3u path.", sub_st)
+            v.text_box("ds", sub_txt, .Fill, .Hug, sub_st)
 
             let f_st = v.style(ui.Style {
                 bg: .Some(c_card())
@@ -558,11 +779,17 @@ priv fn draw_url_dialog(a: App, mut v: ui.View<Msg>) {
                 pad: ui.Insets.xy(10.0, 6.0)
             })
             v.field("name_in", "Playlist name (optional)", a.name_input, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: f_st }, { move s => .SetNameInput(move s) })
-            v.field("url_in", "https://example.com/playlist.m3u", a.url_input, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: f_st }, { move s => .SetUrlInput(move s) })
+            let url_ph = if a.dialog_xtream { "http://provider.example:8080" } else { "https://example.com/playlist.m3u" }
+            v.field("url_in", url_ph, a.url_input, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: f_st }, { move s => .SetUrlInput(move s) })
+            if a.dialog_xtream {
+                v.field("xuser_in", "Username", a.xtream_user, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: f_st }, { move s => .SetXtreamUser(move s) })
+                v.field("xpass_in", "Password", a.xtream_pass, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: f_st }, { move s => .SetXtreamPass(move s) })
+            }
 
             v.row("d_btns", ui.Box { justify: .End, gap: 8.0 }) { mut v =>
                 ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle { kind: .Ghost, size: .Md }, .Dark, .CloseUrlDialog)
-                ui.kit.button(mut v, "add", "Load Playlist", ui.kit.ButtonStyle { kind: .Primary, size: .Md }, .Dark, .SubmitUrlDialog)
+                let add_lbl = if a.dialog_xtream { "Connect Xtream" } else { "Load Playlist" }
+                ui.kit.button(mut v, "add", add_lbl, ui.kit.ButtonStyle { kind: .Primary, size: .Md }, .Dark, .SubmitUrlDialog)
             }
         }
     }

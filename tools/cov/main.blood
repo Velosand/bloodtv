@@ -148,6 +148,21 @@ priv fn run_core_suite() {
         let _ = epg.now_next("missing", mid)
     }
     let _ = bloodtv.core.gunzip_if_needed([0x1F, 0x8B, 0x00])
+    if bloodtv.core.parse_xmltv_time("20261227160000 +0000") is .Some(w0) {
+        let _ = epg.programs_in_window("c1", w0, w0 + 7200)
+        let _ = bloodtv.core.format_hhmm(w0)
+    }
+    // Xtream Codes & remove_playlist coverage
+    let xcfg = bloodtv.core.XtreamConfig { server: "http://ex:8080/", username: "u", password: "p" }
+    let _ = xcfg.api_url("")
+    let _ = xcfg.api_url("get_live_streams")
+    let _ = xcfg.epg_url()
+    let xcats = bloodtv.core.parse_xtream_categories("[{\"category_id\":\"1\",\"category_name\":\"Sports\"}]")
+    let xlive = bloodtv.core.parse_xtream_live(xcfg, "[{\"stream_id\":1,\"name\":\"S1\",\"category_id\":\"1\"}]", xcats)
+    let xvod = bloodtv.core.parse_xtream_vod(xcfg, "[{\"stream_id\":2,\"name\":\"M1\",\"category_id\":\"1\",\"container_extension\":\"mp4\"}]", xcats)
+    let _ = bloodtv.core.filter_vod_channels(xvod.view_of(), "m1")
+    let _ = lib.remove_playlist(0)
+    let _ = xlive.len()
 }
 
 priv fn serve_once(fd: std.os.Fd, resp: str) needs { std.sys.Net } {
@@ -364,6 +379,10 @@ priv fn run_player_suite() needs { bloodtv.player.Av, mackit.base.Cf } {
         p.play()
         p.set_volume(0.5)
         p.set_muted(true)
+        let _ = p.tracks()
+        p.select_audio(0)
+        p.select_subtitle(.Some(0))
+        p.select_subtitle(.None)
         p.close()
         p.tend(); p.play(); p.pause(); p.set_volume(0.1); p.set_muted(false); let _ = p.state(); p.close()
     }
@@ -465,14 +484,35 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
     a.hear(.SubmitUrlDialog)
     a.hear(.SelectPlaylist(0))
     a.hear(.SelectPlaylist(1))
+    a.hear(.OpenUrlDialog)
+    a.hear(.SetDialogXtream(true))
+    a.hear(.SetNameInput("Xtr"))
+    a.hear(.SetUrlInput("http://127.0.0.1:9"))
+    a.hear(.SetXtreamUser("u"))
+    a.hear(.SetXtreamPass("p"))
+    a.hear(.SubmitUrlDialog)
+    a.hear(.RefreshPlaylist(0))
+    a.hear(.RefreshActive)
+    a.hear(.RemovePlaylist(0))
+    a.hear(.ToggleTvGuide)
+    a.hear(.ShiftEpgWindow(2))
+    a.hear(.ShiftEpgWindow(0))
+    a.hear(.ToggleTvGuide)
+    a.hear(.SetPage(1))
+    a.hear(.SelectFilter(.Vod))
+    a.hear(.SelectFilter(.All))
+    a.hear(.CycleAudio)
+    a.hear(.CycleSubtitle)
     a.hear(.LoadSamplePlaylist)
     let _ = bloodtv.short_label("/")
 
-    // Exercise all headless UI views (`guide`, `player`, `dialog`)
+    // Exercise all headless UI views (`guide`, `tvguide`, `player`, `dialog`, `xtream`, `epg`, `float`)
     let tmp = std.sys.Env.var("TMPDIR") ?? "/tmp"
     let _ = bloodtv.render_look("guide", std.path.join(tmp, "cov_guide.png"))
+    let _ = bloodtv.render_look("tvguide", std.path.join(tmp, "cov_tvguide.png"))
     let _ = bloodtv.render_look("player", std.path.join(tmp, "cov_player.png"))
     let _ = bloodtv.render_look("dialog", std.path.join(tmp, "cov_dialog.png"))
+    let _ = bloodtv.render_look("xtream", std.path.join(tmp, "cov_xtream.png"))
     let _ = bloodtv.render_look("epg", std.path.join(tmp, "cov_epg.png"))
     let _ = bloodtv.render_look("float", std.path.join(tmp, "cov_float.png"))
 

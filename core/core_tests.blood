@@ -314,3 +314,66 @@ test "XMLTV EPG parser handles timestamps, timezones, CDATA, gzip fallback, and 
     // Corrupt gzip returns empty bytes safely
     assert gunzip_if_needed([0x1F, 0x8B, 0x00, 0x00]).is_empty()
 }
+
+
+test "Xtream Codes URL builders and Live/VOD JSON decoders" {
+    let cfg = XtreamConfig {
+        server: " http://provider.example:8080/// "
+        username: "alice"
+        password: "secret"
+    }
+    assert cfg.base_url() == "http://provider.example:8080"
+    assert cfg.api_url("") == "http://provider.example:8080/player_api.php?username=alice&password=secret"
+    assert cfg.api_url("get_live_streams") == "http://provider.example:8080/player_api.php?username=alice&password=secret&action=get_live_streams"
+    assert cfg.epg_url() == "http://provider.example:8080/xmltv.php?username=alice&password=secret"
+    assert cfg.live_stream_url("42") == "http://provider.example:8080/live/alice/secret/42.ts"
+    assert cfg.vod_stream_url("99", "") == "http://provider.example:8080/movie/alice/secret/99.mp4"
+    assert cfg.vod_stream_url("99", "mkv") == "http://provider.example:8080/movie/alice/secret/99.mkv"
+
+    let cats = parse_xtream_categories("[{\"category_id\":\"10\",\"category_name\":\"Sports\"},{\"category_id\":20,\"category_name\":\"Sci-Fi\"}]")
+    assert cats.get_cloned("10") == .Some("Sports")
+    assert cats.get_cloned("20") == .Some("Sci-Fi")
+
+    let live = parse_xtream_live(cfg, "[{\"stream_id\":101,\"name\":\"Sky F1\",\"category_id\":\"10\",\"epg_channel_id\":\"sky.f1\",\"stream_icon\":\"https://l/f1.png\"},{\"stream_id\":\"102\",\"name\":\"\",\"category_id\":\"999\"}]", cats)
+    assert live.len() == 2
+    assert live[0].name == "Sky F1" && live[0].group == "Sports" && live[0].id == "sky.f1" && !live[0].is_vod
+    assert live[0].url == "http://provider.example:8080/live/alice/secret/101.ts"
+    assert live[1].name == "Channel 102" && live[1].group == "Live TV"
+
+    let vod = parse_xtream_vod(cfg, "[{\"stream_id\":501,\"name\":\"Dune\",\"category_id\":20,\"container_extension\":\"mp4\",\"stream_icon\":\"https://l/d.jpg\"}]", cats)
+    assert vod.len() == 1
+    assert vod[0].is_vod && vod[0].group == "Movies · Sci-Fi"
+    assert vod[0].url == "http://provider.example:8080/movie/alice/secret/501.mp4"
+
+    let combined: Vec<Channel> = [live[0].clone(), vod[0].clone()]
+    assert filter_vod_channels(combined.view_of(), "").len() == 1
+    assert filter_vod_channels(combined.view_of(), "dune").len() == 1
+}
+
+test "Library.remove_playlist and Epg.programs_in_window with format_hhmm" {
+    let lib = Library {}
+    let _ = lib.add_playlist(PlaylistSource { name: "One", location: "https://a/1.m3u" })
+    let _ = lib.add_playlist(PlaylistSource { name: "Two", location: "https://a/2.m3u" })
+    assert !lib.remove_playlist(9)
+    assert lib.remove_playlist(1)
+    assert lib.playlists.len() == 1 && lib.active_playlist == 0
+    assert lib.remove_playlist(0)
+    assert lib.playlists.is_empty() && lib.active_playlist == 0
+
+    let xml_doc = """
+<tv>
+  <programme start="20261227180000 +0000" stop="20261227190000 +0000" channel="ch1"><title>Late Show</title></programme>
+  <programme start="20261227160000 +0000" stop="20261227173000 +0000" channel="ch1"><title>Afternoon News</title></programme>
+</tv>
+"""
+    let epg = parse_xmltv(std.bytes.of_str(xml_doc))
+    let t0 = parse_xmltv_time("20261227160000 +0000") ?? 0
+    let t1 = parse_xmltv_time("20261227190000 +0000") ?? 0
+    let win = epg.programs_in_window("ch1", t0, t1)
+    assert win.len() == 2
+    assert win[0].title == "Afternoon News"
+    assert win[1].title == "Late Show"
+    assert format_hhmm(t0) == "16:00"
+    assert format_hhmm(t0 + 1800) == "16:30"
+    assert format_hhmm(-3600) == "23:00"
+}

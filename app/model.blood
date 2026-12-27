@@ -1,5 +1,7 @@
-/// BloodTV application state, messages, EPG Now/Next lookup, PiP state, and pure state transitions.
+/// BloodTV application state, messages, EPG Now/Next & Timeline lookup, Xtream Codes, track switching, PiP, and pure state transitions.
 namespace bloodtv
+
+pub const PAGE_SIZE: u64 = 100
 
 @derive(Copy, Eq, Show)
 pub enum Win { Main, Float }
@@ -8,6 +10,7 @@ pub enum Win { Main, Float }
 pub enum NavFilter {
     All
     Favorites
+    Vod
     Group(str)
 }
 
@@ -27,6 +30,10 @@ pub struct Watching {
     pub osd_idle_ticks: u64 = 0
     pub buffering_ticks: u64 = 0
     pub auto_retries: u64 = 0
+    pub audio_tracks: Vec<str> = []
+    pub audio_selected: u64 = 0
+    pub sub_tracks: Vec<str> = []
+    pub sub_selected: Option<u64> = .None
 }
 
 @derive(Eq, Show)
@@ -36,12 +43,15 @@ pub enum Effect {
     TogglePause
     SetMute(bool)
     SetVolume(f32)
+    SelectAudioTrack(u64)
+    SelectSubTrack(Option<u64>)
     ToggleFullscreen
     ToggleFloat(bool)
     HideCursor
     OpenFilePanel
     LoadUrl(str, str)
     LoadFile(str, str)
+    LoadXtream(str, bloodtv.core.XtreamConfig)
     LoadEpg(str)
     SaveLibrary
 }
@@ -52,8 +62,13 @@ pub enum Msg {
     SelectFilter(NavFilter)
     SetSearch(str)
     ClearSearch
+    SetPage(u64)
+    ToggleTvGuide
+    ShiftEpgWindow(i64)
     PlayVisible(u64)
     RetryStream
+    CycleAudio
+    CycleSubtitle
     ToggleFavorite(str)
     StopWatching
     TogglePause
@@ -68,14 +83,20 @@ pub enum Msg {
     OpenFile
     OpenUrlDialog
     CloseUrlDialog
+    SetDialogXtream(bool)
     SetUrlInput(str)
     SetNameInput(str)
+    SetXtreamUser(str)
+    SetXtreamPass(str)
     SubmitUrlDialog
     OpenEpgDialog
     CloseEpgDialog
     SetEpgInput(str)
     SubmitEpgDialog
     SelectPlaylist(u64)
+    RefreshPlaylist(u64)
+    RemovePlaylist(u64)
+    RefreshActive
     LoadSamplePlaylist
     DismissNotice
 }
@@ -85,8 +106,12 @@ pub struct App {
     pub channels: Vec<bloodtv.core.Channel> = []
     pub groups: Vec<bloodtv.core.GroupCount> = []
     pub visible: Vec<u64> = []
+    pub vod_count: u64 = 0
     pub filter: NavFilter = .All
     pub search: str = ""
+    pub page: u64 = 0
+    pub tv_guide_open: bool = false
+    pub epg_offset_hours: i64 = 0
     pub active_playlist_name: str = "Built-in Test Streams"
     pub epg: bloodtv.core.Epg = bloodtv.core.Epg.empty()
     pub loading_epg: bool = false
@@ -96,8 +121,11 @@ pub struct App {
     pub watching: Option<Watching> = .None
     pub floating: bool = false
     pub url_dialog_open: bool = false
+    pub dialog_xtream: bool = false
     pub url_input: str = ""
     pub name_input: str = ""
+    pub xtream_user: str = ""
+    pub xtream_pass: str = ""
     pub epg_dialog_open: bool = false
     pub epg_input: str = ""
     pub loading_playlist: bool = false
@@ -115,27 +143,34 @@ pub fn App.with_samples() -> App {
 
 pub fn App.set_channels(mut a: App, title: str, move channels: Vec<bloodtv.core.Channel>) {
     a.active_playlist_name = title.clone()
+    let vc: u64 = 0
+    for ch in channels {
+        if ch.is_vod { vc += 1 }
+    }
+    a.vod_count = vc
     a.channels = move channels
     a.groups = bloodtv.core.group_counts(a.channels.view_of())
     a.filter = .All
     a.search = ""
+    a.page = 0
     a.loading_playlist = false
     a.recompute_visible()
 }
 
 pub fn App.recompute_visible(mut a: App) {
-    let (group, only_favs) = match a.filter {
-        .All => ("", false)
-        .Favorites => ("", true)
-        .Group(g) => (g.clone(), false)
+    a.visible = match a.filter {
+        .Vod => bloodtv.core.filter_vod_channels(a.channels.view_of(), a.search)
+        .All => bloodtv.core.filter_channels(a.channels.view_of(), "", false, a.library.favorites.view_of(), a.search)
+        .Favorites => bloodtv.core.filter_channels(a.channels.view_of(), "", true, a.library.favorites.view_of(), a.search)
+        .Group(g) => bloodtv.core.filter_channels(a.channels.view_of(), g.clone(), false, a.library.favorites.view_of(), a.search)
     }
-    a.visible = bloodtv.core.filter_channels(
-        a.channels.view_of(),
-        group,
-        only_favs,
-        a.library.favorites.view_of(),
-        a.search,
-    )
+    let pages = a.page_count()
+    if a.page >= pages { a.page = if pages > 0 { pages - 1 } else { 0 } }
+}
+
+pub fn App.page_count(a: App) -> u64 {
+    if a.visible.is_empty() { return 1 }
+    (a.visible.len() + PAGE_SIZE - 1) / PAGE_SIZE
 }
 
 pub fn App.is_watching(a: App) -> bool {
@@ -165,14 +200,40 @@ pub fn App.epg_for(a: App, ch: bloodtv.core.Channel) -> bloodtv.core.NowNext {
     a.epg.now_next(ch.name, a.now_unix)
 }
 
+pub fn App.epg_window_for(a: App, ch: bloodtv.core.Channel, start_unix: i64, end_unix: i64) -> Vec<bloodtv.core.Program> {
+    if a.epg.total_programs == 0 { return [] }
+    let list = a.epg.programs_in_window(ch.id, start_unix, end_unix)
+    if !list.is_empty() { return list }
+    if !ch.tvg_name.is_empty() {
+        let alt = a.epg.programs_in_window(ch.tvg_name, start_unix, end_unix)
+        if !alt.is_empty() { return alt }
+    }
+    a.epg.programs_in_window(ch.name, start_unix, end_unix)
+}
+
 pub fn App.tell(mut a: App, msg: str) {
     a.notice = msg.clone()
+}
+
+priv fn queue_playlist_load(mut a: App, p: bloodtv.core.PlaylistSource) {
+    a.loading_playlist = true
+    if p.is_xtream {
+        let cfg = bloodtv.core.XtreamConfig {
+            server: p.location.clone()
+            username: p.username.clone()
+            password: p.password.clone()
+        }
+        a.pending.push(.LoadXtream(p.name.clone(), cfg))
+    } else if p.is_file {
+        a.pending.push(.LoadFile(p.name.clone(), p.location.clone()))
+    } else {
+        a.pending.push(.LoadUrl(p.name.clone(), p.location.clone()))
+    }
 }
 
 pub fn App.hear(mut a: App, move msg: Msg) {
     match move msg {
         .Tick => {
-            // Auto-hide OSD after ~3.6s of inactivity while live playing in Main window
             if a.shows_video_in_main() {
                 match move a.watching {
                     .Some(w) => {
@@ -192,15 +253,34 @@ pub fn App.hear(mut a: App, move msg: Msg) {
         }
         .SelectFilter(f) => {
             a.filter = move f
+            a.page = 0
             a.recompute_visible()
         }
         .SetSearch(q) => {
             a.search = move q
+            a.page = 0
             a.recompute_visible()
         }
         .ClearSearch => {
             a.search = ""
+            a.page = 0
             a.recompute_visible()
+        }
+        .SetPage(p) => {
+            let pages = a.page_count()
+            a.page = if p >= pages { pages - 1 } else { p }
+        }
+        .ToggleTvGuide => {
+            a.tv_guide_open = !a.tv_guide_open
+            if a.tv_guide_open { a.epg_offset_hours = 0 }
+        }
+        .ShiftEpgWindow(delta_hours) => {
+            if delta_hours == 0 {
+                a.epg_offset_hours = 0
+            } else {
+                let next = a.epg_offset_hours + delta_hours
+                a.epg_offset_hours = if next < -12 { -12 } else if next > 48 { 48 } else { next }
+            }
         }
         .PlayVisible(vis_idx) => {
             if vis_idx < a.visible.len() {
@@ -219,6 +299,52 @@ pub fn App.hear(mut a: App, move msg: Msg) {
                 let idx = w.visible_index
                 a.pending.push(.PlayChannel(ch, idx))
             }
+        }
+        .CycleAudio => {
+            let notice_msg = ""
+            match move a.watching {
+                .Some(w) => {
+                    if w.audio_tracks.len() > 1 {
+                        let next = (w.audio_selected + 1) % w.audio_tracks.len()
+                        w.audio_selected = next
+                        w.show_overlay = true
+                        w.osd_idle_ticks = 0
+                        notice_msg = "Audio: ${w.audio_tracks[next]}"
+                        a.pending.push(.SelectAudioTrack(next))
+                    } else {
+                        notice_msg = "No alternate audio tracks"
+                    }
+                    a.watching = .Some(w)
+                }
+                .None => a.watching = .None
+            }
+            if !notice_msg.is_empty() { a.tell(notice_msg) }
+        }
+        .CycleSubtitle => {
+            let notice_msg = ""
+            match move a.watching {
+                .Some(w) => {
+                    if w.sub_tracks.is_empty() {
+                        notice_msg = "No subtitle tracks available"
+                    } else {
+                        let next_sub: Option<u64> = match w.sub_selected {
+                            .None => .Some(0)
+                            .Some(cur) => if cur + 1 < w.sub_tracks.len() { .Some(cur + 1) } else { .None }
+                        }
+                        w.sub_selected = next_sub
+                        w.show_overlay = true
+                        w.osd_idle_ticks = 0
+                        notice_msg = match next_sub {
+                            .Some(i) => "Subtitles: ${w.sub_tracks[i]}"
+                            .None => "Subtitles: Off"
+                        }
+                        a.pending.push(.SelectSubTrack(next_sub))
+                    }
+                    a.watching = .Some(w)
+                }
+                .None => a.watching = .None
+            }
+            if !notice_msg.is_empty() { a.tell(notice_msg) }
         }
         .ToggleFavorite(url) => {
             let added = a.library.toggle_favorite(url)
@@ -325,9 +451,14 @@ pub fn App.hear(mut a: App, move msg: Msg) {
             a.epg_dialog_open = false
             a.url_input = ""
             a.name_input = ""
+            a.xtream_user = ""
+            a.xtream_pass = ""
         }
         .CloseUrlDialog => {
             a.url_dialog_open = false
+        }
+        .SetDialogXtream(on) => {
+            a.dialog_xtream = on
         }
         .SetUrlInput(u) => {
             a.url_input = move u
@@ -335,25 +466,49 @@ pub fn App.hear(mut a: App, move msg: Msg) {
         .SetNameInput(n) => {
             a.name_input = move n
         }
+        .SetXtreamUser(u) => {
+            a.xtream_user = move u
+        }
+        .SetXtreamPass(p) => {
+            a.xtream_pass = move p
+        }
         .SubmitUrlDialog => {
             let loc = a.url_input.trim().clone()
+            let title = a.name_input.trim().clone()
+            if a.dialog_xtream {
+                let user = a.xtream_user.trim().clone()
+                let pass = a.xtream_pass.trim().clone()
+                if loc.is_empty() || user.is_empty() || pass.is_empty() {
+                    a.tell("Enter Xtream Server URL, Username, and Password")
+                    return
+                }
+                let label = if title.is_empty() { "${user}@${short_label(loc)}" } else { title }
+                let src = bloodtv.core.PlaylistSource {
+                    name: label.clone()
+                    location: loc.clone()
+                    is_file: false
+                    is_xtream: true
+                    username: user
+                    password: pass
+                }
+                let _ = a.library.add_playlist(src.clone())
+                a.url_dialog_open = false
+                queue_playlist_load(mut a, src)
+                a.pending.push(.SaveLibrary)
+                return
+            }
+
             if loc.is_empty() {
                 a.tell("Enter an M3U / M3U8 URL or local file path")
                 return
             }
-            let title = a.name_input.trim().clone()
             let label = if title.is_empty() { short_label(loc) } else { title }
+            let is_file = !loc.starts_with("http://") && !loc.starts_with("https://")
+            let src = bloodtv.core.PlaylistSource { name: label, location: loc, is_file }
+            let _ = a.library.add_playlist(src.clone())
             a.url_dialog_open = false
-            a.loading_playlist = true
-            if loc.starts_with("http://") || loc.starts_with("https://") {
-                let _ = a.library.add_playlist(bloodtv.core.PlaylistSource { name: label.clone(), location: loc.clone(), is_file: false })
-                a.pending.push(.LoadUrl(label, loc))
-                a.pending.push(.SaveLibrary)
-            } else {
-                let _ = a.library.add_playlist(bloodtv.core.PlaylistSource { name: label.clone(), location: loc.clone(), is_file: true })
-                a.pending.push(.LoadFile(label, loc))
-                a.pending.push(.SaveLibrary)
-            }
+            queue_playlist_load(mut a, src)
+            a.pending.push(.SaveLibrary)
         }
         .OpenEpgDialog => {
             a.epg_dialog_open = true
@@ -382,13 +537,47 @@ pub fn App.hear(mut a: App, move msg: Msg) {
             if idx < a.library.playlists.len() {
                 let p = a.library.playlists[idx].clone()
                 a.library.active_playlist = idx
-                a.loading_playlist = true
-                if p.is_file {
-                    a.pending.push(.LoadFile(p.name, p.location))
-                } else {
-                    a.pending.push(.LoadUrl(p.name, p.location))
-                }
+                queue_playlist_load(mut a, p)
                 a.pending.push(.SaveLibrary)
+            }
+        }
+        .RefreshPlaylist(idx) => {
+            if idx < a.library.playlists.len() {
+                let p = a.library.playlists[idx].clone()
+                a.library.active_playlist = idx
+                queue_playlist_load(mut a, p)
+                a.tell("Refreshing ${p.name}...")
+            }
+        }
+        .RemovePlaylist(idx) => {
+            if idx < a.library.playlists.len() {
+                let removed_name = a.library.playlists[idx].name.clone()
+                if a.library.remove_playlist(idx) {
+                    a.pending.push(.SaveLibrary)
+                    if a.active_playlist_name == removed_name {
+                        if !a.library.playlists.is_empty() {
+                            let next_p = a.library.playlists[a.library.active_playlist].clone()
+                            queue_playlist_load(mut a, next_p)
+                        } else {
+                            a.set_channels("Built-in Test Streams", bloodtv.core.sample_channels())
+                        }
+                    }
+                    a.tell("Removed playlist \"${removed_name}\"")
+                }
+            }
+        }
+        .RefreshActive => {
+            if !a.library.playlists.is_empty() && a.library.active_playlist < a.library.playlists.len() && a.active_playlist_name != "Built-in Test Streams" {
+                let p = a.library.playlists[a.library.active_playlist].clone()
+                queue_playlist_load(mut a, p)
+                if !a.library.epg_url.is_empty() {
+                    a.loading_epg = true
+                    a.pending.push(.LoadEpg(a.library.epg_url.clone()))
+                }
+                a.tell("Refreshing ${p.name}...")
+            } else {
+                a.set_channels("Built-in Test Streams", bloodtv.core.sample_channels())
+                a.tell("Reloaded built-in test streams")
             }
         }
         .LoadSamplePlaylist => {

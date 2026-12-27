@@ -26,6 +26,19 @@ pub enum PlayState {
     Failed(str)
 }
 
+@derive(Eq, Show)
+pub struct TrackOption {
+    pub index: u64
+    pub label: str
+    pub selected: bool = false
+}
+
+@derive(Eq, Show)
+pub struct TrackList {
+    pub audio: Vec<TrackOption> = []
+    pub subtitles: Vec<TrackOption> = []
+}
+
 /// `NSActivityIdleDisplaySleepDisabled | NSActivityUserInitiated`
 priv const STAY_AWAKE: u64 = (1u64 << 40) | (1u64 << 20)
 
@@ -49,6 +62,15 @@ pub shareable extern service Av {
     @objc("status") fn item_status(item: mackit.base.Ref) -> i64
     @objc("error") fn item_error(item: mackit.base.Ref) -> Option<mackit.base.Ref>
     @objc("currentTime") fn current_time(p: mackit.base.Ref) -> Moment
+    @objc("asset") fn item_asset(item: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("mediaSelectionGroupForMediaCharacteristic:") fn media_group(asset: mackit.base.Ref, characteristic: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("options") fn group_options(group: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("count") fn array_count(arr: mackit.base.Ref) -> u64
+    @objc("objectAtIndex:") fn array_at(arr: mackit.base.Ref, idx: u64) -> mackit.base.Ref
+    @objc("displayName") fn option_name(opt: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("currentMediaSelection") fn current_selection(item: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("selectedMediaOptionInMediaSelectionGroup:") fn selected_option(sel: mackit.base.Ref, group: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("selectMediaOption:inMediaSelectionGroup:") fn select_option(item: mackit.base.Ref, opt: Option<mackit.base.Ref>, group: mackit.base.Ref)
     @objc_class("NSProcessInfo") fn c_process() -> mackit.base.Ref
     @objc("processInfo") fn process(c: mackit.base.Ref) -> mackit.base.Ref
     @objc("beginActivityWithOptions:reason:") fn begin_activity(p: mackit.base.Ref, options: u64, reason: mackit.base.Ref) -> mackit.base.Ref
@@ -144,6 +166,72 @@ pub fn MacPlayer.set_volume(p: MacPlayer, volume: f32) needs { Av } {
 pub fn MacPlayer.set_muted(p: MacPlayer, muted: bool) needs { Av } {
     if p.closed { return }
     Av.set_muted(p.player, if muted { 1 } else { 0 })
+}
+
+/// Queries available audio (`AVMediaCharacteristicAudible`) and subtitle (`AVMediaCharacteristicLegible`)
+/// tracks from the active `AVPlayerItem`'s asset.
+pub fn MacPlayer.tracks(p: MacPlayer) -> TrackList needs { Av, mackit.base.Cf } {
+    let out = TrackList {}
+    if p.closed || Av.item_status(p.item) != 1 { return out }
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    out.audio = read_group_tracks(p.item, "AVMediaCharacteristicAudible")
+    out.subtitles = read_group_tracks(p.item, "AVMediaCharacteristicLegible")
+    out
+}
+
+/// Selects an audio track by index in the `AVMediaCharacteristicAudible` group.
+pub fn MacPlayer.select_audio(p: MacPlayer, idx: u64) needs { Av, mackit.base.Cf } {
+    if p.closed { return }
+    select_group_track(p.item, "AVMediaCharacteristicAudible", .Some(idx))
+}
+
+/// Selects a subtitle track by index, or disables subtitles when `idx` is `.None`.
+pub fn MacPlayer.select_subtitle(p: MacPlayer, idx: Option<u64>) needs { Av, mackit.base.Cf } {
+    if p.closed { return }
+    select_group_track(p.item, "AVMediaCharacteristicLegible", idx)
+}
+
+priv fn read_group_tracks(item: mackit.base.Ref, characteristic: str) -> Vec<TrackOption> needs { Av, mackit.base.Cf } {
+    let out: Vec<TrackOption> = []
+    let .Some(asset) = Av.item_asset(item) else { return out }
+    let .Some(group) = Av.media_group(asset, mackit.base.pooled(characteristic)) else { return out }
+    let .Some(opts) = Av.group_options(group) else { return out }
+    let sel_addr: u64 = match Av.current_selection(item) {
+        .Some(sel) => match Av.selected_option(sel, group) {
+            .Some(opt) => opt.address()
+            .None => 0
+        }
+        .None => 0
+    }
+    let count = Av.array_count(opts)
+    for i in 0..count {
+        let opt = Av.array_at(opts, i)
+        let label = mackit.base.text_of(Av.option_name(opt)) ?? "Track ${i + 1}"
+        out.push(TrackOption {
+            index: i
+            label: label
+            selected: sel_addr != 0 && opt.address() == sel_addr
+        })
+    }
+    out
+}
+
+priv fn select_group_track(item: mackit.base.Ref, characteristic: str, idx: Option<u64>) needs { Av, mackit.base.Cf } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let .Some(asset) = Av.item_asset(item) else { return }
+    let .Some(group) = Av.media_group(asset, mackit.base.pooled(characteristic)) else { return }
+    match idx {
+        .None => Av.select_option(item, .None, group)
+        .Some(i) => {
+            if Av.group_options(group) is .Some(opts) {
+                if i < Av.array_count(opts) {
+                    Av.select_option(item, .Some(Av.array_at(opts, i)), group)
+                }
+            }
+        }
+    }
 }
 
 pub fn MacPlayer.close(mut p: MacPlayer) needs { Av, mackit.base.Cf } {

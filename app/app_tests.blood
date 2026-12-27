@@ -196,9 +196,9 @@ test "run_playlist_fetcher fetches M3U over loopback and handles errors, plus su
         let port = std.sys.Net.local_port(listener)?
         let raw_fd = listener.borrow().raw_fd()
 
-        let jobs: Shared<Mutex<Vec<(str, str)>>> = Shared.new_mutex<Vec<(str, str)>>([
-            ("Loopback", "http://127.0.0.1:${port}/p.m3u")
-            ("Bad", "ftp://invalid")
+        let jobs: Shared<Mutex<Vec<FetchJob>>> = Shared.new_mutex<Vec<FetchJob>>([
+            .M3uUrl("Loopback", "http://127.0.0.1:${port}/p.m3u")
+            .M3uUrl("Bad", "ftp://invalid")
         ])
         defer Shared.release_mutex(move jobs)
         let inbox: Shared<Mutex<Vec<FetchResult>>> = Shared.new_mutex<Vec<FetchResult>>([])
@@ -273,5 +273,71 @@ test "run_gui_with executes full headless window loop with relay, player, EPG, P
         let code = run_gui_with(.Some(m3u_file), move script, .Some(dir.path().clone()))
         assert code == 0
         assert std.sys.Fs.exists(dir.join("library.json")?)?
+    }
+}
+
+
+test "v0.3.0 state transitions: Xtream dialog, playlist refresh/remove, TV Guide, pagination, audio/subtitle cycling" {
+    let a = App.with_samples()
+    a.now_unix = 1_798_390_000
+
+    // Xtream dialog validation & submission
+    a.hear(.OpenUrlDialog)
+    a.hear(.SetDialogXtream(true))
+    a.hear(.SubmitUrlDialog)
+    assert a.notice.contains("Xtream")
+    a.hear(.SetNameInput("My Xtream"))
+    a.hear(.SetUrlInput("http://iptv.local:8080"))
+    a.hear(.SetXtreamUser("bob"))
+    a.hear(.SetXtreamPass("pw"))
+    a.hear(.SubmitUrlDialog)
+    assert !a.url_dialog_open
+    assert a.library.playlists.len() == 1 && a.library.playlists[0].is_xtream
+
+    // Refresh & remove playlists
+    a.hear(.RefreshPlaylist(0))
+    a.hear(.RefreshActive)
+    a.hear(.RemovePlaylist(0))
+    assert a.library.playlists.is_empty()
+
+    // TV Guide & window shift
+    a.hear(.ToggleTvGuide)
+    assert a.tv_guide_open
+    a.hear(.ShiftEpgWindow(2))
+    assert a.epg_offset_hours == 2
+    a.hear(.ShiftEpgWindow(0))
+    assert a.epg_offset_hours == 0
+    a.hear(.ToggleTvGuide)
+    assert !a.tv_guide_open
+
+    // Pagination & VOD filter
+    let many: Vec<bloodtv.core.Channel> = []
+    for i in 0..130u64 {
+        many.push(bloodtv.core.Channel { name: "Ch ${i}", url: "http://ex/${i}.ts", is_vod: i % 10 == 0 })
+    }
+    a.set_channels("Big", move many)
+    assert a.page_count() == 2 && a.vod_count == 13
+    a.hear(.SetPage(1))
+    assert a.page == 1
+    a.hear(.SelectFilter(.Vod))
+    assert a.visible.len() == 13 && a.page == 0
+
+    // Audio & Subtitle cycling
+    a.watching = .Some(Watching {
+        channel: a.channels[0].clone()
+        visible_index: 0
+        play_url: "http://ex/0.ts"
+        route_badge: "TS -> HLS"
+        audio_tracks: ["English", "French"]
+        audio_selected: 0
+        sub_tracks: ["English CC"]
+        sub_selected: .None
+    })
+    a.hear(.CycleAudio)
+    a.hear(.CycleSubtitle)
+    a.hear(.CycleSubtitle)
+    if a.watching is .Some(w) {
+        assert w.audio_selected == 1
+        assert w.sub_selected is .None
     }
 }

@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Generates assets/BloodTV.icns — a crisp crimson-on-obsidian macOS squircle app icon using zero external deps."""
+import math
+import os
+import struct
+import subprocess
+import tempfile
+import zlib
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+OUT_ICNS = os.path.join(ROOT, "assets", "BloodTV.icns")
+
+
+def write_png(path: str, w: int, h: int, rgba: bytes) -> None:
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data) & 0xFFFFFFFF)
+
+    rows = bytearray()
+    stride = w * 4
+    for y in range(h):
+        rows.append(0)
+        rows.extend(rgba[y * stride : (y + 1) * stride])
+    ihdr = struct.pack(">IIBBBBB", w, h, 8, 6, 0, 0, 0)
+    png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", zlib.compress(bytes(rows), 6)) + chunk(b"IEND", b"")
+    with open(path, "wb") as f:
+        f.write(png)
+
+
+def render_icon(size: int) -> bytes:
+    buf = bytearray(size * size * 4)
+    half = size * 0.5
+    # macOS Big Sur / Sequoia squircle margin (~9.7% inset on each side)
+    r_box = size * 0.402
+    n_exp = 5.0
+
+    # Play triangle vertices in normalized [-1, 1] coords
+    ax, ay = -0.22, -0.34
+    bx, by = -0.22, 0.34
+    cx, cy = 0.42, 0.0
+
+    def edge(px, py, x1, y1, x2, y2):
+        return (px - x1) * (y2 - y1) - (py - y1) * (x2 - x1)
+
+    for y in range(size):
+        ny = (y + 0.5 - half) / half  # [-1, 1]
+        for x in range(size):
+            nx = (x + 0.5 - half) / half
+            # Superellipse (squircle) distance
+            sx = abs(nx * half) / r_box
+            sy = abs(ny * half) / r_box
+            d = (sx ** n_exp + sy ** n_exp) ** (1.0 / n_exp)
+            aa = max(0.0, min(1.0, (1.0 - d) * (size * 0.18)))
+            if aa <= 0.0:
+                continue
+
+            # Deep obsidian gradient background + subtle crimson radial glow
+            glow = max(0.0, 1.0 - math.hypot(nx - 0.05, ny + 0.05) * 1.05)
+            bg_r = 16.0 + 18.0 * (1.0 - (ny + 1.0) * 0.5) + glow * 42.0
+            bg_g = 15.0 + 10.0 * (1.0 - (ny + 1.0) * 0.5) + glow * 8.0
+            bg_b = 22.0 + 14.0 * (1.0 - (ny + 1.0) * 0.5) + glow * 16.0
+
+            # Subtle inner rim highlight
+            rim = max(0.0, min(1.0, (d - 0.945) * 28.0)) * (1.0 - max(0.0, (d - 0.99) * 80.0))
+            bg_r += rim * 46.0
+            bg_g += rim * 24.0
+            bg_b += rim * 32.0
+
+            # Broadcast ring arcs on the right side
+            rad = math.hypot(nx + 0.06, ny)
+            ang = math.atan2(ny, nx + 0.06)
+            if abs(ang) < 0.72:
+                for ring_r in (0.52, 0.68):
+                    ring_d = abs(rad - ring_r)
+                    if ring_d < 0.032:
+                        k = max(0.0, 1.0 - ring_d / 0.032) * 0.55
+                        bg_r = bg_r * (1.0 - k) + 230.0 * k
+                        bg_g = bg_g * (1.0 - k) + 56.0 * k
+                        bg_b = bg_b * (1.0 - k) + 88.0 * k
+
+            # Crimson-to-rose glossy play emblem
+            e1 = edge(nx, ny, ax, ay, bx, by)
+            e2 = edge(nx, ny, bx, by, cx, cy)
+            e3 = edge(nx, ny, cx, cy, ax, ay)
+            if e1 <= 0.0 and e2 <= 0.0 and e3 <= 0.0:
+                t = max(0.0, min(1.0, (nx + 0.25) / 0.70))
+                bg_r = 200.0 + 38.0 * t
+                bg_g = 28.0 + 28.0 * (1.0 - abs(ny))
+                bg_b = 62.0 + 26.0 * t
+
+            idx = (y * size + x) * 4
+            buf[idx] = max(0, min(255, int(bg_r)))
+            buf[idx + 1] = max(0, min(255, int(bg_g)))
+            buf[idx + 2] = max(0, min(255, int(bg_b)))
+            buf[idx + 3] = max(0, min(255, int(aa * 255.0)))
+    return bytes(buf)
+
+
+def main() -> None:
+    os.makedirs(os.path.dirname(OUT_ICNS), exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="bloodtv-icon-") as tmp:
+        iconset = os.path.join(tmp, "BloodTV.iconset")
+        os.makedirs(iconset)
+        master = os.path.join(tmp, "master_1024.png")
+        write_png(master, 1024, 1024, render_icon(1024))
+        specs = [
+            ("icon_16x16.png", 16),
+            ("icon_16x16@2x.png", 32),
+            ("icon_32x32.png", 32),
+            ("icon_32x32@2x.png", 64),
+            ("icon_128x128.png", 128),
+            ("icon_128x128@2x.png", 256),
+            ("icon_256x256.png", 256),
+            ("icon_256x256@2x.png", 512),
+            ("icon_512x512.png", 512),
+            ("icon_512x512@2x.png", 1024),
+        ]
+        for name, px in specs:
+            dst = os.path.join(iconset, name)
+            subprocess.run(["sips", "-z", str(px), str(px), master, "--out", dst], check=True, stdout=subprocess.DEVNULL)
+        subprocess.run(["iconutil", "-c", "icns", iconset, "-o", OUT_ICNS], check=True)
+    print(f"Generated {OUT_ICNS}")
+
+
+if __name__ == "__main__":
+    main()

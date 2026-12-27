@@ -27,6 +27,11 @@ test "MacPlayer open, raw, tend, state, pause, play, volume, mute, and idempoten
             p.set_volume(0.5)
             p.set_muted(true)
             p.set_muted(false)
+            let tl = p.tracks()
+            assert tl.audio.is_empty() && tl.subtitles.is_empty()
+            p.select_audio(0)
+            p.select_subtitle(.Some(0))
+            p.select_subtitle(.None)
             p.close()
             // Calling methods after close is safe and idempotent
             p.tend()
@@ -34,6 +39,9 @@ test "MacPlayer open, raw, tend, state, pause, play, volume, mute, and idempoten
             p.pause()
             p.set_volume(0.2)
             p.set_muted(true)
+            let _ = p.tracks()
+            p.select_audio(0)
+            p.select_subtitle(.None)
             assert p.state() == .Paused
             p.close()
         }

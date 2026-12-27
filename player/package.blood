@@ -13,6 +13,9 @@ Package {
             "currentTime", "duration", "setPreferredForwardBufferDuration:", "setAllowsExternalPlayback:"
             "setPreventsDisplaySleepDuringVideoPlayback:", "beginActivityWithOptions:reason:", "endActivity:"
             "processInfo", "CFRunLoopRunInMode"
+            "asset", "mediaSelectionGroupForMediaCharacteristic:", "options", "count", "objectAtIndex:"
+            "displayName", "currentMediaSelection", "selectedMediaOptionInMediaSelectionGroup:"
+            "selectMediaOption:inMediaSelectionGroup:"
         ]
         macos: Link { frameworks: ["AVFoundation", "CoreFoundation", "CoreMedia", "Foundation"] }
     }

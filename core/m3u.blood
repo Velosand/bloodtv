@@ -12,6 +12,7 @@ pub struct Channel {
     pub user_agent: str = ""
     pub referrer: str = ""
     pub duration: i64 = -1
+    pub is_vod: bool = false
 }
 
 @derive(Copy, Eq, Show)

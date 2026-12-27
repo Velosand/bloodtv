@@ -6,6 +6,9 @@ pub struct PlaylistSource {
     pub name: str
     pub location: str
     pub is_file: bool = false
+    pub is_xtream: bool = false
+    pub username: str = ""
+    pub password: str = ""
 }
 
 @derive(Eq, Show, std.Json)
@@ -44,8 +47,8 @@ pub fn Library.note_watched(mut lib: Library, url: str) {
 }
 
 pub fn Library.add_playlist(mut lib: Library, src: PlaylistSource) -> u64 {
-    if lib.playlists.find_index({ p => p.location == src.location }) is .Some(i) {
-        lib.playlists[i].name = src.name.clone()
+    if lib.playlists.find_index({ p => p.location == src.location && p.username == src.username }) is .Some(i) {
+        lib.playlists[i] = src.clone()
         lib.active_playlist = i
         return i
     }
@@ -53,6 +56,39 @@ pub fn Library.add_playlist(mut lib: Library, src: PlaylistSource) -> u64 {
     let idx = lib.playlists.len() - 1
     lib.active_playlist = idx
     idx
+}
+
+pub fn Library.remove_playlist(mut lib: Library, idx: u64) -> bool {
+    if idx >= lib.playlists.len() { return false }
+    let _ = try lib.playlists.remove(idx)
+    if lib.playlists.is_empty() {
+        lib.active_playlist = 0
+    } else if lib.active_playlist >= lib.playlists.len() {
+        lib.active_playlist = lib.playlists.len() - 1
+    }
+    true
+}
+
+/// Returns indices of VOD channels matching an optional fuzzy query.
+pub fn filter_vod_channels(channels: [Channel], query: str) -> Vec<u64> {
+    let candidates: Vec<u64> = []
+    for i in 0..channels.len() {
+        if channels[i].is_vod { candidates.push(i) }
+    }
+    let q = query.trim()
+    if q.is_empty() { return candidates }
+    let labels: Vec<str> = []
+    for idx in candidates {
+        let ch = channels[idx]
+        labels.push("${ch.name} ${ch.group}")
+    }
+    let m = fuzzy.Matcher.new(.Smart)
+    let ranked = m.rank_lines(q.clone(), labels.view_of(), 500, .Fuzzy)
+    let out: Vec<u64> = []
+    for r in ranked {
+        if r.index < candidates.len() { out.push(candidates[r.index]) }
+    }
+    out
 }
 
 @derive(Eq, Show)

@@ -184,6 +184,42 @@ pub fn Epg.now_next(epg: Epg, channel_id: str, now_unix: i64) -> NowNext {
     NowNext { now: now_prog, next: next_prog, progress }
 }
 
+/// Returns all programs for `channel_id` overlapping `[window_start, window_end)`, sorted by start time.
+pub fn Epg.programs_in_window(epg: Epg, channel_id: str, window_start: i64, window_end: i64) -> Vec<Program> {
+    let out: Vec<Program> = []
+    if window_end <= window_start { return out }
+    let key = ascii_lower(channel_id.trim().clone())
+    if key.is_empty() { return out }
+    let .Some(list) = epg.by_channel.get_cloned(key) else { return out }
+    for p in list {
+        if p.stop > window_start && p.start < window_end {
+            out.push(p.clone())
+        }
+    }
+    // Simple insertion sort by start time (per-channel window has only a handful of programs)
+    for i in 1..out.len() {
+        let j = i
+        while j > 0 && out[j].start < out[j - 1].start {
+            let tmp = out[j].clone()
+            out[j] = out[j - 1].clone()
+            out[j - 1] = tmp
+            j -= 1
+        }
+    }
+    out
+}
+
+/// Formats a Unix epoch timestamp (UTC) as `HH:MM` for EPG timeline headers and program badges.
+pub fn format_hhmm(unix_secs: i64) -> str {
+    let day_secs = unix_secs % 86_400
+    let norm = if day_secs < 0 { day_secs + 86_400 } else { day_secs }
+    let h = norm / 3600
+    let m = (norm % 3600) / 60
+    let hs = if h < 10 { "0${h}" } else { "${h}" }
+    let ms = if m < 10 { "0${m}" } else { "${m}" }
+    "${hs}:${ms}"
+}
+
 /// Parses an XMLTV timestamp (`YYYYMMDDHHMMSS [+/-HHMM]`) into Unix epoch seconds.
 pub fn parse_xmltv_time(raw: str) -> Option<i64> {
     let s = raw.trim()
