@@ -2,6 +2,7 @@
 Package {
     name: "bloodtv.sources"
     caps: [.Clock]
+    test_caps: [.Clock, .Net, .Scheduler]
     deps: [
         Dep { name: "bloodtv.core" }
         Dep { name: "mackit.base", source: .Git { url: "https://github.com/erik-kroon/mackit.git", tag: "v0.1.0", path: "base" }, allow_ffi: true }

@@ -1,44 +1,225 @@
-/// Unit tests for BloodTV app state transitions (filtering, zapping, favorites, URL dialog).
+/// Comprehensive tests for BloodTV app state, every Msg variant, views (headless render_look), and background fetcher.
 namespace bloodtv
 
-test "app zapping wraps around visible channels and updates recents" {
+test "App.hear handles every filter, search, playback, volume, mute, zap, overlay, and dialog message" {
     let a = App.with_samples()
     assert a.channels.len() == 3
     assert a.visible.len() == 3
+    assert !a.is_watching()
+    assert !a.is_clear()
 
+    // Tick is a safe no-op
+    a.hear(.Tick)
+
+    // Search and ClearSearch
+    a.hear(.SetSearch("sintel"))
+    assert a.visible.len() == 1
+    a.hear(.ClearSearch)
+    assert a.visible.len() == 3
+
+    // SelectFilter: Group, Favorites, All
+    a.hear(.SelectFilter(.Group("Movies")))
+    assert a.visible.len() == 1
+    a.hear(.SelectFilter(.All))
+    assert a.visible.len() == 3
+
+    // ToggleFavorite + Favorites filter
+    let fav_url = a.channels[1].url.clone()
+    a.hear(.ToggleFavorite(fav_url.clone()))
+    assert a.notice.contains("Added")
+    a.hear(.SelectFilter(.Favorites))
+    assert a.visible.len() == 1 && a.visible[0] == 1
+    a.hear(.ToggleFavorite(fav_url))
+    assert a.visible.is_empty()
+    assert a.notice.contains("Removed")
+    a.hear(.SelectFilter(.All))
+    a.hear(.DismissNotice)
+    assert a.notice.is_empty()
+
+    // PlayVisible
+    a.pending = []
     a.hear(.PlayVisible(0))
-    assert a.pending.len() == 2
+    assert a.pending.len() == 2 && a.pending[0] is .PlayChannel(_, 0)
     assert a.library.recents.len() == 1
 
-    // Simulate active playback at index 0, zap backwards -> wraps to index 2
+    // Watching state: Pause, Overlay, MiniGuide, Zap forward/backward, Mute, Volume clamp, Fullscreen, Stop
     a.watching = .Some(Watching {
         channel: a.channels[0].clone()
         visible_index: 0
         play_url: a.channels[0].url.clone()
         route_badge: "HLS Direct"
     })
+    a.plane_attached = true
+    assert a.is_watching() && a.is_clear()
+
+    a.pending = []
+    a.hear(.TogglePause)
+    assert a.watching is .Some(w) && w.paused
+    assert a.pending.len() == 1 && a.pending[0] is .TogglePause
+
+    a.hear(.ToggleMiniGuide)
+    assert a.watching is .Some(w) && w.show_mini_guide && w.show_overlay
+    a.hear(.ToggleOverlay)
+    assert a.watching is .Some(w) && !w.show_overlay && !w.show_mini_guide
+
     a.pending = []
     a.hear(.Zap(-1))
-    assert a.pending.len() == 2
     assert a.pending[0] is .PlayChannel(_, 2)
+    a.pending = []
+    a.hear(.Zap(1))
+    assert a.pending[0] is .PlayChannel(_, 1)
 
-    // Favorites filter narrows visible list
-    let fav_url = a.channels[1].url.clone()
-    a.hear(.ToggleFavorite(fav_url))
-    a.hear(.SelectFilter(.Favorites))
-    assert a.visible.len() == 1 && a.visible[0] == 1
-}
+    a.hear(.ToggleMute)
+    assert a.library.muted
+    a.hear(.StepVolume(-20))
+    assert a.library.volume == 0.0 && a.library.muted
+    a.hear(.StepVolume(20))
+    assert a.library.volume == 1.0 && !a.library.muted
 
-test "url dialog submits http url and local file path cleanly" {
-    let a = App.with_samples()
+    a.pending = []
+    a.hear(.ToggleFullscreen)
+    assert a.pending.len() == 1 && a.pending[0] is .ToggleFullscreen
+
+    a.pending = []
+    a.hear(.StopWatching)
+    assert !a.is_watching() && !a.plane_attached
+    assert a.pending.len() == 1 && a.pending[0] is .StopPlayback
+
+    // OpenFile, URL dialog (empty, HTTP URL, local file), SelectPlaylist, LoadSamplePlaylist
+    a.pending = []
+    a.hear(.OpenFile)
+    assert a.pending.len() == 1 && a.pending[0] is .OpenFilePanel
+
     a.hear(.OpenUrlDialog)
     assert a.url_dialog_open
+    a.hear(.SubmitUrlDialog)
+    assert a.notice.contains("Enter")
+    a.hear(.CloseUrlDialog)
+    assert !a.url_dialog_open
+
+    a.hear(.OpenUrlDialog)
     a.hear(.SetNameInput("Living Room"))
     a.hear(.SetUrlInput("https://iptv.example/list.m3u"))
     a.hear(.SubmitUrlDialog)
-    assert !a.url_dialog_open
-    assert a.loading_playlist
-    assert a.library.playlists.len() == 1
-    assert a.library.playlists[0].name == "Living Room"
-    assert !a.library.playlists[0].is_file
+    assert !a.url_dialog_open && a.loading_playlist && a.library.playlists.len() == 1
+
+    a.hear(.OpenUrlDialog)
+    a.hear(.SetUrlInput("/tmp/my_channels.m3u"))
+    a.hear(.SubmitUrlDialog)
+    assert a.library.playlists.len() == 2 && a.library.playlists[1].name == "my_channels.m3u" && a.library.playlists[1].is_file
+
+    a.pending = []
+    a.hear(.SelectPlaylist(0))
+    assert a.pending[0] is .LoadUrl(_, _)
+    a.pending = []
+    a.hear(.SelectPlaylist(1))
+    assert a.pending[0] is .LoadFile(_, _)
+
+    a.hear(.LoadSamplePlaylist)
+    assert a.active_playlist_name == "Built-in Test Streams"
+    assert short_label("/") == "Playlist"
+}
+
+test "headless render_look renders guide, player, dialog, empty, and notice UI states cleanly" {
+    provide { std.sys.Host, ui.WindowHost } {
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-look-")?
+        defer { let _ = try dir.close() }
+        let p1 = dir.join("guide.png")?
+        let p2 = dir.join("player.png")?
+        let p3 = dir.join("dialog.png")?
+        assert render_look("guide", p1)
+        assert render_look("player", p2)
+        assert render_look("dialog", p3)
+        assert std.sys.Fs.exists(p1)?
+        assert std.sys.Fs.exists(p2)?
+        assert std.sys.Fs.exists(p3)?
+    }
+}
+
+test "run_playlist_fetcher fetches M3U over loopback and handles errors, plus support_dir and declare_shell" {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+        assert support_dir().contains("BloodTV")
+
+        let a = App.with_samples()
+        let sh = ui.app.Shell.new<Win, Msg>()
+        declare_shell(a, mut sh)
+        assert sh.len() == 1
+
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let raw_fd = listener.borrow().raw_fd()
+
+        let jobs: Shared<Mutex<Vec<(str, str)>>> = Shared.new_mutex<Vec<(str, str)>>([
+            ("Loopback", "http://127.0.0.1:${port}/p.m3u")
+            ("Bad", "ftp://invalid")
+        ])
+        defer Shared.release_mutex(move jobs)
+        let inbox: Shared<Mutex<Vec<FetchResult>>> = Shared.new_mutex<Vec<FetchResult>>([])
+        defer Shared.release_mutex(move inbox)
+        let stop: Shared<Atomic<bool>> = Shared.new_atomic(false)
+        defer Shared.release_atomic(move stop)
+
+        scope {
+            let srv = fork {
+                let fd = std.os.from_raw(raw_fd)
+                if (try std.sys.Net.accept(fd)) is .Ok(c) {
+                    let req = std.bytes.Bytes.with_capacity(256)
+                    let _ = try std.sys.Net.recv_upto(c, mut req, 1024)
+                    let body = "#EXTM3U\n#EXTINF:-1 group-title=\"News\",Loopback TV\nhttp://127.0.0.1/live.ts\n"
+                    let resp = "HTTP/1.1 200 OK\r\nContent-Type: audio/x-mpegurl\r\nContent-Length: ${body.len()}\r\nConnection: close\r\n\r\n${body}"
+                    let _ = try std.sys.Net.send(c, std.bytes.of_str(resp))
+                    std.sys.Net.close_quiet(move c)
+                }
+                let _ = std.os.into_raw(move fd)
+            }
+            let worker = fork {
+                let q = jobs.share()
+                let out = inbox.share()
+                let st = stop.share()
+                run_playlist_fetcher(q, out, st)
+                Shared.release_mutex(move q)
+                Shared.release_mutex(move out)
+                Shared.release_atomic(move st)
+            }
+
+            // Wait for both fetch results to arrive
+            let tries: u64 = 0
+            while tries < 100 && inbox.with_mutex({ q => q.len() }) < 2 {
+                std.time.sleep(std.time.millis(20))
+                tries += 1
+            }
+            stop.with { s => s.store(true, .Release) }
+            std.tasks.Task.join_ok(move srv)
+            std.tasks.Task.join_ok(move worker)
+        }
+
+        let results = inbox.with_mutex { mut q => std.mem.take(mut q) }
+        assert results.len() == 2
+        assert results[0].error.is_empty() && results[0].channels.len() == 1 && results[0].channels[0].name == "Loopback TV"
+        assert !results[1].error.is_empty()
+    }
+}
+
+test "run_gui_with executes full headless window loop with relay, player, and persistence" {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.sources.Net, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.Layers, bloodtv.window.Panels, mackit.base.Cf, mackit.base.Runtime } {
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-e2e-")?
+        defer { let _ = try dir.close() }
+        let m3u_file = dir.join("channels.m3u")?
+        std.sys.write_text(m3u_file, "#EXTM3U\n#EXTINF:-1 group-title=\"News\",Test Ch\nhttp://127.0.0.1:9/live.m3u8\n")?
+        let script: Vec<Msg> = [
+            .LoadSamplePlaylist
+            .PlayVisible(0)
+            .TogglePause
+            .TogglePause
+            .ToggleMute
+            .StepVolume(-1)
+            .ToggleFullscreen
+            .StopWatching
+            .Tick
+        ]
+        let code = run_gui_with(.Some(m3u_file), move script, .Some(dir.path().clone()))
+        assert code == 0
+        assert std.sys.Fs.exists(dir.join("library.json")?)?
+    }
 }

@@ -68,6 +68,7 @@ pub struct MacPlayer {
 
 /// Opens a live or VOD URL in AVPlayer.
 pub fn MacPlayer.open(url: str, volume: f32, muted: bool) -> Option<MacPlayer> needs { Av, mackit.base.Cf } {
+    if !url.starts_with("http://") && !url.starts_with("https://") && !url.starts_with("file://") { return .None }
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
     let ns_url = mackit.base.url(mackit.base.pooled(url))?

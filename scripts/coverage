@@ -1,0 +1,98 @@
+#!/bin/sh
+# Measures real LLVM PGO function & basic-block coverage across all BloodTV packages.
+set -eu
+
+root=$(cd "$(dirname "$0")/.." && pwd)
+export PATH="$HOME/.blood/bin:$PATH"
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/bloodtv-cov.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+
+echo "1/3 Running blood test..."
+blood test
+
+echo "2/3 Building LLVM PGO-instrumented coverage harness..."
+blood build bloodtv.cov.main --release --opt 0 --pgo=generate="$tmp" -o "$tmp/bloodtv_cov"
+
+echo "3/3 Running coverage harness & analyzing LLVM profile..."
+LLVM_PROFILE_FILE="$tmp/cov.profraw" "$tmp/bloodtv_cov"
+xcrun llvm-profdata show --all-functions --counts "$tmp/cov.profraw" > "$tmp/counts.txt"
+
+python3 - "$tmp/counts.txt" <<'PY'
+import re, sys
+from collections import defaultdict
+
+text = open(sys.argv[1]).read()
+# Parse entries from `llvm-profdata show --all-functions --counts`
+pattern = re.compile(
+    r"^\s+([^\n:]+):\n\s+Hash: [^\n]+\n\s+Counters: (\d+)\n\s+Block counts: \[([^\]]*)\]",
+    re.MULTILINE,
+)
+
+# Aggregate per-package for bloodtv.* production functions (exclude cov harness & auto-derived impl glue)
+pkg_fn_total = defaultdict(int)
+pkg_fn_hit = defaultdict(int)
+pkg_blk_total = defaultdict(int)
+pkg_blk_hit = defaultdict(int)
+uncovered = []
+
+for name, cnt_s, blk_s in pattern.findall(text):
+    if "bloodtv" not in name:
+        continue
+    # Skip coverage harness itself and compiler-generated derive / closure helpers
+    if "bloodtv.cov" in name:
+        continue
+    if any(k in name for k in ("Eq_for_", "Show_for_", "Json_for_", "Hash_for_", "Copy_for_")):
+        continue
+    # Normalize package name
+    m = re.match(r"blood\$(bloodtv(?:\.[a-z]+)?)[_]", name)
+    if not m:
+        if name.startswith("bloodtv_net_"):
+            pkg = "bloodtv.sources"
+            fn = name
+        else:
+            continue
+    else:
+        pkg = m.group(1)
+        fn = name.split("_", 1)[1].split("$")[0]
+        # Skip anonymous closure sub-functions (`foo_1234abcd`) for function count clarity
+        if re.search(r"_[0-9a-f]{12,}$", fn):
+            continue
+
+    counts = [int(x.strip()) for x in blk_s.split(",") if x.strip()]
+    fn_hit = any(c > 0 for c in counts)
+    pkg_fn_total[pkg] += 1
+    if fn_hit:
+        pkg_fn_hit[pkg] += 1
+    else:
+        uncovered.append((pkg, fn, len(counts)))
+
+    pkg_blk_total[pkg] += len(counts)
+    pkg_blk_hit[pkg] += sum(1 for c in counts if c > 0)
+
+print("\n=== BloodTV LLVM PGO Test Coverage Report ===")
+print(f"{'Package':<20} {'Functions':>16} {'Fn %':>8} {'LLVM Blocks':>16} {'Blk %':>8}")
+print("-" * 72)
+tot_ft = tot_fh = tot_bt = tot_bh = 0
+for pkg in sorted(pkg_fn_total):
+    ft, fh = pkg_fn_total[pkg], pkg_fn_hit[pkg]
+    bt, bh = pkg_blk_total[pkg], pkg_blk_hit[pkg]
+    tot_ft += ft; tot_fh += fh; tot_bt += bt; tot_bh += bh
+    fp = (fh / ft * 100.0) if ft else 100.0
+    bp = (bh / bt * 100.0) if bt else 100.0
+    print(f"{pkg:<20} {fh:>7}/{ft:<8} {fp:>7.1f}% {bh:>7}/{bt:<8} {bp:>7.1f}%")
+print("-" * 72)
+tot_fp = (tot_fh / tot_ft * 100.0) if tot_ft else 0.0
+tot_bp = (tot_bh / tot_bt * 100.0) if tot_bt else 0.0
+print(f"{'TOTAL':<20} {tot_fh:>7}/{tot_ft:<8} {tot_fp:>7.1f}% {tot_bh:>7}/{tot_bt:<8} {tot_bp:>7.1f}%")
+
+if uncovered:
+    print("\nUncovered functions:")
+    for pkg, fn, c in uncovered:
+        print(f"  - [{pkg}] {fn} ({c} counters)")
+
+if tot_fp < 90.0:
+    print(f"\nFAIL: Function coverage {tot_fp:.1f}% is below 90.0% threshold!")
+    sys.exit(1)
+print(f"\nPASS: Function coverage {tot_fp:.1f}% >= 90.0%")
+PY

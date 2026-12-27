@@ -1,0 +1,109 @@
+/// Loopback integration tests for macOS NSURLSession one-shot HTTP GET and live byte streaming.
+namespace bloodtv.sources
+
+priv fn serve_once(listener: std.os.Fd, response: str) needs { std.sys.Net } {
+    if (try std.sys.Net.accept(listener)) is .Ok(client) {
+        let req = std.bytes.Bytes.with_capacity(512)
+        let _ = try std.sys.Net.recv_upto(client, mut req, 2048)
+        let _ = try std.sys.Net.send(client, std.bytes.of_str(response))
+        std.sys.Net.close_quiet(move client)
+    }
+}
+
+test "fetch_url handles 200 OK with custom headers, 404 HttpStatus, BadUrl, TooLarge, and Cancelled" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Net, mackit.base.Cf, mackit.base.Runtime } {
+        let bad = try fetch_url("ftp://bad.example/file", RequestOpts {}, { => true })
+        assert bad is .Err(.BadUrl)
+
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let raw_fd = listener.borrow().raw_fd()
+
+        // 200 OK with custom User-Agent & Referer
+        scope {
+            let srv = fork {
+                let fd = std.os.from_raw(raw_fd)
+                serve_once(fd, "HTTP/1.1 200 OK\r\nContent-Type: audio/x-mpegurl\r\nContent-Length: 11\r\nConnection: close\r\n\r\n#EXTM3U\nfoo")
+                let _ = std.os.into_raw(move fd)
+            }
+            let opts = RequestOpts { user_agent: "BloodTVTest/1.0", referrer: "https://ref.test/", max_bytes: 1024, timeout_secs: 5.0 }
+            let res = try fetch_url("http://127.0.0.1:${port}/list.m3u", opts, { => true })
+            std.tasks.Task.join_ok(move srv)
+            assert res is .Ok(rep) && rep.status == 200 && rep.final_url.contains("/list.m3u") && ((try std.text.from_utf8_slice(rep.body.view_of())).ok() ?? "") == "#EXTM3U\nfoo"
+        }
+
+        // 404 HttpStatus
+        scope {
+            let srv = fork {
+                let fd = std.os.from_raw(raw_fd)
+                serve_once(fd, "HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnope")
+                let _ = std.os.into_raw(move fd)
+            }
+            let res = try fetch_url("http://127.0.0.1:${port}/missing", RequestOpts { timeout_secs: 5.0 }, { => true })
+            std.tasks.Task.join_ok(move srv)
+            assert res is .Err(.HttpStatus(404))
+        }
+
+        // TooLarge
+        scope {
+            let srv = fork {
+                let fd = std.os.from_raw(raw_fd)
+                serve_once(fd, "HTTP/1.1 200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\n01234567890123456789")
+                let _ = std.os.into_raw(move fd)
+            }
+            let res = try fetch_url("http://127.0.0.1:${port}/big", RequestOpts { max_bytes: 5, timeout_secs: 5.0 }, { => true })
+            std.tasks.Task.join_ok(move srv)
+            assert res is .Err(.TooLarge)
+        }
+
+        // Cancelled immediately (no server accept wait needed)
+        let res = try fetch_url("http://127.0.0.1:${port}/slow", RequestOpts { timeout_secs: 5.0 }, { => false })
+        assert res is .Err(.Cancelled)
+    }
+}
+
+test "stream_url streams live bytes, handles early stop, HTTP errors, and BadUrl" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Net, mackit.base.Cf, mackit.base.Runtime } {
+        let bad = try stream_url("not-a-url", "", "", { => true }, { _ => true })
+        assert bad is .Err(.BadUrl)
+
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let raw_fd = listener.borrow().raw_fd()
+
+        // Live streaming chunks
+        scope {
+            let srv = fork {
+                let fd = std.os.from_raw(raw_fd)
+                serve_once(fd, "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: 10\r\nConnection: close\r\n\r\nABCDEFGHIJ")
+                let _ = std.os.into_raw(move fd)
+            }
+            let got = std.bytes.Bytes.new()
+            let res = try stream_url("http://127.0.0.1:${port}/live.ts", "StreamUA", "https://ref/", { => true }, { chunk =>
+                got.push_bytes(chunk)
+                true
+            })
+            std.tasks.Task.join_ok(move srv)
+            assert res is .Ok(_)
+            assert (try got.to_str()).ok() == .Some("ABCDEFGHIJ")
+        }
+
+        // HTTP 503 error on stream_url
+        scope {
+            let srv = fork {
+                let fd = std.os.from_raw(raw_fd)
+                serve_once(fd, "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                let _ = std.os.into_raw(move fd)
+            }
+            let res = try stream_url("http://127.0.0.1:${port}/down.ts", "", "", { => true }, { _ => true })
+            std.tasks.Task.join_ok(move srv)
+            assert res is .Err(.HttpStatus(503))
+        }
+
+        // Early stop via keep_going returning false
+        let res = try stream_url("http://127.0.0.1:${port}/cancel.ts", "", "", { => false }, { _ => true })
+        assert res is .Ok(_)
+    }
+}

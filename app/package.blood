@@ -2,6 +2,7 @@
 Package {
     name: "bloodtv"
     caps: [.Clock, .Env, .Fs, .Net, .Random, .Scheduler, .Stdio]
+    test_caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
     deps: [
         Dep { name: "bloodtv.core" }
         Dep { name: "bloodtv.sources", caps: [.Clock], allow_ffi: true }

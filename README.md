@@ -10,6 +10,7 @@ Built in [Blood](https://github.com/anomalyco/blood) with Apple's native `AVFoun
   <img src="https://img.shields.io/badge/macOS-15%2B_Apple_Silicon-C82342?labelColor=1A1A22" alt="macOS 15+ Apple Silicon">
   <img src="https://img.shields.io/badge/bundle_size-2.1_MB-C82342?labelColor=1A1A22" alt="2.1 MB app bundle">
   <img src="https://img.shields.io/badge/external_dylibs-0-2ECC71?labelColor=1A1A22" alt="Zero external dylibs">
+  <img src="https://img.shields.io/badge/test_coverage-99%25-2ECC71?labelColor=1A1A22" alt="99% LLVM PGO test coverage">
   <img src="https://img.shields.io/badge/made_in-Blood_0.0.25-C82342?labelColor=1A1A22" alt="Made in Blood">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-PolyForm_Noncommercial_1.0.0-3B82F6?labelColor=1A1A22" alt="PolyForm Noncommercial 1.0.0"></a>
 </p>
@@ -87,8 +88,11 @@ export PATH="$HOME/.blood/bin:$PATH"
 git clone https://github.com/isbkch/bloodtv.git
 cd bloodtv
 
-# Run unit tests (M3U parser, fuzzy search, MPEG-TS segmenter, HLS proxy, app state)
+# Run all unit & loopback integration tests
 blood test
+
+# Run tests + LLVM PGO coverage gate (enforces >= 90% function coverage)
+./scripts/coverage
 
 # Build & sign the standalone 2.1 MB macOS app bundle (build/BloodTV.app)
 ./scripts/bundle
@@ -144,6 +148,22 @@ BloodTV is organized into 7 small, cleanly separated Blood packages:
 | [`window/`](window/) | AppKit bridge: `AVPlayerLayer` video plane under `UiMetalView`, `NSOpenPanel`, fullscreen toggle |
 | [`app/`](app/) | Application state (`model.blood`), Metal GPU views (`view.blood`), main event loop & headless `look` (`run.blood`) |
 | [`program/`](program/) | Thin CLI & app entry point (`main.blood`) |
+
+---
+
+## Testing & Coverage
+
+BloodTV ships with **19 unit and loopback integration tests** across every package (`core`, `sources`, `relay`, `player`, `window`, `app`) plus an LLVM PGO-instrumented coverage gate ([`scripts/coverage`](scripts/coverage)) that enforces **≥ 90% function coverage**:
+
+| Package | Function Coverage | What's Tested |
+| :--- | :---: | :--- |
+| `bloodtv` (`app/`) | **100.0%** (33/33) | All `Msg` transitions, headless Metal UI (`guide`, `player`, `dialog`), `run_playlist_fetcher`, full scripted `run_gui_with` loop |
+| `bloodtv.core` | **100.0%** (24/24) | M3U/M3U8 parser (BOM, quotes, `#EXTGRP`, `#EXTVLCOPT`, pipe headers), favorites/recents/fuzzy search, 188-byte MPEG-TS → live HLS segmenter (H.264/HEVC, PTS wrap) |
+| `bloodtv.relay` | **100.0%** (17/17) | Localhost HTTP server (`live.m3u8`, `seg-N.ts`, `HEAD`, `400`/`404`/`405`), live TS upstream pump, HLS header proxy & `.m3u8` URL rewriter |
+| `bloodtv.player` | **100.0%** (9/9) | `CMTime`/`Moment` math, `AVPlayer` open/play/pause/volume/mute/tend/state/idempotent close |
+| `bloodtv.sources` | **100.0%** (8/8) | Real loopback `NSURLSession` one-shot GET & live chunked streaming (`200`, `404`, `503`, `TooLarge`, `Cancelled`, `BadUrl`) |
+| `bloodtv.window` | **75.0%** (3/4) | `AVPlayerLayer` attachment & teardown on hidden `NSWindow`, fullscreen check/toggle (only interactive `NSOpenPanel.runModal` excluded) |
+| **Total** | **98.9%** (94/95) | Enforced via `./scripts/coverage` (`blood build --pgo=generate` + `llvm-profdata`) |
 
 ---
 

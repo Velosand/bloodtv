@@ -1,0 +1,467 @@
+/// Comprehensive coverage harness executing all BloodTV subsystems under LLVM PGO instrumentation.
+namespace bloodtv.cov
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    provide {
+        std.tasks.PoolTasks,
+        ui.WindowHost,
+        bloodtv.sources.Net,
+        bloodtv.player.Av,
+        bloodtv.window.AppKit,
+        bloodtv.window.Layers,
+        bloodtv.window.Panels,
+        mackit.base.Cf,
+        mackit.base.Runtime,
+    } {
+        run_core_suite()
+        run_sources_suite()
+        run_relay_suite()
+        run_player_suite()
+        run_window_suite()
+        run_app_suite()
+    }
+    0
+}
+
+priv fn make_pat(pmt_pid: u16) -> Vec<u8> {
+    let p: Vec<u8> = []
+    for _ in 0..188u64 { p.push(0xFF) }
+    p[0] = 0x47; p[1] = 0x40; p[2] = 0x00; p[3] = 0x10
+    p[4] = 0x00; p[5] = 0x00; p[6] = 0xB0; p[7] = 17
+    p[8] = 0x00; p[9] = 0x01; p[10] = 0xC1; p[11] = 0x00; p[12] = 0x00
+    p[13] = 0x00; p[14] = 0x00; p[15] = 0xE0; p[16] = 0x10
+    p[17] = 0x00; p[18] = 0x01
+    p[19] = (0xE0 | ((pmt_pid.to_u64() >> 8) & 0x1F)).to_u8()
+    p[20] = (pmt_pid.to_u64() & 0xFF).to_u8()
+    p
+}
+
+priv fn make_pmt(pmt_pid: u16, video_pid: u16, codec: u8) -> Vec<u8> {
+    let p: Vec<u8> = []
+    for _ in 0..188u64 { p.push(0xFF) }
+    p[0] = 0x47
+    p[1] = (0x40 | ((pmt_pid.to_u64() >> 8) & 0x1F)).to_u8()
+    p[2] = (pmt_pid.to_u64() & 0xFF).to_u8()
+    p[3] = 0x10; p[4] = 0x00; p[5] = 0x02; p[6] = 0xB0; p[7] = 23
+    p[8] = 0x00; p[9] = 0x01; p[10] = 0xC1; p[11] = 0x00; p[12] = 0x00
+    p[13] = 0xE1; p[14] = 0x00; p[15] = 0xF0; p[16] = 0x00
+    p[17] = 0x0F; p[18] = 0xE1; p[19] = 0x01; p[20] = 0xF0; p[21] = 0x00
+    p[22] = codec
+    p[23] = (0xE0 | ((video_pid.to_u64() >> 8) & 0x1F)).to_u8()
+    p[24] = (video_pid.to_u64() & 0xFF).to_u8()
+    p[25] = 0xF0; p[26] = 0x00
+    p
+}
+
+priv fn make_video_pes(video_pid: u16, pts: u64, rai: bool, nal: Option<u8>) -> Vec<u8> {
+    let p: Vec<u8> = []
+    for _ in 0..188u64 { p.push(0x00) }
+    p[0] = 0x47
+    p[1] = (0x40 | ((video_pid.to_u64() >> 8) & 0x1F)).to_u8()
+    p[2] = (video_pid.to_u64() & 0xFF).to_u8()
+    p[3] = 0x30; p[4] = 1; p[5] = if rai { 0x40 } else { 0x00 }
+    p[6] = 0x00; p[7] = 0x00; p[8] = 0x01; p[9] = 0xE0
+    p[12] = 0x80; p[13] = 0x80; p[14] = 5
+    p[15] = (0x21 | (((pts >> 30) & 0x07) << 1)).to_u8()
+    p[16] = ((pts >> 22) & 0xFF).to_u8()
+    p[17] = (0x01 | (((pts >> 15) & 0x7F) << 1)).to_u8()
+    p[18] = ((pts >> 7) & 0xFF).to_u8()
+    p[19] = (0x01 | ((pts & 0x7F) << 1)).to_u8()
+    if nal is .Some(n) { p[20] = 0x00; p[21] = 0x00; p[22] = 0x01; p[23] = n }
+    p
+}
+
+priv fn make_ts_stream() -> Vec<u8> {
+    let s: Vec<u8> = [0xAA, 0xBB, 0xCC]
+    for b in make_pat(0x1000) { s.push(b) }
+    for b in make_pmt(0x1000, 0x0100, bloodtv.core.STREAM_TYPE_H264) { s.push(b) }
+    for b in make_video_pes(0x0100, 90_000, true, .None) { s.push(b) }
+    for b in make_video_pes(0x0100, 180_000, false, .Some(0x41)) { s.push(b) }
+    for b in make_video_pes(0x0100, 315_000, false, .Some(0x65)) { s.push(b) }
+    for b in make_video_pes(0x0100, 540_000, false, .Some(0x67)) { s.push(b) }
+    for b in make_video_pes(0x0100, 765_000, true, .None) { s.push(b) }
+    s
+}
+
+priv fn run_core_suite() {
+    let bom = std.bytes.Bytes.new()
+    bom.push_byte(0xEF); bom.push_byte(0xBB); bom.push_byte(0xBF)
+    bom.push_str("#EXTM3U\r\n#EXTGRP:Pre\r\n#EXTVLCOPT:http-user-agent=UA1\r\n#EXTVLCOPT:http-referrer=https://r1\r\n#KODIPROP:a=b\r\n#EXTINF:-1 tvg-id=\"id1\" tvg-name=\"One, HD\" tvg-logo=\"https://l\" group-title=\"News, UK\",BBC One\r\nhttp://ex/1.ts\r\n#EXTINF:+5 tvg-id=id2 http-user-agent=U2 http-referrer=R2 bare,\r\nhttps://ex/2.m3u8?a=1#f|User-Agent=U3&Referer=R3&x\r\n#EXTINF:0\r\n#EXTGRP:Mov\r\n#EXTVLCOPT:http-user-agent=U4\r\n#EXTVLCOPT:http-referrer=R4\r\nhttps://ex/3.mp4\r\nhttp://ex/bare/4.mov\r\nhttp://ex/5.mpeg\r\n")
+    let chs = bloodtv.core.parse_m3u(bom.to_str() ?? "")
+    assert chs.len() == 5
+    for c in chs { let _ = c.stream_kind() }
+    assert bloodtv.core.stream_kind_of_url("https://ex/a.m3u") == .Hls
+    assert bloodtv.core.stream_kind_of_url("https://ex/a.m4v") == .Direct
+    assert bloodtv.core.stream_kind_of_url("http://ex/live/99") == .MpegTs
+
+    let lib = bloodtv.core.Library {}
+    assert lib.toggle_favorite("http://ex/1.ts")
+    assert lib.is_favorite("http://ex/1.ts")
+    assert !lib.toggle_favorite("http://ex/1.ts")
+    assert lib.toggle_favorite("http://ex/1.ts")
+    for i in 0..35u64 { lib.note_watched("http://ex/${i}.ts") }
+    lib.note_watched("http://ex/30.ts")
+    let _ = lib.add_playlist(bloodtv.core.PlaylistSource { name: "A", location: "https://ex/a.m3u" })
+    let _ = lib.add_playlist(bloodtv.core.PlaylistSource { name: "A2", location: "https://ex/a.m3u" })
+    let _ = bloodtv.core.group_counts(chs.view_of())
+    let _ = bloodtv.core.filter_channels(chs.view_of(), "", true, lib.favorites.view_of(), "")
+    let _ = bloodtv.core.filter_channels(chs.view_of(), "Mov", false, lib.favorites.view_of(), "3")
+    let _ = bloodtv.core.sample_channels()
+
+    let seg = bloodtv.core.TsSegmenter.new(2.0, 2)
+    assert seg.playlist() == "" && !seg.flush()
+    let raw = make_ts_stream()
+    let _ = seg.push(raw.view_of()[0..250])
+    let _ = seg.push(raw.view_of()[250..])
+    assert seg.flush()
+    let _ = seg.get_segment(1)
+    let _ = seg.get_segment(2)
+    let _ = seg.get_segment(4)
+    assert seg.playlist().contains("#EXTM3U")
+
+    assert bloodtv.core.parse_ts_packet([0x47]) is .None
+    let hevc = make_video_pes(0x0200, 90_000, false, .Some(0x26))
+    if bloodtv.core.parse_ts_packet(hevc.view_of()) is .Some(info) {
+        assert bloodtv.core.is_video_keyframe(hevc.view_of(), info, bloodtv.core.STREAM_TYPE_HEVC)
+        let _ = bloodtv.core.parse_pes_pts(hevc.view_of(), info)
+    }
+    let _ = bloodtv.core.pts_delta_seconds(8_589_844_592, 90_000)
+    let _ = bloodtv.core.pts_delta_seconds(0, 90_000 * 120)
+
+    let seg2 = bloodtv.core.TsSegmenter.new(2.0, 4)
+    seg2.max_seg_bytes = 376
+    let audio: Vec<u8> = []
+    for _ in 0..188u64 { audio.push(0x00) }
+    audio[0] = 0x47; audio[1] = 0x01; audio[2] = 0x05; audio[3] = 0x10
+    let batch: Vec<u8> = []
+    for _ in 0..4u64 { for b in audio { batch.push(b) } }
+    assert seg2.push(batch.view_of()) >= 1
+}
+
+priv fn serve_once(fd: std.os.Fd, resp: str) needs { std.sys.Net } {
+    if (try std.sys.Net.accept(fd)) is .Ok(c) {
+        let req = std.bytes.Bytes.with_capacity(256)
+        let _ = try std.sys.Net.recv_upto(c, mut req, 1024)
+        let _ = try std.sys.Net.send(c, std.bytes.of_str(resp))
+        std.sys.Net.close_quiet(move c)
+    }
+}
+
+priv fn run_sources_suite() needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+    let _ = try bloodtv.sources.fetch_url("ftp://bad", bloodtv.sources.RequestOpts {}, { => true })
+    let _ = try bloodtv.sources.stream_url("ftp://bad", "", "", { => true }, { _ => true })
+
+    let .Ok(listener) = (try std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})) else { return }
+    defer std.sys.Net.close_quiet(move listener)
+    let port = (try std.sys.Net.local_port(listener)).ok() ?? 0
+    let raw_fd = listener.borrow().raw_fd()
+
+    scope {
+        let srv = fork {
+            let fd = std.os.from_raw(raw_fd)
+            serve_once(fd, "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 5\r\nConnection: close\r\n\r\nHELLO")
+            serve_once(fd, "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            serve_once(fd, "HTTP/1.1 200 OK\r\nContent-Length: 20\r\nConnection: close\r\n\r\n01234567890123456789")
+            serve_once(fd, "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: 6\r\nConnection: close\r\n\r\nSTREAM")
+            serve_once(fd, "HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+            let _ = std.os.into_raw(move fd)
+        }
+        let r1 = try bloodtv.sources.fetch_url("http://127.0.0.1:${port}/ok", bloodtv.sources.RequestOpts { user_agent: "UA", referrer: "https://r/", timeout_secs: 5.0 }, { => true })
+        assert r1 is .Ok(_)
+        let r2 = try bloodtv.sources.fetch_url("http://127.0.0.1:${port}/404", bloodtv.sources.RequestOpts { timeout_secs: 5.0 }, { => true })
+        assert r2 is .Err(.HttpStatus(404))
+        let r3 = try bloodtv.sources.fetch_url("http://127.0.0.1:${port}/big", bloodtv.sources.RequestOpts { max_bytes: 5, timeout_secs: 5.0 }, { => true })
+        assert r3 is .Err(.TooLarge)
+        let r4 = try bloodtv.sources.stream_url("http://127.0.0.1:${port}/ts", "UA", "https://r/", { => true }, { _ => true })
+        assert r4 is .Ok(_)
+        let r5 = try bloodtv.sources.stream_url("http://127.0.0.1:${port}/err", "", "", { => true }, { _ => true })
+        assert r5 is .Err(.HttpStatus(503))
+        std.tasks.Task.join_ok(move srv)
+    }
+
+    let rc = try bloodtv.sources.fetch_url("http://127.0.0.1:${port}/c", bloodtv.sources.RequestOpts { timeout_secs: 5.0 }, { => false })
+    assert rc is .Err(.Cancelled)
+    let rs = try bloodtv.sources.stream_url("http://127.0.0.1:${port}/c", "", "", { => false }, { _ => true })
+    assert rs is .Ok(_)
+}
+
+priv fn http_raw(port: u16, method: str, path: str) -> str needs { std.sys.Net } {
+    let .Ok(fd) = (try std.sys.Net.connect(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, port), .None)) else { return "" }
+    defer std.sys.Net.close_quiet(move fd)
+    let _ = try std.sys.Net.send(fd, std.bytes.of_str("${method} ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"))
+    let out = std.bytes.Bytes.new()
+    loop {
+        let n = (try std.sys.Net.recv_upto(fd, mut out, 4096)).ok() ?? 0
+        if n == 0 { break }
+    }
+    if (try out.to_str()) is .Ok(t) { return t }
+    let raw = out.view_of()
+    let end = std.num.min(raw.len(), 128)
+    (try std.text.from_utf8_slice(raw[0..end])).ok() ?? ""
+}
+
+priv fn send_rel(ch: std.sync.Channel<bloodtv.relay.Relay>, move r: bloodtv.relay.Relay) {
+    match ch.send(move r) { .Ok(_) => {}, .Err(.Full { item }) => item.release(), .Err(.Closed { item }) => item.release() }
+}
+
+priv fn run_relay_suite() needs { std.sys.Net, std.sys.Random, std.sys.Clock, std.tasks.Tasks, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+    let _ = bloodtv.relay.hex_decode("4142")
+    let _ = bloodtv.relay.hex_decode("a")
+    let _ = bloodtv.relay.hex_decode("zz")
+    let _ = bloodtv.relay.resolve_url("https://a/b/c.m3u8?x=1", "d.ts")
+    let _ = bloodtv.relay.resolve_url("https://a/b/c.m3u8", "/root.ts")
+    let _ = bloodtv.relay.resolve_url("http://a/c.m3u8", "//cdn/x.ts")
+    let _ = bloodtv.relay.resolve_url("https://onlyhost", "/p.ts")
+    let _ = bloodtv.relay.resolve_url("https://a/c.m3u8", "http://abs/x.ts")
+    let _ = bloodtv.relay.rewrite_hls_playlist("#EXTM3U\n#EXT-X-KEY:URI=\"k.bin\"\n\ns.ts\n", "https://a/b/i.m3u8", "http://127.0.0.1:1/hls?u=")
+
+    // Test serve_local_only
+    let open1: Option<(bloodtv.relay.Relay, std.os.Fd)> = try bloodtv.relay.Relay.open()
+    let .Some((r_loc, l_loc)) = move open1 else { return }
+    defer { r_loc.stop(); r_loc.release(); std.sys.Net.close_quiet(move l_loc) }
+    let (u_loc, _) = r_loc.prepare(bloodtv.core.Channel { name: "T", url: "http://ex/1.ts" })
+    r_loc.inject_ts(r_loc.current_gen(), make_ts_stream().view_of())
+    let _ = r_loc.status()
+    let p_loc = u_loc[((try u_loc.find("/s/")).ok() ?? 0)..].clone()
+    let b_loc = p_loc[0..(p_loc.len() - 9)].clone()
+    let ch1 = std.sync.Channel.new<bloodtv.relay.Relay>(2)
+    defer std.sync.Channel.close_drain(move ch1, { move r => r.release() })
+    send_rel(ch1, r_loc.share())
+    let raw1 = l_loc.borrow().raw_fd()
+    ch1.with_receiver { given =>
+        scope {
+            let t = fork {
+                let rx = given.share()
+                defer std.sync.Receiver.release(move rx)
+                if move (try rx.recv()).ok() is .Some(r) {
+                    let fd = std.os.from_raw(raw1); r.serve_local_only(fd); let _ = std.os.into_raw(move fd); r.release()
+                }
+            }
+            let _ = http_raw(r_loc.port, "GET", p_loc)
+            let _ = http_raw(r_loc.port, "HEAD", p_loc)
+            let _ = http_raw(r_loc.port, "GET", "${b_loc}seg-2.ts")
+            let _ = http_raw(r_loc.port, "GET", "${b_loc}seg-99.ts")
+            let _ = http_raw(r_loc.port, "GET", "${b_loc}seg-bad.ts")
+            let _ = http_raw(r_loc.port, "GET", "${b_loc}nope")
+            let _ = http_raw(r_loc.port, "GET", "/bad/path")
+            let _ = http_raw(r_loc.port, "POST", p_loc)
+            r_loc.stop()
+            std.tasks.Task.join_ok(move t)
+        }
+    }
+
+    // Test full serve + run_pump + HLS proxy
+    let .Ok(up_l) = (try std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})) else { return }
+    defer std.sys.Net.close_quiet(move up_l)
+    let up_port = (try std.sys.Net.local_port(up_l)).ok() ?? 0
+    let _ = try std.sys.Net.set_nonblocking(up_l, true)
+    let up_raw = up_l.borrow().raw_fd()
+    let up_stop = Shared.new_atomic(false)
+    defer Shared.release_atomic(move up_stop)
+
+    let open2: Option<(bloodtv.relay.Relay, std.os.Fd)> = try bloodtv.relay.Relay.open()
+    let .Some((relay, r_l)) = move open2 else { return }
+    defer { relay.stop(); relay.release(); std.sys.Net.close_quiet(move r_l) }
+    let _ = relay.prepare(bloodtv.core.Channel { name: "D1", url: "https://ex/a.m3u8" })
+    let _ = relay.prepare(bloodtv.core.Channel { name: "D2", url: "https://ex/a.mp4" })
+    let ch2 = std.sync.Channel.new<bloodtv.relay.Relay>(4)
+    defer std.sync.Channel.close_drain(move ch2, { move r => r.release() })
+    send_rel(ch2, relay.share())
+    send_rel(ch2, relay.share())
+    let r_raw = r_l.borrow().raw_fd()
+
+    ch2.with_receiver { given =>
+        scope {
+            let up_t = fork {
+                let st = up_stop.share()
+                let fd = std.os.from_raw(up_raw)
+                let ts_b = make_ts_stream()
+                loop {
+                    if st.with({ s => s.load(.Acquire) }) { break }
+                    match (try std.sys.Net.accept_nonblocking(fd)) {
+                        .Ok(c) => {
+                            let _ = try std.sys.Net.set_nonblocking(c, false)
+                            let req = std.bytes.Bytes.with_capacity(512)
+                            let _ = try std.sys.Net.recv_upto(c, mut req, 2048)
+                            let txt = req.to_str() ?? ""
+                            if txt.contains("/up.m3u8") {
+                                let b = "#EXTM3U\n#EXTINF:2.0,\nchunk.ts\n"
+                                let _ = try std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Type: application/vnd.apple.mpegurl\r\nContent-Length: ${b.len()}\r\nConnection: close\r\n\r\n${b}"))
+                            } else if txt.contains("/chunk.ts") {
+                                let _ = try std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: 4\r\nConnection: close\r\n\r\nDATA"))
+                            } else if txt.contains("/fail.ts") {
+                                let _ = try std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 500 Err\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
+                            } else {
+                                let _ = try std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: ${ts_b.len()}\r\nConnection: close\r\n\r\n"))
+                                let _ = try std.sys.Net.send(c, ts_b.view_of())
+                            }
+                            std.sys.Net.close_quiet(move c)
+                        }
+                        .Err(_) => std.time.sleep(std.time.millis(5))
+                    }
+                }
+                let _ = std.os.into_raw(move fd)
+                Shared.release_atomic(move st)
+            }
+            let http_t = fork {
+                let rx = given.share()
+                defer std.sync.Receiver.release(move rx)
+                if move (try rx.recv()).ok() is .Some(r) {
+                    let fd = std.os.from_raw(r_raw); r.serve(fd); let _ = std.os.into_raw(move fd); r.release()
+                }
+            }
+            let pump_t = fork {
+                let rx = given.share()
+                defer std.sync.Receiver.release(move rx)
+                if move (try rx.recv()).ok() is .Some(r) { r.run_pump(); r.release() }
+            }
+
+            let (hu, _) = relay.prepare(bloodtv.core.Channel { name: "H", url: "http://127.0.0.1:${up_port}/up.m3u8", user_agent: "UA" })
+            let hp = hu[((try hu.find("/s/")).ok() ?? 0)..].clone()
+            let hr = hp[0..((try hp.find("?")).ok() ?? hp.len())].clone()
+            let _ = http_raw(relay.port, "GET", hp)
+            let _ = http_raw(relay.port, "GET", "${hr}?u=${bloodtv.relay.hex_encode("http://127.0.0.1:${up_port}/chunk.ts")}")
+            let _ = http_raw(relay.port, "GET", hr)
+            let _ = http_raw(relay.port, "GET", "${hr}?u=bad")
+            let _ = http_raw(relay.port, "GET", "${hr}?u=${bloodtv.relay.hex_encode("ftp://bad")}")
+            let _ = http_raw(relay.port, "POST", hr)
+            let _ = http_raw(relay.port, "GET", "/bad/x")
+
+            let (tu, _) = relay.prepare(bloodtv.core.Channel { name: "T", url: "http://127.0.0.1:${up_port}/stream.ts" })
+            let tp = tu[((try tu.find("/s/")).ok() ?? 0)..].clone()
+            let _ = http_raw(relay.port, "GET", tp)
+
+            up_stop.with { s => s.store(true, .Release) }
+            relay.stop()
+            std.tasks.Task.join_ok(move up_t)
+            std.tasks.Task.join_ok(move http_t)
+            std.tasks.Task.join_ok(move pump_t)
+        }
+    }
+}
+
+priv fn run_player_suite() needs { bloodtv.player.Av, mackit.base.Cf } {
+    assert bloodtv.player.Moment { value: 2500, scale: 1000, flags: 1, epoch: 0 }.seconds() == 2.5
+    assert bloodtv.player.Moment { value: 0, scale: 0, flags: 0, epoch: 0 }.seconds() == 0.0
+    assert bloodtv.player.MacPlayer.open("", 1.0, false) is .None
+    if move bloodtv.player.MacPlayer.open("http://127.0.0.1:9/live.m3u8", 0.8, false) is .Some(p) {
+        let _ = p.raw()
+        p.tend()
+        let _ = p.state()
+        p.pause()
+        p.play()
+        p.set_volume(0.5)
+        p.set_muted(true)
+        p.close()
+        p.tend(); p.play(); p.pause(); p.set_volume(0.1); p.set_muted(false); let _ = p.state(); p.close()
+    }
+}
+
+priv fn run_window_suite() needs { ui.WindowHost, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.Layers, mackit.base.Cf, mackit.base.Runtime } {
+    assert !bloodtv.window.is_fullscreen(0)
+    bloodtv.window.toggle_fullscreen(0)
+    assert bloodtv.window.Plane.open(0, mackit.base.ref_at(1)) is .None
+
+    // Open a hidden native NSWindow so Plane.open / find_metal_view / Plane.is_ready / Plane.close execute for real.
+    if move bloodtv.player.MacPlayer.open("http://127.0.0.1:9/live.m3u8", 0.0, true) is .Some(p) {
+        let r = ui.app.Runner.open<bloodtv.Win, bloodtv.Msg>()
+        let dummy = bloodtv.App.with_samples()
+        let kind = ui.app.WindowKind.Standard {
+            initial_size: ui.app.Size { w: 400.0, h: 300.0 }
+            visible: false
+        }
+        let _ = r.next(
+            mut dummy,
+            { _a, mut sh =>
+                sh.window_with(.Main, "BloodTV-Cov", ui.app.WindowSpec { kind, theme: .Dark })
+                sh.every("done", std.time.millis(20), .Tick)
+            },
+            { _id, _a, mut _v => {} },
+            { mut _a, move _m, mut _c => {} },
+        )
+        let host = r.window_handle(.Main)
+        if host != 0 {
+            let _ = bloodtv.window.is_fullscreen(host)
+            if bloodtv.window.Plane.open(host, p.raw()) is .Some(plane) {
+                let _ = plane.is_ready()
+                plane.close()
+            }
+        }
+        r.request_quit()
+        r.close()
+        p.close()
+    }
+}
+
+priv fn run_app_suite() needs { bloodtv.Runtime } {
+    // Exercise all Msg variants & App state methods
+    let a = bloodtv.App.with_samples()
+    a.hear(.Tick)
+    a.hear(.SetSearch("sintel"))
+    a.hear(.ClearSearch)
+    a.hear(.SelectFilter(.Group("Movies")))
+    a.hear(.SelectFilter(.All))
+    let f = a.channels[0].url.clone()
+    a.hear(.ToggleFavorite(f.clone()))
+    a.hear(.SelectFilter(.Favorites))
+    a.hear(.ToggleFavorite(f))
+    a.hear(.SelectFilter(.All))
+    a.hear(.DismissNotice)
+    a.hear(.PlayVisible(0))
+    a.watching = .Some(bloodtv.Watching { channel: a.channels[0].clone(), visible_index: 0, play_url: a.channels[0].url.clone(), route_badge: "HLS Direct" })
+    a.plane_attached = true
+    assert a.is_watching() && a.is_clear()
+    a.hear(.TogglePause)
+    a.hear(.ToggleMiniGuide)
+    a.hear(.ToggleOverlay)
+    a.hear(.Zap(-1))
+    a.hear(.Zap(1))
+    a.hear(.ToggleMute)
+    a.hear(.StepVolume(-20))
+    a.hear(.StepVolume(20))
+    a.hear(.ToggleFullscreen)
+    a.hear(.StopWatching)
+    a.hear(.OpenFile)
+    a.hear(.OpenUrlDialog)
+    a.hear(.SubmitUrlDialog)
+    a.hear(.CloseUrlDialog)
+    a.hear(.OpenUrlDialog)
+    a.hear(.SetNameInput("Home"))
+    a.hear(.SetUrlInput("https://ex/a.m3u"))
+    a.hear(.SubmitUrlDialog)
+    a.hear(.OpenUrlDialog)
+    a.hear(.SetUrlInput("/tmp/a.m3u"))
+    a.hear(.SubmitUrlDialog)
+    a.hear(.SelectPlaylist(0))
+    a.hear(.SelectPlaylist(1))
+    a.hear(.LoadSamplePlaylist)
+    let _ = bloodtv.short_label("/")
+
+    // Exercise all headless UI views (`guide`, `player`, `dialog`)
+    let tmp = std.sys.Env.var("TMPDIR") ?? "/tmp"
+    let _ = bloodtv.render_look("guide", std.path.join(tmp, "cov_guide.png"))
+    let _ = bloodtv.render_look("player", std.path.join(tmp, "cov_player.png"))
+    let _ = bloodtv.render_look("dialog", std.path.join(tmp, "cov_dialog.png"))
+
+    // Exercise FULL `run_gui_with` + `window_loop` + `run_playlist_fetcher` + `close_screen` headlessly!
+    let cov_support = std.path.join(tmp, "bloodtv-cov-support")
+    let _ = try std.sys.Fs.make_dir_all(cov_support)
+    let m3u_file = std.path.join(cov_support, "test.m3u")
+    let _ = try std.sys.write_text(m3u_file, "#EXTM3U\n#EXTINF:-1 group-title=\"Test\",Loop\nhttp://127.0.0.1:9/live.m3u8\n")
+    let script: Vec<bloodtv.Msg> = [
+        .LoadSamplePlaylist
+        .PlayVisible(0)
+        .TogglePause
+        .TogglePause
+        .ToggleMute
+        .StepVolume(-1)
+        .ToggleFullscreen
+        .StopWatching
+        .OpenUrlDialog
+        .SetUrlInput("ftp://bad-url")
+        .SubmitUrlDialog
+        .Tick
+        .Tick
+    ]
+    let _ = bloodtv.run_gui_with(.Some(m3u_file), move script, .Some(cov_support))
+}

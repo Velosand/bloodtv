@@ -16,7 +16,16 @@ priv struct Screen {
 
 /// Runs the BloodTV macOS GUI app. Optionally accepts an initial `.m3u` path or URL on the command line.
 pub fn run_gui(initial_playlist: Option<str>) -> u8 needs { Runtime } {
-    let support = support_dir()
+    run_gui_with(initial_playlist, [], .None)
+}
+
+/// Runs BloodTV either interactively (when `script` is empty) or headlessly executing a deterministic
+/// sequence of `Msg` actions (for end-to-end integration tests & coverage).
+pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, support_override: Option<str>) -> u8 needs { Runtime } {
+    let support = match support_override {
+        .Some(dir) => dir.clone()
+        .None => support_dir()
+    }
     let _ = try std.sys.Fs.make_dir_all(support)
     let lib_path = std.path.join(support, "library.json")
 
@@ -99,7 +108,7 @@ pub fn run_gui(initial_playlist: Option<str>) -> u8 needs { Runtime } {
                 Shared.release_atomic(move stop)
             }
 
-            code = window_loop(mut a, relay, fetch_jobs, inbox, lib_path)
+            code = window_loop(mut a, relay, fetch_jobs, inbox, lib_path, move script)
 
             cancel_fetch.with { c => c.store(true, .Release) }
             relay.stop()
@@ -160,10 +169,14 @@ priv fn window_loop(
     fetch_jobs: Shared<Mutex<Vec<(str, str)>>>,
     inbox: Shared<Mutex<Vec<FetchResult>>>,
     lib_path: str,
+    move script: Vec<Msg>,
 ) -> u8 needs { Runtime } {
-    let r = ui.app.Runner.open<Win, Msg>()
+    let headless = !script.is_empty()
+    let r = if headless { ui.app.Runner.open_headless<Win, Msg>() } else { ui.app.Runner.open<Win, Msg>() }
     defer r.close()
     let screen = Screen {}
+    let script_idx: u64 = 0
+    let settle_turns: u64 = 0
 
     loop {
             let going = r.next(
@@ -173,6 +186,22 @@ priv fn window_loop(
                 { mut a, move m, mut _c => a.hear(move m) },
             )
             if !going { break }
+
+            if headless {
+                if script_idx < script.len() {
+                    let next_msg = script[script_idx].clone()
+                    script_idx += 1
+                    a.hear(move next_msg)
+                } else {
+                    settle_turns += 1
+                    if settle_turns >= 4 {
+                        r.request_quit()
+                        break
+                    }
+                }
+                r.invalidate_all()
+                r.wake_now()
+            }
 
             let changed = false
 

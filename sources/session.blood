@@ -181,15 +181,13 @@ pub fn fetch_url(url: str, opts: RequestOpts, keep_going: () -> bool) -> FetchRe
         Net.unlock(lk)
         if done { break }
 
-        if Net.received(task) > opts.max_bytes.to_i64() {
+        if !too_large && Net.received(task) > opts.max_bytes.to_i64() {
             too_large = true
             Net.cancel(task)
-            break
         }
-        if !keep_going() {
+        if !cancelled && !keep_going() {
             cancelled = true
             Net.cancel(task)
-            break
         }
         std.time.sleep(std.time.millis(nap))
         if nap < 20 { nap += 2 }
@@ -259,38 +257,43 @@ pub fn stream_url(
     Net.resume(task)
 
     let checked_status = false
+    let abort_status: u16 = 0
+    let aborted = false
     loop {
-        if !keep_going() {
+        if !aborted && !keep_going() {
+            aborted = true
             Net.cancel(task)
-            return
         }
 
-        if !checked_status {
+        if !aborted && !checked_status {
             if Net.response_of(task) is .Some(resp) {
                 checked_status = true
                 let st = Net.status(resp)
                 if st < 200 || st > 299 {
+                    abort_status = st.to_u16()
+                    aborted = true
                     Net.cancel(task)
-                    fail .HttpStatus(st.to_u16())
                 }
             }
         }
 
         Net.lock(lk)
-        let chunk = copy_nsdata(buf)
-        if !chunk.is_empty() { Net.set_length(buf, 0) }
+        let chunk = if aborted { [] } else { copy_nsdata(buf) }
+        if !chunk.is_empty() || aborted { Net.set_length(buf, 0) }
         let done = mem.offset(24).number() != 0
         let err = mem.offset(16).number()
         Net.unlock(lk)
 
-        if !chunk.is_empty() {
+        if !aborted && !chunk.is_empty() {
             if !on_chunk(chunk.view_of()) {
+                aborted = true
                 Net.cancel(task)
-                return
             }
         }
 
         if done {
+            if abort_status != 0 { fail .HttpStatus(abort_status) }
+            if aborted { return }
             if err != 0 && keep_going() {
                 fail if err == TIMED_OUT_CODE { NetError.TimedOut } else { NetError.Offline }
             }
