@@ -100,7 +100,7 @@ pub fn about_version_label(version: str, build: str) -> str {
     } else if !version.is_empty() {
         "Version ${version}"
     } else {
-        "Version 0.6.2 (dev)"
+        "Version 0.6.5 (beta)"
     }
 }
 
