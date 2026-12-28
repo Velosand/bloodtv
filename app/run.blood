@@ -297,7 +297,7 @@ priv fn run_playlist_fetcher(
                         }
                         .Err(_) => FetchResult { title: title.clone(), channels: [], epg_url: .None, error: "Playlist is not valid UTF-8" }
                     }
-                    .Err(e) => FetchResult { title: title.clone(), channels: [], epg_url: .None, error: "Failed to fetch playlist (${e})" }
+                    .Err(e) => FetchResult { title: title.clone(), channels: [], epg_url: .None, error: "Failed to fetch playlist (${e.describe()})" }
                 }
             }
             .Xtream(title, cfg, cache_key) => {
@@ -332,7 +332,7 @@ priv fn fetch_xtream_source(
             .Ok(t) => bloodtv.core.parse_xtream_live(cfg, t, live_cats)
             .Err(_) => return FetchResult { title: title.clone(), channels: [], epg_url: .None, error: "Xtream response is not valid UTF-8" }
         }
-        .Err(e) => return FetchResult { title: title.clone(), channels: [], epg_url: .None, error: "Xtream login failed (${e})" }
+        .Err(e) => return FetchResult { title: title.clone(), channels: [], epg_url: .None, error: "Xtream login failed (${e.describe()})" }
     }
 
     // Also fetch VOD Movies categories & streams (best-effort)

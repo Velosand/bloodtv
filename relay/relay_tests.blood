@@ -84,6 +84,7 @@ test "hex_encode, hex_decode, and error descriptions cover all valid & invalid p
     assert describe_net_error(.HttpStatus(403)).contains("403")
     assert describe_net_error(.TooLarge).contains("large")
     assert describe_net_error(.Cancelled).contains("Cancelled")
+    assert describe_net_error(.Transport(1022)).contains("-1022")
 }
 
 test "resolve_url and rewrite_hls_playlist cover all URI forms" {

@@ -235,6 +235,11 @@ priv fn run_sources_suite() needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks,
     assert rc is .Err(.Cancelled)
     let rs = try bloodtv.sources.stream_url("http://127.0.0.1:${port}/c", "", "", { => false }, { _ => true })
     assert rs is .Ok(_)
+
+    assert bloodtv.sources.map_os_error(1001) == .TimedOut
+    assert bloodtv.sources.map_os_error(1009) == .Offline
+    assert bloodtv.sources.map_os_error(1022) == .Transport(1022)
+    assert bloodtv.sources.NetError.Transport(1022).describe().contains("App Transport Security")
 }
 
 priv fn http_raw(port: u16, method: str, path: str) -> str needs { std.sys.Net } {
