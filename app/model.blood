@@ -11,6 +11,7 @@ pub enum NavFilter {
     All
     Favorites
     Vod
+    Series
     Group(str)
 }
 
@@ -34,6 +35,10 @@ pub struct Watching {
     pub audio_selected: u64 = 0
     pub sub_tracks: Vec<str> = []
     pub sub_selected: Option<u64> = .None
+    pub resume_applied: bool = false
+    pub resume_save_ticks: u64 = 0
+    pub position_secs: f64 = 0.0
+    pub duration_secs: f64 = 0.0
 }
 
 @derive(Eq, Show)
@@ -52,6 +57,7 @@ pub enum Effect {
     LoadUrl(str, str)
     LoadFile(str, str)
     LoadXtream(str, bloodtv.core.XtreamConfig)
+    LoadSeriesInfo(bloodtv.core.XtreamConfig, str)
     LoadEpg(str)
     SaveLibrary
 }
@@ -98,6 +104,10 @@ pub enum Msg {
     RemovePlaylist(u64)
     RefreshActive
     LoadSamplePlaylist
+    OpenSeries(u64)
+    CloseSeries
+    SelectSeason(u64)
+    PlayEpisode(u64)
     DismissNotice
 }
 
@@ -107,6 +117,11 @@ pub struct App {
     pub groups: Vec<bloodtv.core.GroupCount> = []
     pub visible: Vec<u64> = []
     pub vod_count: u64 = 0
+    pub series: Vec<bloodtv.core.SeriesItem> = []
+    pub visible_series: Vec<u64> = []
+    pub active_series: Option<bloodtv.core.SeriesInfo> = .None
+    pub active_season: u64 = 1
+    pub loading_series_info: bool = false
     pub filter: NavFilter = .All
     pub search: str = ""
     pub page: u64 = 0
@@ -157,9 +172,25 @@ pub fn App.set_channels(mut a: App, title: str, move channels: Vec<bloodtv.core.
     a.recompute_visible()
 }
 
+pub fn App.set_series(mut a: App, move items: Vec<bloodtv.core.SeriesItem>) {
+    a.series = move items
+    a.active_series = .None
+    a.loading_series_info = false
+    a.visible_series = bloodtv.core.filter_series(a.series.view_of(), a.search)
+}
+
+pub fn App.set_series_info(mut a: App, move info: bloodtv.core.SeriesInfo) {
+    a.loading_series_info = false
+    let first_season: u64 = if !info.seasons.is_empty() { info.seasons[0] } else { 1 }
+    a.active_season = first_season
+    a.active_series = .Some(move info)
+}
+
 pub fn App.recompute_visible(mut a: App) {
+    a.visible_series = bloodtv.core.filter_series(a.series.view_of(), a.search)
     a.visible = match a.filter {
         .Vod => bloodtv.core.filter_vod_channels(a.channels.view_of(), a.search)
+        .Series => []
         .All => bloodtv.core.filter_channels(a.channels.view_of(), "", false, a.library.favorites.view_of(), a.search)
         .Favorites => bloodtv.core.filter_channels(a.channels.view_of(), "", true, a.library.favorites.view_of(), a.search)
         .Group(g) => bloodtv.core.filter_channels(a.channels.view_of(), g.clone(), false, a.library.favorites.view_of(), a.search)
@@ -254,6 +285,9 @@ pub fn App.hear(mut a: App, move msg: Msg) {
         .SelectFilter(f) => {
             a.filter = move f
             a.page = 0
+            if !(a.filter is .Series) {
+                a.active_series = .None
+            }
             a.recompute_visible()
         }
         .SetSearch(q) => {
@@ -581,8 +615,55 @@ pub fn App.hear(mut a: App, move msg: Msg) {
             }
         }
         .LoadSamplePlaylist => {
+            a.series = []
+            a.visible_series = []
+            a.active_series = .None
             a.set_channels("Built-in Test Streams", bloodtv.core.sample_channels())
             a.tell("Loaded built-in test HLS streams")
+        }
+        .OpenSeries(vis_idx) => {
+            if vis_idx < a.visible_series.len() {
+                let idx = a.visible_series[vis_idx]
+                if idx < a.series.len() {
+                    let s = a.series[idx].clone()
+                    if a.library.active_playlist < a.library.playlists.len() && a.library.playlists[a.library.active_playlist].is_xtream {
+                        let p = a.library.playlists[a.library.active_playlist]
+                        let cfg = bloodtv.core.XtreamConfig {
+                            server: p.location.clone()
+                            username: p.username.clone()
+                            password: p.password.clone()
+                        }
+                        a.loading_series_info = true
+                        a.active_series = .Some(bloodtv.core.SeriesInfo {
+                            series_id: s.series_id.clone()
+                            name: s.name.clone()
+                            plot: s.plot.clone()
+                            cover: s.cover.clone()
+                        })
+                        a.pending.push(.LoadSeriesInfo(cfg, s.series_id))
+                    } else {
+                        a.tell("No active Xtream source for series details")
+                    }
+                }
+            }
+        }
+        .CloseSeries => {
+            a.active_series = .None
+            a.loading_series_info = false
+        }
+        .SelectSeason(season_num) => {
+            a.active_season = season_num
+        }
+        .PlayEpisode(ep_idx) => {
+            if a.active_series is .Some(info) {
+                if ep_idx < info.episodes.len() {
+                    let ep = info.episodes[ep_idx]
+                    let ch = ep.to_channel(info.name)
+                    a.library.note_watched(ch.url)
+                    a.pending.push(.PlayChannel(ch, 0))
+                    a.pending.push(.SaveLibrary)
+                }
+            }
         }
         .DismissNotice => {
             a.notice = ""

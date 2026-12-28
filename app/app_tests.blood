@@ -340,4 +340,35 @@ test "v0.3.0 state transitions: Xtream dialog, playlist refresh/remove, TV Guide
         assert w.audio_selected == 1
         assert w.sub_selected is .None
     }
+
+    // Xtream Series navigation, Season switching, Episode playback, and VOD resume formatting
+    assert format_duration_mmss(95.0) == "01:35"
+    assert format_duration_mmss(3725.0) == "1:02:05"
+    a.library.playlists = [bloodtv.core.PlaylistSource {
+        name: "Xtr"
+        location: "http://xt.local:8080"
+        is_xtream: true
+        username: "u"
+        password: "p"
+    }]
+    a.library.active_playlist = 0
+    a.set_series([bloodtv.core.SeriesItem { series_id: "12", name: "Severance", group: "Drama", rating: "8.7" }])
+    a.hear(.SelectFilter(.Series))
+    a.hear(.OpenSeries(0))
+    assert a.loading_series_info
+    let cfg = bloodtv.core.XtreamConfig { server: "http://xt.local:8080", username: "u", password: "p" }
+    let sinfo = bloodtv.core.parse_xtream_series_info(
+        cfg,
+        "12",
+        "{\"info\":{\"name\":\"Severance\"},\"episodes\":{\"1\":[{\"id\":\"101\",\"episode_num\":1,\"title\":\"Pilot\",\"container_extension\":\"mp4\"}],\"2\":[{\"id\":\"201\",\"episode_num\":1,\"title\":\"S2E1\",\"container_extension\":\"mp4\"}]}}",
+    )
+    a.set_series_info(move sinfo)
+    assert !a.loading_series_info && a.active_season == 1
+    a.hear(.SelectSeason(2))
+    assert a.active_season == 2
+    a.pending = []
+    a.hear(.PlayEpisode(0))
+    assert !a.pending.is_empty() && a.pending[0] is .PlayChannel(ep_c, _) && ep_c.is_vod
+    a.hear(.CloseSeries)
+    assert a.active_series is .None
 }

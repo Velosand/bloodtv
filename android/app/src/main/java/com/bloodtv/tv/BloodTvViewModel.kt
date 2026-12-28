@@ -20,6 +20,7 @@ enum class NavSection {
     ALL,
     FAVORITES,
     VOD,
+    SERIES,
     TV_GUIDE,
     GROUP,
 }
@@ -29,6 +30,11 @@ data class BloodTvUiState(
     val channels: List<Channel> = emptyList(),
     val groups: List<GroupCount> = emptyList(),
     val visibleIndices: List<Int> = emptyList(),
+    val series: List<SeriesItem> = emptyList(),
+    val activeSeries: SeriesInfo? = null,
+    val activeSeason: Int = 1,
+    val loadingSeriesInfo: Boolean = false,
+    val resumePositionsMs: Map<String, Long> = emptyMap(),
     val favorites: Set<String> = emptySet(),
     val sources: List<SavedSource> = emptyList(),
     val activeSourceIndex: Int = -1,
@@ -54,6 +60,7 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
         val ver = runCatching { NativeCore.version() }.getOrDefault("0.4.0")
         val savedFavs = prefs.getStringSet("favorites", emptySet())?.toSet() ?: emptySet()
         val savedSources = loadSavedSources()
+        val savedResumes = loadResumePositions()
         val savedEpgUrl = prefs.getString("epg_url", "") ?: ""
         val activeIdx = prefs.getInt("active_source", -1)
 
@@ -64,6 +71,7 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
                 channels = sample.channels,
                 groups = sample.groups,
                 visibleIndices = sample.channels.indices.toList(),
+                resumePositionsMs = savedResumes,
                 favorites = savedFavs,
                 sources = savedSources,
                 activeSourceIndex = activeIdx,
@@ -78,8 +86,83 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun selectSection(section: NavSection, group: String = "") {
-        _state.update { it.copy(section = section, selectedGroup = group) }
+        _state.update {
+            it.copy(
+                section = section,
+                selectedGroup = group,
+                activeSeries = if (section == NavSection.SERIES) it.activeSeries else null,
+            )
+        }
         recomputeFilter()
+    }
+
+    fun openSeries(item: SeriesItem) {
+        val src = _state.value.sources.getOrNull(_state.value.activeSourceIndex) ?: return
+        if (!src.isXtream) return
+        _state.update {
+            it.copy(
+                activeSeries = SeriesInfo(
+                    seriesId = item.seriesId,
+                    name = item.name,
+                    plot = item.plot,
+                    cover = item.cover,
+                ),
+                loadingSeriesInfo = true,
+                status = "Loading ${item.name}...",
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = runCatching {
+                val base = src.location.trimEnd('/')
+                val auth = "username=${src.username}&password=${src.password}"
+                val raw = httpGetBytes("$base/player_api.php?$auth&action=get_series_info&series_id=${item.seriesId}")
+                    .decodeToString()
+                NativeCore.parseXtreamSeriesInfo(base, src.username, src.password, item.seriesId, raw)
+            }
+            res.onSuccess { info ->
+                _state.update {
+                    it.copy(
+                        activeSeries = info,
+                        activeSeason = info.seasons.firstOrNull() ?: 1,
+                        loadingSeriesInfo = false,
+                        status = "${info.name.ifBlank { item.name }} · ${info.episodes.size} episodes",
+                    )
+                }
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        loadingSeriesInfo = false,
+                        status = "Series error: ${err.message ?: "failed"}",
+                    )
+                }
+            }
+        }
+    }
+
+    fun closeSeries() {
+        _state.update { it.copy(activeSeries = null, loadingSeriesInfo = false) }
+    }
+
+    fun selectSeason(season: Int) {
+        _state.update { it.copy(activeSeason = season) }
+    }
+
+    fun playEpisode(ep: Episode, seriesName: String) {
+        playChannel(ep.toChannel(seriesName))
+    }
+
+    fun saveResumePosition(url: String, positionMs: Long, durationMs: Long) {
+        val finished = durationMs > 30_000L && positionMs.toDouble() / durationMs.toDouble() >= 0.95
+        _state.update { s ->
+            val next = s.resumePositionsMs.toMutableMap()
+            if (positionMs < 5_000L || finished) {
+                next.remove(url)
+            } else {
+                next[url] = positionMs
+            }
+            persistResumePositions(next)
+            s.copy(resumePositionsMs = next)
+        }
     }
 
     fun updateQuery(q: String) {
@@ -219,7 +302,13 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
                     val vodStreams = runCatching {
                         httpGetBytes("$base/player_api.php?$auth&action=get_vod_streams").decodeToString()
                     }.getOrDefault("[]")
-                    NativeCore.parseXtream(
+                    val seriesCats = runCatching {
+                        httpGetBytes("$base/player_api.php?$auth&action=get_series_categories").decodeToString()
+                    }.getOrDefault("[]")
+                    val seriesRaw = runCatching {
+                        httpGetBytes("$base/player_api.php?$auth&action=get_series").decodeToString()
+                    }.getOrDefault("[]")
+                    val payload = NativeCore.parseXtream(
                         server = base,
                         username = src.username,
                         password = src.password,
@@ -228,20 +317,28 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
                         vodCatsJson = vodCats,
                         vodStreamsJson = vodStreams,
                     )
+                    val seriesList = NativeCore.parseXtreamSeries(seriesCats, seriesRaw)
+                    Pair(payload, seriesList)
                 } else {
                     val raw = httpGetBytes(src.location)
-                    NativeCore.parseM3u(raw)
+                    Pair(NativeCore.parseM3u(raw), emptyList<SeriesItem>())
                 }
             }
-            result.onSuccess { payload ->
+            result.onSuccess { (payload, seriesList) ->
                 val resolvedEpg = payload.epgUrl.ifBlank { _state.value.epgUrl }
                 _state.update {
                     it.copy(
                         channels = payload.channels,
                         groups = payload.groups,
+                        series = seriesList,
+                        activeSeries = null,
                         epgUrl = resolvedEpg,
                         loading = false,
-                        status = "${src.name} · ${payload.channels.size} channels",
+                        status = if (seriesList.isNotEmpty()) {
+                            "${src.name} · ${payload.channels.size} channels · ${seriesList.size} series"
+                        } else {
+                            "${src.name} · ${payload.channels.size} channels"
+                        },
                     )
                 }
                 recomputeFilter()
@@ -357,6 +454,27 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
             })
         }
         prefs.edit().putString("sources_json", arr.toString()).apply()
+    }
+
+    private fun loadResumePositions(): Map<String, Long> {
+        val raw = prefs.getString("resume_positions_json", null) ?: return emptyMap()
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return emptyMap()
+        val out = LinkedHashMap<String, Long>()
+        val keys = obj.keys()
+        while (keys.hasNext()) {
+            val k = keys.next()
+            val v = obj.optLong(k, 0L)
+            if (v >= 5_000L) out[k] = v
+        }
+        return out
+    }
+
+    private fun persistResumePositions(map: Map<String, Long>) {
+        val obj = JSONObject()
+        for ((k, v) in map.entries.take(200)) {
+            obj.put(k, v)
+        }
+        prefs.edit().putString("resume_positions_json", obj.toString()).apply()
     }
 
     private fun httpGetBytes(urlStr: String): ByteArray {

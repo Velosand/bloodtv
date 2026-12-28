@@ -179,6 +179,9 @@ priv fn draw_sidebar(a: App, mut v: ui.View<Msg>) {
         if a.vod_count > 0 {
             sidebar_item(mut v, "f_vod", "Movies (VOD)", "${a.vod_count}", a.filter is .Vod, .SelectFilter(.Vod))
         }
+        if !a.series.is_empty() {
+            sidebar_item(mut v, "f_ser", "Series", "${a.series.len()}", a.filter is .Series, .SelectFilter(.Series))
+        }
 
         v.scroll("groups_scroll", ui.Box { h: .Fill }) { mut v =>
             v.col("groups_list", ui.Box { gap: 2.0 }) { mut v =>
@@ -226,6 +229,10 @@ priv fn draw_channel_browser(a: App, mut v: ui.View<Msg>) {
                     .All => a.active_playlist_name.clone()
                     .Favorites => "Favorites"
                     .Vod => "Movies (VOD)"
+                    .Series => match a.active_series {
+                        .Some(info) if !info.name.is_empty() => info.name.clone()
+                        _ => "Series"
+                    }
                     .Group(g) => g.clone()
                 }
                 let t_st = v.style(ui.Style { font: f_title(), color: .Some(c_text()) })
@@ -288,8 +295,10 @@ priv fn draw_channel_browser(a: App, mut v: ui.View<Msg>) {
             }
         }
 
-        // Main content: 2D TV Guide Timeline OR paginated channel list
-        if a.visible.is_empty() {
+        // Main content: Series browser, 2D TV Guide Timeline, OR paginated channel list
+        if a.filter is .Series {
+            draw_series_browser(a, mut v)
+        } else if a.visible.is_empty() {
             v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
                 let msg = if a.loading_playlist {
                     "Fetching playlist..."
@@ -548,8 +557,11 @@ priv fn draw_channel_row(a: App, vis_idx: u64, ch: bloodtv.core.Channel, mut v: 
                 }
             }
 
-            // Stream format badge (VOD / HLS / TS -> HLS / MP4)
-            let (kind_lbl, kind_col) = if ch.is_vod {
+            // Stream format badge (VOD / Resume / HLS / TS -> HLS / MP4)
+            let resume_s = if ch.is_vod { a.library.resume_position(ch.url) } else { 0.0 }
+            let (kind_lbl, kind_col) = if ch.is_vod && resume_s >= 5.0 {
+                ("Resume ${format_duration_mmss(resume_s)}", ui.Color.from_rgb(0x10B981, 0.28))
+            } else if ch.is_vod {
                 ("VOD", ui.Color.from_rgb(0xF59E0B, 0.28))
             } else {
                 match ch.stream_kind() {
@@ -844,4 +856,133 @@ priv fn draw_notice(a: App, mut v: ui.View<Msg>) {
             ui.kit.button(mut v, "nd", "OK", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .DismissNotice)
         }
     }
+}
+
+priv fn draw_series_browser(a: App, mut v: ui.View<Msg>) {
+    if a.active_series is .Some(info) {
+        v.col("ser_detail", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
+            v.row("ser_bar", ui.Box { align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
+                ui.kit.button(mut v, "ser_back", "<- Back to Series", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .CloseSeries)
+                let cnt_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
+                let cnt_lbl = if a.loading_series_info {
+                    "Loading seasons & episodes..."
+                } else {
+                    "${info.seasons.len()} seasons · ${info.episodes.len()} episodes"
+                }
+                v.text("ser_cnt", cnt_lbl, cnt_st)
+            }
+
+            if !info.plot.is_empty() {
+                let plot_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
+                v.text_box("ser_plot", info.plot, .Fill, .Hug, plot_st)
+            }
+
+            if !info.seasons.is_empty() {
+                v.row("season_tabs", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
+                    for s_num in info.seasons {
+                        let kind: ui.kit.ButtonKind = if a.active_season == s_num { .Primary } else { .Secondary }
+                        ui.kit.button(mut v, "s_tab_${s_num}", "Season ${s_num}", ui.kit.ButtonStyle { kind, size: .Sm }, .Dark, .SelectSeason(s_num))
+                    }
+                }
+            }
+
+            v.scroll("ep_scroll", ui.Box { h: .Fill }) { mut v =>
+                v.col("ep_list", ui.Box { gap: 6.0 }) { mut v =>
+                    for i in 0..info.episodes.len() {
+                        let ep = info.episodes[i]
+                        if !info.seasons.is_empty() && ep.season != a.active_season { continue }
+                        let row_st = v.style(ui.Style {
+                            bg: .Some(c_card())
+                            hover_bg: .Some(c_card_hover())
+                            border: .Some(c_border())
+                            border_w: 1.0
+                            radius: 10.0
+                            pad: ui.Insets.xy(14.0, 10.0)
+                        })
+                        v.row("ep_${i}", ui.Box { align: .Center, justify: .SpaceBetween, gap: 12.0, style: row_st }) { mut v =>
+                            v.col("ep_meta", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                                let title_st = v.style(ui.Style { font: f_heading(), color: .Some(c_text()) })
+                                v.text("ep_t", "E${ep.episode_num} · ${ep.title}", title_st)
+                                if !ep.plot.is_empty() {
+                                    let p_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
+                                    v.text_box("ep_p", ep.plot, .Fill, .Hug, p_st)
+                                }
+                            }
+                            let res = a.library.resume_position(ep.url)
+                            let (badge_lbl, badge_col) = if res >= 5.0 {
+                                ("Resume ${format_duration_mmss(res)}", ui.Color.from_rgb(0x10B981, 0.28))
+                            } else {
+                                ("Play", ui.Color.from_rgb(0xC82342, 0.28))
+                            }
+                            let b_st = v.style(ui.Style { bg: .Some(badge_col), radius: 6.0, pad: ui.Insets.xy(10.0, 4.0) })
+                            let bt_st = v.style(ui.Style { font: f_mono(), color: .Some(c_text()) })
+                            v.row("ep_b", ui.Box { w: .Hug, style: b_st }) { mut v =>
+                                v.text("ep_bt", badge_lbl, bt_st)
+                            }
+                            v.on_click(.PlayEpisode(i))
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    if a.visible_series.is_empty() {
+        v.col("ser_empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
+            let m_st = v.style(ui.Style { font: f_heading(), color: .Some(c_muted()) })
+            v.text("ser_empty_lbl", "No series found. Connect an Xtream Codes source with Series.", m_st)
+        }
+        return
+    }
+
+    let lim = std.num.min(a.visible_series.len(), PAGE_SIZE)
+    v.scroll("ser_scroll", ui.Box { h: .Fill }) { mut v =>
+        v.col("ser_list", ui.Box { gap: 6.0 }) { mut v =>
+            for i in 0..lim {
+                let s_idx = a.visible_series[i]
+                if s_idx >= a.series.len() { continue }
+                let s = a.series[s_idx]
+                let row_st = v.style(ui.Style {
+                    bg: .Some(c_card())
+                    hover_bg: .Some(c_card_hover())
+                    border: .Some(c_border())
+                    border_w: 1.0
+                    radius: 10.0
+                    pad: ui.Insets.xy(14.0, 10.0)
+                })
+                v.row("ser_${i}", ui.Box { align: .Center, justify: .SpaceBetween, gap: 12.0, style: row_st }) { mut v =>
+                    v.col("ser_m", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                        v.row("ser_nr", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
+                            let n_st = v.style(ui.Style { font: f_heading(), color: .Some(c_text()) })
+                            v.text("ser_n", s.name, n_st)
+                            let g_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
+                            v.text("ser_g", s.group, g_st)
+                        }
+                        if !s.plot.is_empty() {
+                            let p_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
+                            v.text_box("ser_pl", s.plot, .Fill, .Hug, p_st)
+                        }
+                    }
+                    let pill = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x8B5CF6, 0.28)), radius: 6.0, pad: ui.Insets.xy(8.0, 3.0) })
+                    let pt = v.style(ui.Style { font: f_mono(), color: .Some(c_text()) })
+                    v.row("ser_tag", ui.Box { w: .Hug, style: pill }) { mut v =>
+                        let tag = if s.rating.is_empty() { "SERIES" } else { "★ ${s.rating}" }
+                        v.text("ser_tag_t", tag, pt)
+                    }
+                    v.on_click(.OpenSeries(i))
+                }
+            }
+        }
+    }
+}
+
+pub fn format_duration_mmss(secs: f64) -> str {
+    let total = if secs < 0.0 { 0i64 } else { secs.to_i64() }
+    let h = total / 3600
+    let m = (total % 3600) / 60
+    let s = total % 60
+    let ms = if m < 10 { "0${m}" } else { "${m}" }
+    let ss = if s < 10 { "0${s}" } else { "${s}" }
+    if h > 0 { "${h}:${ms}:${ss}" } else { "${ms}:${ss}" }
 }

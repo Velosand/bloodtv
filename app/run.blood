@@ -7,13 +7,16 @@ pub bundle Runtime = { std.sys.Host, std.tasks.Tasks, ui.WindowHost, bloodtv.sou
 priv enum FetchJob {
     M3uUrl(str, str)
     Xtream(str, bloodtv.core.XtreamConfig)
+    SeriesInfo(bloodtv.core.XtreamConfig, str)
 }
 
 priv struct FetchResult {
     title: str
     channels: Vec<bloodtv.core.Channel>
+    series: Vec<bloodtv.core.SeriesItem> = []
     epg_url: Option<str>
     error: str
+    series_info: Option<bloodtv.core.SeriesInfo> = .None
 }
 
 priv struct EpgResult {
@@ -223,6 +226,7 @@ priv fn run_playlist_fetcher(
                 }
             }
             .Xtream(title, cfg) => fetch_xtream_source(title, cfg, stop)
+            .SeriesInfo(cfg, sid) => fetch_xtream_series_info(cfg, sid, stop)
         }
         inbox.with_mutex { mut out => out.push(item) }
     }
@@ -266,11 +270,49 @@ priv fn fetch_xtream_source(
         }
     }
 
+    // Also fetch Series categories & series list (best-effort)
+    let series_cats: Map<str, str> = match (try bloodtv.sources.fetch_url(cfg.api_url("get_series_categories"), opts, { => !stop.with({ c => c.load(.Acquire) }) })) {
+        .Ok(r) => match (try std.text.from_utf8_slice(r.body.view_of())) {
+            .Ok(t) => bloodtv.core.parse_xtream_categories(t)
+            .Err(_) => Map.new()
+        }
+        .Err(_) => Map.new()
+    }
+    let series: Vec<bloodtv.core.SeriesItem> = match (try bloodtv.sources.fetch_url(cfg.api_url("get_series"), opts, { => !stop.with({ c => c.load(.Acquire) }) })) {
+        .Ok(sr) => match (try std.text.from_utf8_slice(sr.body.view_of())) {
+            .Ok(st) => bloodtv.core.parse_xtream_series(st, series_cats)
+            .Err(_) => []
+        }
+        .Err(_) => []
+    }
+
     FetchResult {
         title: title.clone()
         channels: channels
+        series: series
         epg_url: .Some(cfg.epg_url())
         error: ""
+    }
+}
+
+priv fn fetch_xtream_series_info(
+    cfg: bloodtv.core.XtreamConfig,
+    series_id: str,
+    stop: Shared<Atomic<bool>>,
+) -> FetchResult needs { bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } {
+    let opts = bloodtv.sources.RequestOpts { max_bytes: 33_554_432, timeout_secs: 30.0 }
+    match (try bloodtv.sources.fetch_url(cfg.series_info_url(series_id), opts, { => !stop.with({ c => c.load(.Acquire) }) })) {
+        .Ok(r) => match (try std.text.from_utf8_slice(r.body.view_of())) {
+            .Ok(t) => FetchResult {
+                title: ""
+                channels: []
+                epg_url: .None
+                error: ""
+                series_info: .Some(bloodtv.core.parse_xtream_series_info(cfg, series_id, t))
+            }
+            .Err(_) => FetchResult { title: "", channels: [], epg_url: .None, error: "Series info is not valid UTF-8" }
+        }
+        .Err(e) => FetchResult { title: "", channels: [], epg_url: .None, error: "Failed to fetch series info (${e})" }
     }
 }
 
@@ -409,17 +451,30 @@ priv fn window_loop(
             }
         }
 
-        // Drain completed playlist loads
+        // Drain completed playlist & series info loads
         let arrived = inbox.with_mutex { mut q => std.mem.take(mut q) }
         for res in move arrived {
             changed = true
+            if res.series_info is .Some(sinfo) {
+                let ep_count = sinfo.episodes.len()
+                a.set_series_info(move sinfo)
+                a.tell("Loaded ${ep_count} episodes")
+                continue
+            }
             a.loading_playlist = false
+            a.loading_series_info = false
             if !res.error.is_empty() {
                 a.tell(res.error)
             } else {
                 let count = res.channels.len()
+                let ser_count = res.series.len()
                 a.set_channels(res.title, move res.channels)
-                a.tell("Loaded ${count} channels")
+                a.set_series(move res.series)
+                if ser_count > 0 {
+                    a.tell("Loaded ${count} channels & ${ser_count} series")
+                } else {
+                    a.tell("Loaded ${count} channels")
+                }
                 if res.epg_url is .Some(epg_u) && a.library.epg_url.is_empty() {
                     a.loading_epg = true
                     a.pending.push(.LoadEpg(epg_u))
@@ -479,6 +534,7 @@ priv fn window_loop(
             changed = true
             match move eff {
                 .PlayChannel(ch, vis_idx) => {
+                    save_active_vod_resume(mut a, screen)
                     close_player_only(mut screen, relay)
                     let (play_url, badge) = relay.prepare(ch)
                     let opened = bloodtv.player.MacPlayer.open(play_url, a.library.volume, a.library.muted)
@@ -503,6 +559,7 @@ priv fn window_loop(
                     }
                 }
                 .StopPlayback => {
+                    save_active_vod_resume(mut a, screen)
                     close_player_only(mut screen, relay)
                     a.plane_attached = false
                     bloodtv.window.set_now_playing("", "", false)
@@ -577,6 +634,9 @@ priv fn window_loop(
                 }
                 .LoadXtream(title, cfg) => {
                     fetch_jobs.with_mutex { mut q => q.push(.Xtream(title, cfg)) }
+                }
+                .LoadSeriesInfo(cfg, sid) => {
+                    fetch_jobs.with_mutex { mut q => q.push(.SeriesInfo(cfg, sid)) }
                 }
                 .LoadEpg(loc) => {
                     epg_jobs.with_mutex { mut q => q.push(loc) }
@@ -666,6 +726,25 @@ priv fn window_loop(
                         }
                     }
 
+                    if w.channel.is_vod && next_stage == "Live" {
+                        if !w.resume_applied {
+                            w.resume_applied = true
+                            let saved_pos = a.library.resume_position(w.channel.url)
+                            if saved_pos >= 5.0 {
+                                screen.player[0].seek(saved_pos)
+                            }
+                        } else {
+                            w.position_secs = screen.player[0].position_seconds()
+                            w.duration_secs = screen.player[0].duration_seconds()
+                            w.resume_save_ticks += 1
+                            if w.resume_save_ticks >= 30 && w.position_secs >= 5.0 {
+                                w.resume_save_ticks = 0
+                                a.library.set_resume_position(w.channel.url, w.position_secs, w.duration_secs)
+                                a.pending.push(.SaveLibrary)
+                            }
+                        }
+                    }
+
                     if w.stage != next_stage || w.error != next_err || w.bytes_received != rst.bytes_received || w.segments_ready != rst.segments_ready {
                         w.stage = next_stage
                         w.error = next_err
@@ -685,9 +764,24 @@ priv fn window_loop(
         }
     }
 
+    save_active_vod_resume(mut a, screen)
     close_screen(mut screen, relay)
     let _ = try std.sys.write_text(lib_path, std.json.encode(a.library))
     0
+}
+
+priv fn save_active_vod_resume(mut a: App, screen: Screen) needs { bloodtv.player.Av } {
+    if screen.player.is_empty() { return }
+    if a.watching is .Some(w) {
+        if w.channel.is_vod {
+            let pos = screen.player[0].position_seconds()
+            let dur = screen.player[0].duration_seconds()
+            if pos >= 5.0 {
+                a.library.set_resume_position(w.channel.url, pos, dur)
+                a.pending.push(.SaveLibrary)
+            }
+        }
+    }
 }
 
 priv fn attach_plane(

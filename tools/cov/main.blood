@@ -162,6 +162,17 @@ priv fn run_core_suite() {
     let xlive = bloodtv.core.parse_xtream_live(xcfg, "[{\"stream_id\":1,\"name\":\"S1\",\"category_id\":\"1\"}]", xcats)
     let xvod = bloodtv.core.parse_xtream_vod(xcfg, "[{\"stream_id\":2,\"name\":\"M1\",\"category_id\":\"1\",\"container_extension\":\"mp4\"}]", xcats)
     let _ = bloodtv.core.filter_vod_channels(xvod.view_of(), "m1")
+    let _ = xcfg.series_stream_url("10", "mp4")
+    let _ = xcfg.series_info_url("12")
+    let xser = bloodtv.core.parse_xtream_series("[{\"series_id\":12,\"name\":\"Show\",\"category_id\":\"1\"}]", xcats)
+    let _ = bloodtv.core.filter_series(xser.view_of(), "sh")
+    let xsinfo = bloodtv.core.parse_xtream_series_info(xcfg, "12", "{\"info\":{\"name\":\"Show\"},\"episodes\":{\"1\":[{\"id\":\"10\",\"episode_num\":1,\"title\":\"Ep1\",\"container_extension\":\"mp4\"}]}}")
+    if !xsinfo.episodes.is_empty() {
+        let ep_ch = xsinfo.episodes[0].to_channel("Show")
+        lib.set_resume_position(ep_ch.url, 45.0, 600.0)
+        let _ = lib.resume_position(ep_ch.url)
+        lib.set_resume_position(ep_ch.url, 590.0, 600.0)
+    }
     let _ = lib.remove_playlist(0)
     let _ = xlive.len()
 }
@@ -370,6 +381,7 @@ priv fn run_relay_suite() needs { std.sys.Net, std.sys.Random, std.sys.Clock, st
 
 priv fn run_player_suite() needs { bloodtv.player.Av, mackit.base.Cf } {
     assert bloodtv.player.Moment { value: 2500, scale: 1000, flags: 1, epoch: 0 }.seconds() == 2.5
+    assert bloodtv.player.Moment.from_seconds(10.0).seconds() == 10.0
     assert bloodtv.player.Moment { value: 0, scale: 0, flags: 0, epoch: 0 }.seconds() == 0.0
     assert bloodtv.player.MacPlayer.open("", 1.0, false) is .None
     if move bloodtv.player.MacPlayer.open("http://127.0.0.1:9/live.m3u8", 0.8, false) is .Some(p) {
@@ -380,6 +392,9 @@ priv fn run_player_suite() needs { bloodtv.player.Av, mackit.base.Cf } {
         p.play()
         p.set_volume(0.5)
         p.set_muted(true)
+        let _ = p.position_seconds()
+        let _ = p.duration_seconds()
+        p.seek(10.0)
         let _ = p.tracks()
         p.select_audio(0)
         p.select_subtitle(.Some(0))
@@ -504,6 +519,19 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
     a.hear(.SelectFilter(.All))
     a.hear(.CycleAudio)
     a.hear(.CycleSubtitle)
+    a.set_series([bloodtv.core.SeriesItem { series_id: "12", name: "Show", group: "Drama" }])
+    a.hear(.SelectFilter(.Series))
+    a.hear(.OpenSeries(0))
+    a.set_series_info(bloodtv.core.SeriesInfo {
+        series_id: "12"
+        name: "Show"
+        seasons: [1]
+        episodes: [bloodtv.core.Episode { id: "10", season: 1, episode_num: 1, title: "Pilot", url: "http://ex/10.mp4" }]
+    })
+    a.hear(.SelectSeason(1))
+    a.hear(.PlayEpisode(0))
+    a.hear(.CloseSeries)
+    let _ = bloodtv.format_duration_mmss(125.0)
     a.hear(.LoadSamplePlaylist)
     let _ = bloodtv.short_label("/")
 
@@ -571,4 +599,19 @@ priv fn run_core_ffi_suite() {
     let _ = bloodtv.core_ffi.filter_channels_json_str("bad")
     let xml = "<tv><programme start=\"20261227120000 +0000\" stop=\"20261227130000 +0000\" channel=\"ch1\"><title>Show</title></programme></tv>"
     let _ = bloodtv.core_ffi.parse_xmltv_json_str(std.bytes.of_str(xml), "[\"ch1\"]", 1798374600, 10_800)
+    let sreq = std.json.encode(bloodtv.core_ffi.SeriesListRequest {
+        series_cats_json: "[{\"category_id\":\"1\",\"category_name\":\"Drama\"}]"
+        series_json: "[{\"series_id\":12,\"name\":\"Show\",\"category_id\":\"1\"}]"
+    })
+    let _ = bloodtv.core_ffi.parse_xtream_series_json_str(sreq)
+    let _ = bloodtv.core_ffi.parse_xtream_series_json_str("bad")
+    let ireq = std.json.encode(bloodtv.core_ffi.SeriesInfoRequest {
+        server: "http://xt.example:8080"
+        username: "u"
+        password: "p"
+        series_id: "12"
+        info_json: "{\"info\":{\"name\":\"Show\"},\"episodes\":{\"1\":[{\"id\":\"10\",\"episode_num\":1,\"title\":\"Ep1\"}]}}"
+    })
+    let _ = bloodtv.core_ffi.parse_xtream_series_info_json_str(ireq)
+    let _ = bloodtv.core_ffi.parse_xtream_series_info_json_str("bad")
 }

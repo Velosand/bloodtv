@@ -63,6 +63,50 @@ data class SavedSource(
     val password: String = "",
 )
 
+data class SeriesItem(
+    val seriesId: String,
+    val name: String,
+    val group: String = "Series",
+    val cover: String = "",
+    val plot: String = "",
+    val rating: String = "",
+)
+
+data class Episode(
+    val id: String,
+    val season: Int = 1,
+    val episodeNum: Int = 1,
+    val title: String,
+    val url: String,
+    val cover: String = "",
+    val plot: String = "",
+    val durationSecs: Long = 0L,
+) {
+    fun toChannel(seriesName: String): Channel {
+        val s = season.toString().padStart(2, '0')
+        val e = episodeNum.toString().padStart(2, '0')
+        val label = if (title.isBlank()) "$seriesName · S${s}E${e}" else "$seriesName · S${s}E${e} — $title"
+        return Channel(
+            id = "ep.$id",
+            name = label,
+            url = url,
+            group = "Series · $seriesName",
+            logo = cover,
+            duration = durationSecs,
+            isVod = true,
+        )
+    }
+}
+
+data class SeriesInfo(
+    val seriesId: String = "",
+    val name: String = "",
+    val plot: String = "",
+    val cover: String = "",
+    val seasons: List<Int> = emptyList(),
+    val episodes: List<Episode> = emptyList(),
+)
+
 /**
  * JNI bridge to BloodTV's native `libbloodtv_core.so` compiled from Blood (`core_ffi/`).
  * All M3U, Xtream Codes, XMLTV/gzip EPG, and fuzzy search logic executes in Blood.
@@ -95,6 +139,12 @@ object NativeCore {
         nowUnix: Long,
         windowSecs: Long,
     ): String
+
+    @JvmStatic
+    private external fun nativeParseXtreamSeriesJson(reqJson: ByteArray): String
+
+    @JvmStatic
+    private external fun nativeParseXtreamSeriesInfoJson(reqJson: ByteArray): String
 
     fun version(): String = nativeVersion()
 
@@ -181,6 +231,80 @@ object NativeCore {
             windowSecs,
         )
         return decodeEpgResponse(raw)
+    }
+
+    fun parseXtreamSeries(seriesCatsJson: String, seriesJson: String): List<SeriesItem> {
+        val req = JSONObject().apply {
+            put("series_cats_json", seriesCatsJson)
+            put("series_json", seriesJson)
+        }
+        val raw = nativeParseXtreamSeriesJson(req.toString().toByteArray(StandardCharsets.UTF_8))
+        val arr = runCatching { JSONArray(raw) }.getOrNull() ?: return emptyList()
+        return buildList(arr.length()) {
+            for (i in 0 until arr.length()) {
+                val o = arr.optJSONObject(i) ?: continue
+                val sid = o.optString("series_id", "")
+                if (sid.isEmpty()) continue
+                add(
+                    SeriesItem(
+                        seriesId = sid,
+                        name = o.optString("name", "Series $sid"),
+                        group = o.optString("group", "Series"),
+                        cover = o.optString("cover", ""),
+                        plot = o.optString("plot", ""),
+                        rating = o.optString("rating", ""),
+                    )
+                )
+            }
+        }
+    }
+
+    fun parseXtreamSeriesInfo(
+        server: String,
+        username: String,
+        password: String,
+        seriesId: String,
+        infoJson: String,
+    ): SeriesInfo {
+        val req = JSONObject().apply {
+            put("server", server)
+            put("username", username)
+            put("password", password)
+            put("series_id", seriesId)
+            put("info_json", infoJson)
+        }
+        val raw = nativeParseXtreamSeriesInfoJson(req.toString().toByteArray(StandardCharsets.UTF_8))
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return SeriesInfo(seriesId = seriesId)
+        val sArr = obj.optJSONArray("seasons") ?: JSONArray()
+        val seasons = buildList(sArr.length()) {
+            for (i in 0 until sArr.length()) add(sArr.optInt(i, 1))
+        }
+        val eArr = obj.optJSONArray("episodes") ?: JSONArray()
+        val episodes = buildList(eArr.length()) {
+            for (i in 0 until eArr.length()) {
+                val e = eArr.optJSONObject(i) ?: continue
+                add(
+                    Episode(
+                        id = e.optString("id", ""),
+                        season = e.optInt("season", 1),
+                        episodeNum = e.optInt("episode_num", i + 1),
+                        title = e.optString("title", "Episode ${i + 1}"),
+                        url = e.optString("url", ""),
+                        cover = e.optString("cover", ""),
+                        plot = e.optString("plot", ""),
+                        durationSecs = e.optLong("duration_secs", 0L),
+                    )
+                )
+            }
+        }
+        return SeriesInfo(
+            seriesId = obj.optString("series_id", seriesId),
+            name = obj.optString("name", ""),
+            plot = obj.optString("plot", ""),
+            cover = obj.optString("cover", ""),
+            seasons = seasons,
+            episodes = episodes,
+        )
     }
 
     private fun decodePlaylistPayload(json: String): PlaylistPayload {
