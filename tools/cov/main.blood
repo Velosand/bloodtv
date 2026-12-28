@@ -669,6 +669,16 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
     let _ = bloodtv.load_epg_cache(cache_db, "https://cov.example/epg.xml", 1_700_000_000)
     let _ = bloodtv.query_epg_window_cache(cache_db, "https://cov.example/epg.xml", "c1", 1_798_380_000, 1_798_400_000)
     let _ = bloodtv.delete_playlist_cache(cache_db, ckey)
+    // A cache left by 0.6.5, which kept a row per channel and per programme
+    let old_db = std.path.join(cov_support, "cov_old_cache.db")
+    if (try bsqlite.Database.open_rw(old_db)) is .Ok(db) {
+        let _ = try db.exec("CREATE TABLE channels (playlist_key TEXT NOT NULL, ord INTEGER NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, url TEXT NOT NULL, grp TEXT NOT NULL, logo TEXT NOT NULL, tvg_name TEXT NOT NULL, user_agent TEXT NOT NULL, referrer TEXT NOT NULL, duration INTEGER NOT NULL, is_vod INTEGER NOT NULL, PRIMARY KEY (playlist_key, ord))")
+        let _ = try db.exec("CREATE TABLE epg_programs (epg_key TEXT NOT NULL, channel_id TEXT NOT NULL, start_unix INTEGER NOT NULL, stop_unix INTEGER NOT NULL, title TEXT NOT NULL, desc TEXT NOT NULL)")
+        let _ = try db.exec("INSERT INTO channels VALUES ('k', 0, 'c1', 'One', 'http://ex/1.ts', 'News', '', '', '', '', -1, 0)")
+        let _ = try db.exec("INSERT INTO epg_programs VALUES ('e', 'c1', 1000, 2000, 'First', '')")
+        db.close()
+    }
+    let _ = bloodtv.load_playlist_cache(old_db, "k")
 
     let _ = bloodtv.run_gui_with(.Some(m3u_file), move script, .Some(cov_support))
 }

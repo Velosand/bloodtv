@@ -1,0 +1,101 @@
+/// Tests for the packed cache: moving a 0.6.5 cache over, search rules, block boundaries, and damaged data.
+namespace bloodtv
+
+test "a cache written by 0.6.5 keeps its playlists and guide" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-old-cache-")?
+        defer { let _ = try dir.close() }
+        let path = dir.join("cache.db")?
+        let db = bsqlite.Database.open_rw(path)?
+        let made = true
+        // The tables and indexes exactly as 0.6.5 created them
+        for sql in [
+            "CREATE TABLE IF NOT EXISTS cache_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
+            "CREATE TABLE IF NOT EXISTS channels (playlist_key TEXT NOT NULL, ord INTEGER NOT NULL, id TEXT NOT NULL, name TEXT NOT NULL, url TEXT NOT NULL, grp TEXT NOT NULL, logo TEXT NOT NULL, tvg_name TEXT NOT NULL, user_agent TEXT NOT NULL, referrer TEXT NOT NULL, duration INTEGER NOT NULL, is_vod INTEGER NOT NULL, PRIMARY KEY (playlist_key, ord))"
+            "CREATE INDEX IF NOT EXISTS idx_channels_group ON channels(playlist_key, grp, ord)"
+            "CREATE INDEX IF NOT EXISTS idx_channels_vod ON channels(playlist_key, is_vod, ord)"
+            "CREATE TABLE IF NOT EXISTS epg_programs (epg_key TEXT NOT NULL, channel_id TEXT NOT NULL, start_unix INTEGER NOT NULL, stop_unix INTEGER NOT NULL, title TEXT NOT NULL, desc TEXT NOT NULL)"
+            "CREATE INDEX IF NOT EXISTS idx_epg_ch_time ON epg_programs(epg_key, channel_id, start_unix, stop_unix)"
+            "INSERT INTO channels VALUES ('m3u|a|', 0, 'c1', 'Caf\u{E9} One', 'http://ex/1.ts', 'News', 'http://ex/1.png', 'tvg', 'UA', 'Ref', -1, 0)"
+            "INSERT INTO channels VALUES ('m3u|a|', 1, 'v1', 'Film', 'http://ex/1.mp4', 'Movies', '', '', '', '', 5400, 1)"
+            "INSERT INTO channels VALUES ('m3u|b|', 0, 'c2', 'Other', 'http://ex/2.ts', 'Sports', '', '', '', '', -1, 0)"
+            "INSERT INTO cache_meta VALUES ('pl_title:m3u|a|', 'A'), ('pl_epg:m3u|a|', 'http://epg'), ('pl_updated:m3u|a|', '77'), ('epg_updated:http://epg', '88')"
+            "INSERT INTO epg_programs VALUES ('http://epg', 'c1', 2000, 3000, 'Second', ''), ('http://epg', 'c1', 1000, 2000, 'First', 'D')"
+        ] {
+            if (try db.exec(sql)) is .Err(_) { made = false }
+        }
+        db.close()
+        assert made
+
+        let .Some(a) = load_playlist_cache(path, "m3u|a|") else { assert false; return }
+        assert a.title == "A" && a.epg_url == "http://epg" && a.updated_unix == 77
+        assert a.channels.len() == 2
+        assert a.channels[0] == bloodtv.core.Channel { id: "c1", name: "Caf\u{E9} One", url: "http://ex/1.ts", group: "News", logo: "http://ex/1.png", tvg_name: "tvg", user_agent: "UA", referrer: "Ref", duration: -1, is_vod: false }
+        assert a.channels[1].duration == 5400 && a.channels[1].is_vod
+        let .Some(b) = load_playlist_cache(path, "m3u|b|") else { assert false; return }
+        assert b.channels.len() == 1 && b.channels[0].name == "Other"
+
+        let .Some((epg, updated)) = load_epg_cache(path, "http://epg", 0) else { assert false; return }
+        assert updated == 88 && epg.total_programs == 2
+        let win = query_epg_window_cache(path, "http://epg", " C1 ", 0, 9000)
+        assert win.len() == 2 && win[0].title == "First" && win[0].desc == "D" && win[1].title == "Second"
+
+        let after = bsqlite.Database.open_rw(path)?
+        let gone = !has_table(mut after, "channels") && !has_table(mut after, "epg_programs")
+        after.close()
+        assert gone
+    }
+}
+
+test "pages, counts, and full loads agree across block boundaries" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-blocks-")?
+        defer { let _ = try dir.close() }
+        let path = dir.join("cache.db")?
+        let chs: Vec<bloodtv.core.Channel> = []
+        for i in 0..2500u64 {
+            chs.push(bloodtv.core.Channel { id: "${i}", name: "Ch ${i}", url: "http://ex/${i}", group: if i % 2 == 0 { "Even" } else { "" }, is_vod: i % 10 == 0 })
+        }
+        assert save_playlist_cache(path, "k", "T", chs.view_of(), "", 1)
+        let .Some(all) = load_playlist_cache(path, "k") else { assert false; return }
+        assert all.channels == chs
+
+        let page = load_playlist_page(path, "k", "", false, "", 4, 998)
+        assert page.len() == 4 && page[0].id == "998" && page[3].id == "1001"
+        let vod = load_playlist_page(path, "k", "Even", true, "", 100, 200)
+        assert vod.len() == 50 && vod[0].id == "2000"
+        assert load_playlist_page(path, "k", "", false, "", 10, 2500).is_empty()
+
+        let counts = load_group_counts_cache(path, "k")
+        assert counts.len() == 2 && counts[0].name == "Even" && counts[0].count == 1250
+        assert counts[1].name == "All Channels" && counts[1].count == 1250
+
+        // A shorter save replaces every old block
+        assert save_playlist_cache(path, "k", "T", chs.view_of()[0..3], "", 2)
+        let .Some(short) = load_playlist_cache(path, "k") else { assert false; return }
+        assert short.channels.len() == 3
+        assert delete_playlist_cache(path, "k")
+        assert load_playlist_cache(path, "k") is .None
+    }
+}
+
+test "cached search follows SQL LIKE" {
+    assert sql_like("BBC News", "%bbc%") && sql_like("BBC News", "%NEWS%")
+    assert sql_like("abcabd", "%abd%") && !sql_like("abc", "%abd%")
+    assert sql_like("Sky 1", "%y_1%") && sql_like("caf\u{E9}s", "%f_s%") && !sql_like("caf\u{E9}s", "%f__s%")
+    assert sql_like("100% Hits", "%100%hits%") && sql_like("", "%%") && !sql_like("", "_")
+    // Only ASCII folds case
+    assert !sql_like("\u{C9}", "%\u{E9}%")
+}
+
+test "damaged blocks give back what is intact and never trap" {
+    let one = bloodtv.core.Channel { id: "a", name: "A", url: "http://ex/a" }
+    let raw = pack_channels([one.clone(), one.clone()])
+    assert unpack_channels(raw.view_of()).len() == 2
+    for cut in 1..raw.len() { assert unpack_channels(raw.view_of()[0..cut]).len() < 2 }
+    let huge: Vec<u8> = [0xFF, 0xFF, 0xFF, 0xFF, 1]
+    assert unpack_channels(huge.view_of()).is_empty()
+    let not_text: Vec<u8> = [1, 0, 0, 0, 0xFF]
+    assert unpack_channels(not_text.view_of()).is_empty()
+    assert unpack_programs("a", huge.view_of(), 0).is_empty()
+}

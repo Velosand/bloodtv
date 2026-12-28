@@ -46,6 +46,19 @@ pub fn Epg.all_programs(epg: Epg) -> Vec<Program> {
     out
 }
 
+/// Adds a whole channel's programmes at once. `channel_id` must already be trimmed and lowercase.
+pub fn Epg.add_schedule(mut epg: Epg, channel_id: str, move programs: Vec<Program>) {
+    if channel_id.is_empty() || programs.is_empty() { return }
+    epg.total_programs += programs.len()
+    let at = epg.by_channel.ensure(channel_id.clone(), [])
+    for p in move programs { epg.by_channel.push_at(at, move p) }
+}
+
+/// Visits each channel's programmes in the order the channels were first seen.
+pub fn Epg.each_schedule(epg: Epg, visit: |str, [Program]| -> ()) {
+    epg.by_channel.for_each({ id, list => visit(id, list.view_of()) })
+}
+
 /// Decompresses gzip-encoded bytes (magic `0x1F 0x8B`), or returns `raw` unchanged if plain XML.
 pub fn gunzip_if_needed(raw: [u8]) -> Vec<u8> {
     if raw.len() < 2 || raw[0] != 0x1F || raw[1] != 0x8B {
