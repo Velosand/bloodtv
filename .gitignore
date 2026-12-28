@@ -9,4 +9,4 @@ android/app/.cxx/
 android/local.properties
 android/app/src/main/jniLibs/
 android/app/src/main/cpp/bloodtv_core.h
-.paradev
+.paradev/config.local.toml
