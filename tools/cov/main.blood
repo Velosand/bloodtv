@@ -8,6 +8,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         bloodtv.sources.Net,
         bloodtv.player.Av,
         bloodtv.window.AppKit,
+        bloodtv.window.AppMenuHost,
         bloodtv.window.Layers,
         bloodtv.window.Panels,
         bloodtv.window.MediaDeck,
@@ -454,10 +455,15 @@ priv fn run_player_suite() needs { bloodtv.player.Av, mackit.base.Cf } {
     }
 }
 
-priv fn run_window_suite() needs { ui.WindowHost, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.Layers, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
+priv fn run_window_suite() needs { ui.WindowHost, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
     assert !bloodtv.window.is_fullscreen(0)
     bloodtv.window.toggle_fullscreen(0)
+    bloodtv.window.configure_about_window(0)
     assert bloodtv.window.Plane.open(0, mackit.base.ref_at(1)) is .None
+
+    let menu = bloodtv.window.AppMenu.install()
+    let _ = menu.poll()
+    menu.close()
 
     let mk = bloodtv.window.MediaKeys.open()
     let _ = mk.poll()
@@ -612,7 +618,13 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
     let _ = bloodtv.render_look("xtream", std.path.join(tmp, "cov_xtream.png"))
     let _ = bloodtv.render_look("epg", std.path.join(tmp, "cov_epg.png"))
     let _ = bloodtv.render_look("update", std.path.join(tmp, "cov_update.png"))
+    let _ = bloodtv.render_look("about", std.path.join(tmp, "cov_about.png"))
     let _ = bloodtv.render_look("float", std.path.join(tmp, "cov_float.png"))
+    let _ = bloodtv.about_version_label("0.6.0", "1")
+    let _ = bloodtv.app_icon_rgba(32)
+    a.hear(.OpenAbout)
+    a.hear(.OpenExternalUrl(bloodtv.WEBSITE_URL.clone()))
+    a.hear(.CloseAbout)
 
     // Exercise FULL `run_gui_with` + `window_loop` + `run_playlist_fetcher` + `close_screen` headlessly!
     let cov_support = std.path.join(tmp, "bloodtv-cov-support")

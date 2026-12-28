@@ -257,7 +257,7 @@ test "run_playlist_fetcher fetches M3U over loopback and handles errors, plus su
 }
 
 test "run_gui_with executes full headless window loop with relay, player, EPG, PiP, and persistence" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.sources.Net, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.sources.Net, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
         let dir = std.r#test.TempDir.with_prefix("bloodtv-e2e-")?
         defer { let _ = try dir.close() }
         let epg_file = dir.join("epg.xml")?
@@ -276,6 +276,9 @@ test "run_gui_with executes full headless window loop with relay, player, EPG, P
             .ToggleMute
             .StepVolume(-1)
             .ToggleFullscreen
+            .OpenAbout
+            .OpenExternalUrl("https://bloodtv.isbkch.me")
+            .CloseAbout
             .StopWatching
             .Tick
         ]
@@ -397,7 +400,7 @@ test "v0.3.0 state transitions: Xtream dialog, playlist refresh/remove, TV Guide
 }
 
 test "SQLite channel & EPG cache persists playlists, paged queries, group counts, EPG windows, and instant startup" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.sources.Net, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.sources.Net, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
         let dir = std.r#test.TempDir.with_prefix("bloodtv-sqlite-cache-")?
         defer { let _ = try dir.close() }
         let db_path = dir.join("cache.db")?
@@ -598,5 +601,37 @@ test "check_for_update reports available, current, and rate-limited replies over
             assert check_for_update(url, "0.5.0", { => true }) is .Failed(why) && why.contains("limiting")
             std.tasks.Task.join_ok(move srv)
         }
+    }
+}
+
+test "about dialog state, version formatting, app icon renderer, and headless render_look" {
+    let a = App.with_samples()
+    assert !a.about_open
+    a.hear(.OpenAbout)
+    assert a.about_open
+    a.pending = []
+    a.hear(.OpenExternalUrl(WEBSITE_URL.clone()))
+    assert a.pending == [.OpenExternalUrl(WEBSITE_URL.clone())]
+    a.hear(.CloseAbout)
+    assert !a.about_open && a.about_icon is .None
+
+    assert about_version_label("0.6.0", "1") == "Version 0.6.0 (1)"
+    assert about_version_label("0.6.0", "") == "Version 0.6.0"
+    assert about_version_label("", "") == "Version 0.6.0 (dev)"
+
+    assert app_icon_rgba(0).is_empty()
+    let icon = app_icon_rgba(64)
+    assert icon.len() == 64 * 64 * 4
+    // Corner pixel is transparent outside the squircle; center pixel is opaque inside the play emblem
+    assert icon[3] == 0
+    let center_idx: u64 = (32 * 64 + 32) * 4
+    assert icon[center_idx + 3] == 255 && icon[center_idx] > 180
+
+    provide { std.sys.Host, ui.WindowHost } {
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-about-look-")?
+        defer { let _ = try dir.close() }
+        let out_png = dir.join("about.png")?
+        assert render_look("about", out_png)
+        assert std.sys.Fs.exists(out_png)?
     }
 }

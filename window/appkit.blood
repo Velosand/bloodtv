@@ -21,12 +21,18 @@ pub struct Rect {
 
 /// `NSWindowStyleMaskFullScreen`
 priv const FULLSCREEN_MASK: u64 = 1u64 << 14
+/// `NSWindowStyleMaskMiniaturizable`
+priv const MINIATURIZABLE_MASK: u64 = 1u64 << 2
+/// `NSWindowStyleMaskResizable`
+priv const RESIZABLE_MASK: u64 = 1u64 << 3
 
 @target(os: "macos")
 pub shareable extern service AppKit {
     fn window_of(host: u64) -> Option<mackit.base.Ref> = "blood_mac_nswindow"
     @objc("bounds") fn bounds(view: mackit.base.Ref) -> Rect
     @objc("styleMask") fn style_mask(window: mackit.base.Ref) -> u64
+    @objc("setStyleMask:") fn set_style_mask(window: mackit.base.Ref, mask: u64)
+    @objc("center") fn center(window: mackit.base.Ref)
     @objc("toggleFullScreen:") fn toggle_fullscreen(window: mackit.base.Ref, sender: Option<mackit.base.Ref>)
 }
 
@@ -39,4 +45,16 @@ pub fn toggle_fullscreen(host: u64) needs { AppKit } {
     if AppKit.window_of(host) is .Some(win) {
         AppKit.toggle_fullscreen(win, .None)
     }
+}
+
+/// Styles the About dialog window like a standard macOS About panel:
+/// non-resizable, minimize/zoom disabled (only red close button active), and centered.
+pub fn configure_about_window(host: u64) needs { AppKit } {
+    let .Some(win) = AppKit.window_of(host) else { return }
+    let mask = AppKit.style_mask(win)
+    let stripped = mask & ~(MINIATURIZABLE_MASK | RESIZABLE_MASK)
+    if stripped != mask {
+        AppKit.set_style_mask(win, stripped)
+    }
+    AppKit.center(win)
 }
