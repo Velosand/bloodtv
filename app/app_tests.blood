@@ -600,3 +600,46 @@ test "check_for_update reports available, current, and rate-limited replies over
         }
     }
 }
+
+test "clicking sidebar group name and channel row name triggers filter and playback" {
+    let a = App.with_samples()
+    assert a.groups.len() == 2 && a.groups[1].name == "Movies"
+
+    let scene = ui.Scene.new<Msg>(1280.0, 800.0)
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let _ = scene.step_outline_with(a, mut shell, text, draw)
+
+    // Click the left-hand label text ("Movies") of sidebar group item g_1, not its count badge.
+    let grp_lbl_id = ui.key("root").child("guide").child("sidebar").child("groups_scroll").child("groups_list").child("g_1").child("lbl")
+    let .Some(grp_rect) = scene.rect_of(grp_lbl_id) else { assert false; return }
+    let gx = grp_rect.x + grp_rect.w * 0.25
+    let gy = grp_rect.y + grp_rect.h * 0.5
+    scene.input_with(mut a, ui.Input.Down { x: gx, y: gy }, draw, { mut s, move m, move cmds =>
+        s.hear(move m)
+        cmds
+    })
+    scene.input_with(mut a, ui.Input.Up { x: gx, y: gy }, draw, { mut s, move m, move cmds =>
+        s.hear(move m)
+        cmds
+    })
+    assert a.filter == .Group("Movies")
+    assert a.visible.len() == 1
+
+    // Re-layout after filter change and click the channel name text in the main list.
+    let _ = scene.step_outline_with(a, mut shell, text, draw)
+    let ch_nm_id = ui.key("root").child("guide").child("browser").child("ch_scroll").child("ch_list").child("ch_0").child("play_hit").child("meta").child("nm_row").child("nm")
+    let .Some(ch_rect) = scene.rect_of(ch_nm_id) else { assert false; return }
+    let cx = ch_rect.x + ch_rect.w * 0.25
+    let cy = ch_rect.y + ch_rect.h * 0.5
+    a.pending = []
+    scene.input_with(mut a, ui.Input.Down { x: cx, y: cy }, draw, { mut s, move m, move cmds =>
+        s.hear(move m)
+        cmds
+    })
+    scene.input_with(mut a, ui.Input.Up { x: cx, y: cy }, draw, { mut s, move m, move cmds =>
+        s.hear(move m)
+        cmds
+    })
+    assert !a.pending.is_empty() && a.pending[0] is .PlayChannel(_, 0)
+}

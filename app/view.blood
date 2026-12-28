@@ -223,6 +223,7 @@ priv fn sidebar_item(mut v: ui.View<Msg>, key: str, label: str, badge: str, acti
         pad: ui.Insets.xy(10.0, 6.0)
     })
     v.row(key, ui.Box { align: .Center, justify: .SpaceBetween, gap: 6.0, style: st }) { mut v =>
+        v.on_click(move msg)
         let lbl_st = v.style(ui.Style {
             font: if active { f_heading() } else { f_body() }
             color: .Some(if active { c_text() } else { c_muted() })
@@ -232,7 +233,6 @@ priv fn sidebar_item(mut v: ui.View<Msg>, key: str, label: str, badge: str, acti
             let b_st = v.style(ui.Style { font: f_mono(), color: .Some(c_muted()) })
             v.text("cnt", badge, b_st)
         }
-        v.on_click(move msg)
     }
 }
 
@@ -453,6 +453,7 @@ priv fn draw_tv_guide_row(
         // Left fixed channel cell (click to play)
         let ch_st = v.style(ui.Style { hover_bg: .Some(c_card_hover()), radius: 6.0, pad: ui.Insets.xy(6.0, 4.0) })
         v.row("tgch", ui.Box { w: .Fixed { pt: 196.0 }, align: .Center, gap: 8.0, style: ch_st }) { mut v =>
+            v.on_click(.PlayVisible(vis_idx))
             if !ch.logo.is_empty() && a.logos.get_cloned(ch.logo) is .Some(img_id) {
                 let logo_st = v.style(ui.Style { radius: 4.0 })
                 v.image_styled("tgl", ui.Size { w: 32.0, h: 22.0 }, img_id, logo_st)
@@ -463,7 +464,6 @@ priv fn draw_tv_guide_row(
                 let gr_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
                 v.text_box("tgg", ch.group, .Fill, .Hug, gr_st)
             }
-            v.on_click(.PlayVisible(vis_idx))
         }
 
         // Right proportional program blocks
@@ -475,9 +475,9 @@ priv fn draw_tv_guide_row(
                     pad: ui.Insets.xy(10.0, 8.0)
                 })
                 v.row("tg_none", ui.Box { w: .Fill, style: empty_st }) { mut v =>
+                    v.on_click(.PlayVisible(vis_idx))
                     let ns = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
                     v.text("tgn_t", "No schedule data for this window", ns)
-                    v.on_click(.PlayVisible(vis_idx))
                 }
             } else {
                 let cursor = win_start
@@ -504,12 +504,12 @@ priv fn draw_tv_guide_row(
                         pad: ui.Insets.xy(8.0, 6.0)
                     })
                     v.col("tgp_${pi}", ui.Box { w: .Fixed { pt: blk_w }, gap: 2.0, style: blk_st }) { mut v =>
+                        v.on_click(.PlayVisible(vis_idx))
                         let pt_st = v.style(ui.Style { font: f_small(), color: .Some(c_text()) })
                         v.text_box("tgp_t", p.title, .Fill, .Hug, pt_st)
                         let tm_st = v.style(ui.Style { font: f_mono(), color: .Some(if is_live { c_live() } else { c_muted() }) })
                         let tm_lbl = "${bloodtv.core.format_hhmm(p.start)}-${bloodtv.core.format_hhmm(p.stop)}"
                         v.text_box("tgp_m", tm_lbl, .Fill, .Hug, tm_st)
-                        v.on_click(.PlayVisible(vis_idx))
                     }
                     cursor = p_stop
                 }
@@ -529,6 +529,7 @@ priv fn draw_channel_row(a: App, vis_idx: u64, ch: bloodtv.core.Channel, mut v: 
     })
     v.row("ch_${vis_idx}", ui.Box { align: .Center, justify: .SpaceBetween, gap: 12.0, style: row_st }) { mut v =>
         v.row("play_hit", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
+            v.on_click(.PlayVisible(vis_idx))
             // Channel logo thumbnail (if decoded) or channel number badge
             if !ch.logo.is_empty() && a.logos.get_cloned(ch.logo) is .Some(img_id) {
                 let logo_st = v.style(ui.Style { radius: 6.0 })
@@ -595,7 +596,6 @@ priv fn draw_channel_row(a: App, vis_idx: u64, ch: bloodtv.core.Channel, mut v: 
             v.row("kind_box", ui.Box { w: .Hug, style: badge_pill }) { mut v =>
                 v.text("kind", kind_lbl, badge_txt)
             }
-            v.on_click(.PlayVisible(vis_idx))
         }
 
         // Favorite star toggle
@@ -1032,6 +1032,7 @@ priv fn draw_series_browser(a: App, mut v: ui.View<Msg>) {
                             pad: ui.Insets.xy(14.0, 10.0)
                         })
                         v.row("ep_${i}", ui.Box { align: .Center, justify: .SpaceBetween, gap: 12.0, style: row_st }) { mut v =>
+                            v.on_click(.PlayEpisode(i))
                             v.col("ep_meta", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
                                 let title_st = v.style(ui.Style { font: f_heading(), color: .Some(c_text()) })
                                 v.text("ep_t", "E${ep.episode_num} · ${ep.title}", title_st)
@@ -1051,7 +1052,6 @@ priv fn draw_series_browser(a: App, mut v: ui.View<Msg>) {
                             v.row("ep_b", ui.Box { w: .Hug, style: b_st }) { mut v =>
                                 v.text("ep_bt", badge_lbl, bt_st)
                             }
-                            v.on_click(.PlayEpisode(i))
                         }
                     }
                 }
@@ -1084,6 +1084,7 @@ priv fn draw_series_browser(a: App, mut v: ui.View<Msg>) {
                     pad: ui.Insets.xy(14.0, 10.0)
                 })
                 v.row("ser_${i}", ui.Box { align: .Center, justify: .SpaceBetween, gap: 12.0, style: row_st }) { mut v =>
+                    v.on_click(.OpenSeries(i))
                     v.col("ser_m", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
                         v.row("ser_nr", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                             let n_st = v.style(ui.Style { font: f_heading(), color: .Some(c_text()) })
@@ -1102,7 +1103,6 @@ priv fn draw_series_browser(a: App, mut v: ui.View<Msg>) {
                         let tag = if s.rating.is_empty() { "SERIES" } else { "★ ${s.rating}" }
                         v.text("ser_tag_t", tag, pt)
                     }
-                    v.on_click(.OpenSeries(i))
                 }
             }
         }
