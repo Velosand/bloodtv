@@ -420,6 +420,11 @@ priv fn Relay.answer_hls_proxy(r: Relay, client: std.os.Fd, gen: u64, query: str
         send_http(client, 400, "text/plain", [], head_only)
         return
     }
+    // The provider may allow one connection only, so a request from a channel we left must not open another.
+    if r.is_stopping() || r.current_gen() != gen {
+        send_http(client, 404, "text/plain", [], head_only)
+        return
+    }
     let (ua, rf): (str, str) = r.state.with_mutex { st =>
         if st.gen == gen { (st.user_agent.clone(), st.referrer.clone()) } else { ("", "") }
     }

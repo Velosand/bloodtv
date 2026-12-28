@@ -388,6 +388,13 @@ test "v0.3.0 state transitions: Xtream dialog, playlist refresh/remove, TV Guide
     a.pending = []
     a.hear(.OpenSyncDialog)
     assert a.sync_dialog_open && a.pending[0] is .StartLanSync
+    // A server that shut itself down stops showing its dead code, until the dialog is reopened.
+    a.sync_url = "http://192.168.1.42:5000/#A7K9M2"
+    a.sync_code = "A7K9M2"
+    a.lock_sync()
+    assert a.sync_locked && a.sync_url.is_empty() && a.sync_code.is_empty()
+    a.hear(.OpenSyncDialog)
+    assert !a.sync_locked
     a.pending = []
     a.hear(.ExportBackup)
     assert a.pending[0] is .ExportBackupPanel

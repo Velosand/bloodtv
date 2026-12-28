@@ -640,6 +640,12 @@ priv fn window_loop(
             a.set_update_stage(move stage)
         }
 
+        // The sync server stops itself after too many wrong codes
+        if a.sync_dialog_open && !a.sync_url.is_empty() && sync_stop.with({ s => s.load(.Acquire) }) {
+            a.lock_sync()
+            changed = true
+        }
+
         // Drain decoded channel logos and upload to Metal
         let logos_arrived = logo_inbox.with_mutex { mut q => std.mem.take(mut q) }
         for dec in move logos_arrived {

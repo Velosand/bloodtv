@@ -466,3 +466,43 @@ test "update versions compare numerically and GitHub release JSON yields the Mac
     assert parse_release_json("{\"message\":\"Not Found\"}") is .None
     assert parse_release_json("<html>") is .None
 }
+
+test "LAN sync encryption matches an independent X25519/HKDF/AES-GCM vector and rejects wrong codes and tampering" {
+    // Expected values generated with Python's `cryptography` (OpenSSL).
+    let server = Vec.filled<u8>(32, 0x11)
+    let client = Vec.filled<u8>(32, 0x22)
+    let code = "A7K9M2"
+    let payload = "{\"version\":1}"
+    let .Some(server_key) = sync_public_key(server) else { assert false; return }
+    assert server_key == "7b4e909bbe7ffe44c465a220037d608ee35897d31ef972f07f74892cb0f73f13"
+    let .Some(path) = sync_request_path(client, server_key, code) else { assert false; return }
+    assert path == "/pull/0faa684ed28867b97f4a6a2dee5df8ce974e76b7018e3f22a1c4cf2678570f20/899971765813b7ffcbce784213bf194a50c83e30aa83f0530bca3b871a7c656b"
+    let want = sync_bytes_from_hex("6b16c8a9c0101d3532ec04b92f1c297f8a22ab02f72e37f13831786691") ?? []
+    assert answer_sync_request(server, code, path, payload) is .Sealed(sealed) && sealed == want
+    assert open_sync_reply(client, server_key, code, want) == .Some(payload.clone())
+
+    // The wrong code fails on both sides, and altered or truncated replies never open.
+    assert answer_sync_request(server, "B7K9M2", path, payload) is .WrongCode
+    assert open_sync_reply(client, server_key, "B7K9M2", want) is .None
+    let bent = want.clone()
+    bent[0] = bent[0] ^ 1
+    assert open_sync_reply(client, server_key, code, bent) is .None
+    assert open_sync_reply(client, server_key, code, []) is .None
+
+    // Malformed requests aren't guesses; an all-zero key would make the shared secret predictable.
+    assert answer_sync_request(server, code, "/pull/abc/def", payload) is .NotPull
+    assert answer_sync_request(server, code, "/other", payload) is .NotPull
+    let zeros = "0000000000000000000000000000000000000000000000000000000000000000"
+    assert answer_sync_request(server, code, "/pull/${zeros}/${zeros}", payload) is .WrongCode
+    assert sync_request_path(client, zeros, code) is .None
+    assert sync_request_path(client, "<html>", code) is .None
+    assert sync_public_key([1, 2, 3]) is .None
+
+    let addr = SyncAddress { base: "http://192.168.1.42:54321", code: "A7K9M2" }
+    assert parse_sync_address("192.168.1.42:54321/A7K9M2") == .Some(addr.clone())
+    assert parse_sync_address(" http://192.168.1.42:54321/#a7k9m2 ") == .Some(addr.clone())
+    assert parse_sync_address("http://192.168.1.42:54321/sync/A7K9M2") == .Some(addr)
+    for bad in ["", "192.168.1.42:54321", "192.168.1.42/A7K9M2", "192.168.1.42:54321/A7K9", "192.168.1.42:54321/A7K-M2", "u@h:1/A7K9M2"] {
+        assert parse_sync_address(bad) is .None
+    }
+}
