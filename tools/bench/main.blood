@@ -1,0 +1,240 @@
+/// Times what a BloodTV user waits for with a large provider: 20,000 channels and 75,000 programmes.
+///
+/// Usage: `bloodtv_bench <empty scratch dir>`. Prints `name<TAB>milliseconds<TAB>digest` for each scenario.
+/// A digest covers the scenario's full result, so two builds that print different digests don't do the same work.
+namespace bloodtv.bench
+
+priv const CHANNELS: u64 = 20_000
+priv const EPG_CHANNELS: u64 = 500
+priv const PROGRAMMES_EACH: u64 = 150
+priv const VODS: u64 = 10_000
+priv const FRAMES: u64 = 20
+priv const NOW: i64 = 1_798_390_000
+
+pub fn main() -> u8 needs { std.sys.Host } {
+    let args = std.os.args()
+    if args.is_empty() {
+        std.sys.Stdio.eprintln("usage: bloodtv_bench <empty scratch dir>")
+        return 2
+    }
+    let db = std.path.join(args[0], "cache.db")
+    let m3u = make_m3u()
+    let xmltv = make_xmltv()
+    let vod_json = make_vod_json()
+    let ts = make_ts()
+    let key = "m3u|bench|"
+    let epg_key = "http://bench/epg.xml"
+
+    // 1. Adding a playlist
+    let t = std.perf.now_ns()
+    let channels = bloodtv.core.parse_m3u(m3u)
+    let epg_url = bloodtv.core.parse_m3u_epg_url(m3u)
+    report("m3u_parse", t, digest_channels(channels.view_of()) ^ text_digest(epg_url ?? ""))
+
+    t = std.perf.now_ns()
+    let saved = bloodtv.save_playlist_cache(db, key, "Bench", channels.view_of(), epg_key, NOW)
+    report("playlist_save", t, if saved { 1 } else { 0 })
+
+    let cfg = bloodtv.core.XtreamConfig { server: "http://bench:8080", username: "u", password: "p" }
+    let cats: Map<str, str> = Map.new()
+    for i in 0..40u64 { cats.insert("${i}", "Genre ${i}") }
+    t = std.perf.now_ns()
+    let vods = bloodtv.core.parse_xtream_vod(cfg, vod_json, cats)
+    report("xtream_parse", t, digest_channels(vods.view_of()))
+
+    // 2. Adding a guide
+    t = std.perf.now_ns()
+    let epg = bloodtv.core.parse_xmltv(std.bytes.of_str(xmltv).view_of())
+    report("epg_parse", t, digest_epg(epg))
+
+    t = std.perf.now_ns()
+    let epg_saved = bloodtv.save_epg_cache(db, epg_key, epg, NOW - 7200, NOW)
+    report("epg_save", t, if epg_saved { 1 } else { 0 })
+
+    // 3. Starting the app with both in the cache
+    let a = bloodtv.App {}
+    a.now_unix = NOW
+    t = std.perf.now_ns()
+    if bloodtv.load_playlist_cache(db, key) is .Some(cached) {
+        a.set_channels(cached.title, move cached.channels)
+    }
+    report("startup_playlist", t, digest_channels(a.channels.view_of()) ^ digest_indices(a.visible.view_of()))
+
+    t = std.perf.now_ns()
+    if bloodtv.load_epg_cache(db, epg_key, NOW - 7200) is .Some((loaded, _)) {
+        a.epg = move loaded
+    }
+    report("startup_epg", t, digest_epg(a.epg))
+
+    // 4. Browsing: each redraw is one frame of the real view code and layout, without the GPU
+    report_frames("guide_frames", mut a)
+    a.tv_guide_open = true
+    report_frames("tvguide_frames", mut a)
+    a.tv_guide_open = false
+
+    // 5. Typing in the search box
+    let seen: u64 = 0
+    t = std.perf.now_ns()
+    for q in ["s", "sp", "spo", "spor", "sport", "sports", "sports 1", "sports 12"] {
+        a.hear(.SetSearch(q.clone()))
+        seen = std.hash.mix64(seen ^ digest_indices(a.visible.view_of()))
+    }
+    report("search_typing", t, seen)
+
+    // 6. Watching a raw MPEG-TS channel
+    let seg = bloodtv.core.TsSegmenter.new(2.0, 6)
+    let made: u64 = 0
+    t = std.perf.now_ns()
+    let pos: u64 = 0
+    while pos < ts.len() {
+        let end = std.num.min(pos + 16_000, ts.len())
+        made += seg.push(ts.view_of()[pos..end])
+        pos = end
+    }
+    let spent = std.perf.now_ns() - t
+    let h = text_digest(seg.playlist()) ^ made
+    for s in seg.segments { h = std.hash.mix64(h ^ std.hash.xxh64(s.data.view_of(), s.seq)) }
+    report_ns("ts_relay", spent, h)
+    0
+}
+
+priv fn report(name: str, since: u64, digest: u64) needs { std.sys.Host } {
+    report_ns(name, std.perf.now_ns() - since, digest)
+}
+
+priv fn report_ns(name: str, ns: u64, digest: u64) needs { std.sys.Host } {
+    let _ = try std.sys.Stdio.write_out("${name}\t${ns.to_f64() / 1_000_000.0}\t${digest}\n")
+}
+
+priv fn report_frames(name: str, mut a: bloodtv.App) needs { std.sys.Host } {
+    let scene = ui.Scene.new<bloodtv.Msg>(1280.0, 800.0)
+    let shell = ui.FakeShell {}
+    let text = ui.OutlineText {}
+    let _ = scene.step_outline_with(a, mut shell, text, bloodtv.draw)
+    let t = std.perf.now_ns()
+    for i in 0..FRAMES {
+        a.now_unix = NOW + i.to_i64()
+        scene.invalidate()
+        if !(scene.step_outline_with(a, mut shell, text, bloodtv.draw) is .Rebuild { .. }) {
+            std.sys.Stdio.eprintln("${name}: frame ${i} was skipped, so its time means nothing")
+            return
+        }
+    }
+    let spent = std.perf.now_ns() - t
+    a.now_unix = NOW
+    // What the frames show: the schedule behind each visible row
+    let h: u64 = 0
+    for i in 0..std.num.min(a.visible.len(), bloodtv.PAGE_SIZE) {
+        let ch = a.channels[a.visible[i]]
+        h = std.hash.mix64(h ^ text_digest(std.json.encode(a.epg_for(ch))))
+        h = std.hash.mix64(h ^ text_digest(std.json.encode(a.epg_window_for(ch, NOW, NOW + 10_800))))
+    }
+    report_ns(name, spent, h)
+}
+
+priv fn text_digest(s: str) -> u64 { std.hash.xxh64(std.bytes.of_str(s).view_of(), 0) }
+
+priv fn digest_channels(chs: [bloodtv.core.Channel]) -> u64 {
+    let h: u64 = chs.len()
+    for c in chs { h = std.hash.mix64(h ^ text_digest(std.json.encode(c))) }
+    h
+}
+
+priv fn digest_indices(xs: [u64]) -> u64 {
+    let h: u64 = xs.len()
+    for x in xs { h = std.hash.mix64(h ^ x) }
+    h
+}
+
+priv fn digest_epg(epg: bloodtv.core.Epg) -> u64 {
+    let h: u64 = epg.total_programs
+    for i in 0..EPG_CHANNELS {
+        for p in epg.programs_in_window("CH${i}.tv", 0, NOW * 2) {
+            h = std.hash.mix64(h ^ text_digest(std.json.encode(p)))
+        }
+    }
+    h
+}
+
+priv fn make_m3u() -> str {
+    let words = ["Sports", "News", "Cinema", "Kids", "Music", "Nature", "World", "Classic"]
+    let out = std.bytes.Bytes.new()
+    out.push_str("#EXTM3U url-tvg=\"http://bench/epg.xml\"\n")
+    for i in 0..CHANNELS {
+        let w = words[i % 8]
+        out.push_str("#EXTINF:-1 tvg-id=\"Ch${i}.tv\" tvg-name=\"${w} ${i}\" tvg-logo=\"https://logos.example/img/${i}.png\" group-title=\"${w} | ${i % 60}\",${w} Channel ${i} HD\n")
+        out.push_str("http://provider.example:8080/live/user/password/${i}.ts\n")
+    }
+    out.to_str() ?? ""
+}
+
+priv fn two(n: u64) -> str { if n < 10 { "0${n}" } else { "${n}" } }
+
+/// Hourly programmes from 24 December 2026, so `NOW` falls inside the schedule.
+priv fn make_xmltv() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<tv>\n")
+    for c in 0..EPG_CHANNELS {
+        for p in 0..PROGRAMMES_EACH {
+            let q = p + 1
+            out.push_str("<programme start=\"202612${two(24 + p / 24)}${two(p % 24)}0000 +0000\" stop=\"202612${two(24 + q / 24)}${two(q % 24)}0000 +0000\" channel=\"Ch${c}.tv\">")
+            out.push_str("<title lang=\"en\">Show ${p} &amp; Friends</title><desc lang=\"en\">Episode ${p} on channel ${c}, in which several things happen and a few of them matter later on.</desc></programme>\n")
+        }
+    }
+    out.push_str("</tv>\n")
+    out.to_str() ?? ""
+}
+
+priv fn make_vod_json() -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_str("[")
+    for i in 0..VODS {
+        if i > 0 { out.push_str(",") }
+        out.push_str("{\"num\":${i},\"name\":\"Movie ${i}\",\"stream_type\":\"movie\",\"stream_id\":${i},\"stream_icon\":\"https:\\/\\/logos.example\\/m\\/${i}.jpg\",\"rating\":\"7.1\",\"category_id\":\"${i % 40}\",\"container_extension\":\"mkv\"}")
+    }
+    out.push_str("]")
+    out.to_str() ?? ""
+}
+
+/// About 32 MB of H.264 transport stream: 25 frames a second, a keyframe each second.
+priv fn make_ts() -> Vec<u8> {
+    let out: Vec<u8> = []
+    let pat = packet(0, 0x40)
+    set_all(mut pat, 4, [0, 0, 0xB0, 13, 0, 1, 0xC1, 0, 0, 0, 1, 0xE0 | 0x10, 0, 0, 0, 0, 0])
+    let pmt = packet(0x1000, 0x40)
+    set_all(mut pmt, 4, [0, 2, 0xB0, 18, 0, 1, 0xC1, 0, 0, 0xE1, 0, 0xF0, 0, 0x1B, 0xE1, 0, 0xF0, 0, 0, 0, 0, 0])
+    for frame in 0..1000u64 {
+        if frame % 25 == 0 {
+            for b in pat { out.push(b) }
+            for b in pmt { out.push(b) }
+        }
+        let pts = 90_000 + frame * 3600
+        let head = packet(0x100, 0x40)
+        let nal: u8 = if frame % 25 == 0 { 0x65 } else { 0x41 }
+        set_all(mut head, 4, [0, 0, 1, 0xE0, 0, 0, 0x80, 0x80, 5])
+        head[13] = (0x21 | (((pts >> 30) & 0x07) << 1)).to_u8()
+        head[14] = ((pts >> 22) & 0xFF).to_u8()
+        head[15] = (0x01 | (((pts >> 15) & 0x7F) << 1)).to_u8()
+        head[16] = ((pts >> 7) & 0xFF).to_u8()
+        head[17] = (0x01 | ((pts & 0x7F) << 1)).to_u8()
+        set_all(mut head, 18, [0, 0, 1, nal])
+        for b in head { out.push(b) }
+        let body = packet(0x100, 0)
+        body[20] = (frame % 251).to_u8()
+        for _ in 0..170u64 { for b in body { out.push(b) } }
+    }
+    out
+}
+
+priv fn packet(pid: u64, flags: u64) -> Vec<u8> {
+    let p = Vec.filled<u8>(188, 0xFF)
+    p[0] = 0x47
+    p[1] = (flags | (pid >> 8)).to_u8()
+    p[2] = (pid & 0xFF).to_u8()
+    p[3] = 0x10
+    p
+}
+
+priv fn set_all(mut p: Vec<u8>, at: u64, bytes: [u8]) {
+    for i in 0..bytes.len() { p[at + i] = bytes[i] }
+}
