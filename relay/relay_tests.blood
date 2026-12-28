@@ -316,53 +316,351 @@ test "relay full serve + run_pump + HLS proxy end-to-end over loopback" {
     }
 }
 
-test "SyncServer serves backup JSON over LAN HTTP with pairing code and HTML landing page" {
+/// Body bytes of a GET reply, which may not be UTF-8.
+priv fn http_get_body(port: u16, path: str) -> Vec<u8> needs { std.sys.Net } {
+    let .Ok(fd) = (try std.sys.Net.connect(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, port), .None)) else { return [] }
+    defer std.sys.Net.close_quiet(move fd)
+    if (try std.sys.Net.send(fd, std.bytes.of_str("GET ${path} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"))).is_err() { return [] }
+    let out = std.bytes.Bytes.new()
+    loop {
+        let n = (try std.sys.Net.recv_upto(fd, mut out, 4096)).ok() ?? 0
+        if n == 0 { break }
+    }
+    let raw = out.into_vec()
+    let at = std.bytes.find(raw, 0, raw.len(), b"\r\n\r\n")
+    if at + 4 > raw.len() { return [] }
+    raw.slice(at + 4, raw.len())
+}
+
+/// Runs `body` against a live sync server and stops it afterwards.
+@inline
+priv fn with_sync_server(payload: str, body: (SyncServer) -> ()) needs { std.sys.Net, std.sys.Random, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, std.os.Errno } {
+    let (srv, listener) = SyncServer.open(payload)?
+    defer {
+        srv.stop()
+        srv.release()
+        std.sys.Net.close_quiet(move listener)
+    }
+    let raw_fd = listener.borrow().raw_fd()
+    let ch = std.sync.Channel.new<SyncServer>(2)
+    defer std.sync.Channel.close_drain(move ch, { move s => s.release() })
+    match ch.send(srv.share()) { .Ok(_) => {}, .Err(.Full { item }) => item.release(), .Err(.Closed { item }) => item.release() }
+    ch.with_receiver { given =>
+        scope {
+            let t = fork {
+                let rx = given.share()
+                defer std.sync.Receiver.release(move rx)
+                if move (try rx.recv()).ok() is .Some(s) {
+                    let fd = std.os.from_raw(raw_fd)
+                    s.serve(fd)
+                    let _ = std.os.into_raw(move fd)
+                    s.release()
+                }
+            }
+            body(srv)
+            srv.stop()
+            std.tasks.Task.join_ok(move t)
+        }
+    }
+}
+
+/// Waits up to 2s for the server to stop itself.
+priv fn stopped_itself(srv: SyncServer) -> bool needs { std.sys.Clock } {
+    for _ in 0..200u64 {
+        if srv.is_stopping() { return true }
+        std.time.sleep(std.time.millis(10))
+    }
+    false
+}
+
+test "SyncServer hands the backup, encrypted, only to clients that know the pairing code" {
     provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
         let _ = detect_lan_ipv4()
-        let payload = "{\"version\":1,\"playlists\":[]}"
-        let (srv, listener) = SyncServer.open(payload)?
+        let payload = "{\"version\":1,\"playlists\":[],\"epg_url\":\"https://secret.example\"}"
+        with_sync_server(payload) { srv =>
+            let port = srv.port
+            let code = srv.code.clone()
+            assert srv.sync_url().contains(":${port}/#${code}")
+            let r_root = http_get_raw(port, "GET", "/")
+            assert r_root.starts_with("HTTP/1.1 200 OK") && r_root.contains("BloodTV LAN Sync")
+            // Anyone on the network can open the landing page, so it must not reveal the code.
+            assert !r_root.contains(code) && !r_root.contains("href")
+            assert http_get_raw(port, "GET", "/WRONG1").starts_with("HTTP/1.1 404")
+            assert http_get_raw(port, "POST", "/key").starts_with("HTTP/1.1 405")
+
+            let secret = Vec.filled<u8>(32, 0x22)
+            let server_key = std.text.from_utf8_lossy(http_get_body(port, "/key"))
+            let path = bloodtv.core.sync_request_path(secret, server_key, code) ?? ""
+            assert !path.is_empty() && !path.contains(code)
+            let sealed = http_get_body(port, path)
+            assert std.bytes.find(sealed, 0, sealed.len(), b"secret.example") == sealed.len()
+            assert bloodtv.core.open_sync_reply(secret, server_key, code, sealed) == .Some(payload.clone())
+            assert !srv.is_stopping()
+        }?
+    }
+}
+
+test "SyncServer stops after ten wrong codes, and at once when a client sends the code unencrypted" {
+    provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        with_sync_server("{\"version\":1}") { srv =>
+            let secret = Vec.filled<u8>(32, 0x22)
+            let server_key = std.text.from_utf8_lossy(http_get_body(srv.port, "/key"))
+            // `0` is never part of a real code.
+            let guess = bloodtv.core.sync_request_path(secret, server_key, "000000") ?? ""
+            for _ in 1..MAX_WRONG_CODES {
+                assert http_get_raw(srv.port, "GET", guess).starts_with("HTTP/1.1 403")
+            }
+            // Other requests don't count, and the right code still works on the last chance.
+            assert http_get_raw(srv.port, "GET", "/nope").starts_with("HTTP/1.1 404")
+            let right = bloodtv.core.sync_request_path(secret, server_key, srv.code) ?? ""
+            assert http_get_raw(srv.port, "GET", right).starts_with("HTTP/1.1 200")
+            assert !srv.is_stopping()
+            assert http_get_raw(srv.port, "GET", guess).starts_with("HTTP/1.1 403")
+            assert stopped_itself(srv)
+        }?
+
+        // Older TV apps ask for `/<code>`; they get no data and the overheard code is retired.
+        for prefix in ["/", "/sync/"] {
+            with_sync_server("{\"version\":1}") { srv =>
+                let old = http_get_raw(srv.port, "GET", "${prefix}${srv.code}")
+                assert old.starts_with("HTTP/1.1 426") && !old.contains("version")
+                assert stopped_itself(srv)
+            }?
+        }
+    }
+}
+
+test "switching channels isolates stale generations from the new stream's bytes, segments, and playlist" {
+    provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let (relay, listener) = Relay.open()?
         defer {
-            srv.stop()
-            srv.release()
+            relay.stop()
+            relay.release()
             std.sys.Net.close_quiet(move listener)
         }
-        let port = srv.port
-        let code = srv.code.clone()
-        assert srv.sync_url().contains(":${port}/${code}")
+        let port = relay.port
         let raw_fd = listener.borrow().raw_fd()
+        let ts = make_test_ts_stream()
 
-        let ch = std.sync.Channel.new<SyncServer>(2)
-        defer std.sync.Channel.close_drain(move ch, { move s => s.release() })
-        match ch.send(srv.share()) { .Ok(_) => {}, .Err(.Full { item }) => item.release(), .Err(.Closed { item }) => item.release() }
+        let (old_url, _) = relay.prepare(bloodtv.core.Channel { name: "Old", url: "http://iptv.example/live/1.ts" })
+        let old_gen = relay.current_gen()
+        relay.inject_ts(old_gen, ts.view_of())
+        assert relay.status().segments_ready == 1
+
+        // Switching starts from a clean slate, and late bytes from the old upstream are dropped.
+        let (new_url, _) = relay.prepare(bloodtv.core.Channel { name: "New", url: "http://iptv.example/live/2.ts" })
+        let new_gen = relay.current_gen()
+        assert new_gen > old_gen && new_url != old_url
+        relay.inject_ts(old_gen, ts.view_of())
+        let fresh = relay.status()
+        assert !fresh.connected && fresh.bytes_received == 0 && fresh.segments_ready == 0
+
+        // Both generations now have a seg-1.ts name; only the new one may be served.
+        relay.inject_ts(new_gen, ts.view_of())
+        assert relay.status().bytes_received == ts.len()
+
+        let old_path = old_url[((try old_url.find("/s/")).ok() ?? 0)..].clone()
+        let new_path = new_url[((try new_url.find("/s/")).ok() ?? 0)..].clone()
+        let ch = std.sync.Channel.new<Relay>(2)
+        defer std.sync.Channel.close_drain(move ch, { move r => r.release() })
+        send_relay_ch(ch, relay.share())
+        ch.with_receiver { given =>
+            scope {
+                let srv = fork {
+                    let rx = given.share()
+                    defer std.sync.Receiver.release(move rx)
+                    if move (try rx.recv()).ok() is .Some(r) {
+                        let fd = std.os.from_raw(raw_fd)
+                        r.serve_local_only(fd)
+                        let _ = std.os.into_raw(move fd)
+                        r.release()
+                    }
+                }
+
+                let old_list = http_get_raw(port, "GET", old_path)
+                let old_seg = http_get_raw(port, "GET", old_path.replace("live.m3u8", "seg-1.ts"))
+                let new_list = http_get_raw(port, "GET", new_path)
+                let new_seg = http_get_raw(port, "GET", new_path.replace("live.m3u8", "seg-1.ts"))
+
+                // Returning to the guide retires the current generation too.
+                relay.stop_stream()
+                relay.inject_ts(new_gen, ts.view_of())
+                let idle = relay.status()
+                let stopped_list = http_get_raw(port, "GET", new_path)
+                let stopped_seg = http_get_raw(port, "GET", new_path.replace("live.m3u8", "seg-1.ts"))
+
+                relay.stop()
+                std.tasks.Task.join_ok(move srv)
+
+                assert old_list.starts_with("HTTP/1.1 404")
+                assert old_seg.starts_with("HTTP/1.1 404")
+                assert new_list.starts_with("HTTP/1.1 200 OK")
+                assert new_seg.starts_with("HTTP/1.1 200 OK")
+                assert !idle.connected && idle.bytes_received == 0 && idle.segments_ready == 0
+                assert stopped_list.starts_with("HTTP/1.1 404")
+                assert stopped_seg.starts_with("HTTP/1.1 404")
+            }
+        }
+    }
+}
+
+/// An upstream that never ends a response: it logs `open <path>` per request and `close <path>` once the relay
+/// hangs up. `/down*` answers 503 at once and `/hang*` never answers.
+priv fn run_live_upstream(raw_fd: i32, log: Shared<Mutex<Vec<str>>>, stop: Shared<Atomic<bool>>) needs { std.sys.Net, std.sys.Clock } {
+    let fd = std.os.from_raw(raw_fd)
+    let ts = make_test_ts_stream()
+    let held: Vec<(i32, str)> = []
+    loop {
+        if stop.with({ s => s.load(.Acquire) }) { break }
+        if (try std.sys.Net.accept_nonblocking(fd)) is .Ok(c) {
+            let _ = try std.sys.Net.set_nonblocking(c, false)
+            let req = std.bytes.Bytes.with_capacity(512)
+            let _ = try std.sys.Net.recv_upto(c, mut req, 2048)
+            let parts = (req.to_str() ?? "").split(" ")
+            let path = if parts.len() > 1 { parts[1].clone() } else { "?" }
+            log.with_mutex { mut l => l.push("open ${path}") }
+            if path.starts_with("/down") {
+                let _ = try std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
+                std.sys.Net.close_quiet(move c)
+            } else {
+                if !path.starts_with("/hang") {
+                    let _ = try std.sys.Net.send(c, std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\n"))
+                    let _ = try std.sys.Net.send(c, ts.view_of())
+                }
+                let _ = try std.sys.Net.set_nonblocking(c, true)
+                held.push((std.os.into_raw(move c), path))
+            }
+        }
+        let still: Vec<(i32, str)> = []
+        for (raw, path) in move held {
+            let c = std.os.from_raw(raw)
+            let more = std.bytes.Bytes.new()
+            if (try std.sys.Net.recv_upto(c, mut more, 64)) is .Ok(0) {
+                log.with_mutex { mut l => l.push("close ${path}") }
+                std.sys.Net.close_quiet(move c)
+            } else {
+                still.push((std.os.into_raw(move c), path))
+            }
+        }
+        held = still
+        std.time.sleep(std.time.millis(5))
+    }
+    for (raw, _) in move held {
+        let c = std.os.from_raw(raw)
+        std.sys.Net.close_quiet(move c)
+    }
+    let _ = std.os.into_raw(move fd)
+}
+
+priv fn times_logged(log: Shared<Mutex<Vec<str>>>, line: str) -> u64 {
+    log.with_mutex { l => l.filter({ x => x == line }).len() }
+}
+
+/// Waits up to 5s for `line` to be logged.
+priv fn wait_logged(log: Shared<Mutex<Vec<str>>>, line: str) -> bool needs { std.sys.Clock } {
+    for _ in 0..500u64 {
+        if times_logged(log, line) > 0 { return true }
+        std.time.sleep(std.time.millis(10))
+    }
+    false
+}
+
+test "switching or stopping a channel hangs up its upstream connection and never reconnects it" {
+    provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+        let up_listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move up_listener)
+        let up = "http://127.0.0.1:${std.sys.Net.local_port(up_listener)?}"
+        let up_raw = up_listener.borrow().raw_fd()
+        let _ = try std.sys.Net.set_nonblocking(up_listener, true)
+        let up_stop = Shared.new_atomic(false)
+        defer Shared.release_atomic(move up_stop)
+        let log: Shared<Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
+        defer Shared.release_mutex(move log)
+
+        let (relay, r_listener) = Relay.open()?
+        defer {
+            relay.stop()
+            relay.release()
+            std.sys.Net.close_quiet(move r_listener)
+        }
+        let r_port = relay.port
+        let r_raw = r_listener.borrow().raw_fd()
+        let ch = std.sync.Channel.new<Relay>(4)
+        defer std.sync.Channel.close_drain(move ch, { move r => r.release() })
+        send_relay_ch(ch, relay.share())
+        send_relay_ch(ch, relay.share())
 
         ch.with_receiver { given =>
             scope {
-                let t = fork {
+                let up_task = fork {
+                    let l = log.share()
+                    let s = up_stop.share()
+                    run_live_upstream(up_raw, l, s)
+                    Shared.release_mutex(move l)
+                    Shared.release_atomic(move s)
+                }
+                let http_task = fork {
                     let rx = given.share()
                     defer std.sync.Receiver.release(move rx)
-                    if move (try rx.recv()).ok() is .Some(s) {
-                        let fd = std.os.from_raw(raw_fd)
-                        s.serve(fd)
+                    if move (try rx.recv()).ok() is .Some(r) {
+                        let fd = std.os.from_raw(r_raw)
+                        r.serve(fd)
                         let _ = std.os.into_raw(move fd)
-                        s.release()
+                        r.release()
                     }
                 }
-                let r_ok = http_get_raw(port, "GET", "/${code}")
-                let r_sync = http_get_raw(port, "GET", "/sync/${code}")
-                let r_head = http_get_raw(port, "HEAD", "/${code}")
-                let r_root = http_get_raw(port, "GET", "/")
-                let r_404 = http_get_raw(port, "GET", "/WRONG1")
-                let r_405 = http_get_raw(port, "POST", "/${code}")
+                let pump_task = fork {
+                    let rx = given.share()
+                    defer std.sync.Receiver.release(move rx)
+                    if move (try rx.recv()).ok() is .Some(r) {
+                        r.run_pump()
+                        r.release()
+                    }
+                }
 
-                srv.stop()
-                std.tasks.Task.join_ok(move t)
+                // Leave a failing channel while its retry is pending, then zap between two live ones.
+                let _ = relay.prepare(bloodtv.core.Channel { name: "Down", url: "${up}/down.ts" })
+                let down_open = wait_logged(log, "open /down.ts")
+                let _ = relay.prepare(bloodtv.core.Channel { name: "A", url: "${up}/a.ts" })
+                let a_open = wait_logged(log, "open /a.ts")
+                let _ = relay.prepare(bloodtv.core.Channel { name: "B", url: "${up}/b.ts" })
+                let a_closed = wait_logged(log, "close /a.ts")
+                let b_open = wait_logged(log, "open /b.ts")
 
-                assert r_ok.starts_with("HTTP/1.1 200 OK") && r_ok.contains("\"version\":1")
-                assert r_sync.starts_with("HTTP/1.1 200 OK") && r_sync.contains("\"version\":1")
-                assert r_head.starts_with("HTTP/1.1 200 OK")
-                assert r_root.starts_with("HTTP/1.1 200 OK") && r_root.contains("BloodTV LAN Sync")
-                assert r_404.starts_with("HTTP/1.1 404")
-                assert r_405.starts_with("HTTP/1.1 405")
+                // A pump stream gives way to a proxied HLS request, which must itself stop with the channel.
+                let (hls_url, _) = relay.prepare(bloodtv.core.Channel { name: "Hang", url: "${up}/hang.m3u8" })
+                let b_closed = wait_logged(log, "close /b.ts")
+                let hls_path = hls_url[((try hls_url.find("/s/")).ok() ?? 0)..].clone()
+                let viewer = fork { http_get_raw(r_port, "GET", hls_path) }
+                let hang_open = wait_logged(log, "open /hang.m3u8")
+                relay.stop_stream()
+                let hang_closed = wait_logged(log, "close /hang.m3u8")
+                let hang_resp = std.tasks.Task.join_ok(move viewer)
+
+                // A late request for the channel we left is refused without contacting the provider.
+                let stale_resp = http_get_raw(r_port, "GET", hls_path)
+
+                // Outlast the pump's 800ms retry delay so any reconnect would show up.
+                std.time.sleep(std.time.millis(1000))
+                let down_opens = times_logged(log, "open /down.ts")
+                let a_opens = times_logged(log, "open /a.ts")
+                let b_opens = times_logged(log, "open /b.ts")
+                let hang_opens = times_logged(log, "open /hang.m3u8")
+                let end = relay.status()
+
+                up_stop.with { s => s.store(true, .Release) }
+                relay.stop()
+                std.tasks.Task.join_ok(move up_task)
+                std.tasks.Task.join_ok(move http_task)
+                std.tasks.Task.join_ok(move pump_task)
+
+                assert down_open && a_open && b_open && hang_open
+                assert a_closed
+                assert b_closed
+                assert hang_closed && hang_resp.starts_with("HTTP/1.1 502")
+                assert stale_resp.starts_with("HTTP/1.1 404")
+                assert down_opens == 1 && a_opens == 1 && b_opens == 1 && hang_opens == 1
+                assert !end.connected && end.error.is_empty() && end.bytes_received == 0
             }
         }
     }

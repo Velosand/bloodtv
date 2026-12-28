@@ -173,3 +173,63 @@ Java_com_bloodtv_tv_NativeCore_nativeParseBackupJson(JNIEnv *env, jclass clazz, 
     (*env)->ReleaseByteArrayElements(env, rawBytes, buf, JNI_ABORT);
     return out;
 }
+
+JNIEXPORT jstring JNICALL
+Java_com_bloodtv_tv_NativeCore_nativeSyncAddressJson(JNIEnv *env, jclass clazz, jbyteArray rawBytes) {
+    (void)clazz;
+    if (rawBytes == NULL) {
+        return (*env)->NewStringUTF(env, "");
+    }
+    jsize n = (*env)->GetArrayLength(env, rawBytes);
+    jbyte *buf = (*env)->GetByteArrayElements(env, rawBytes, NULL);
+    blood_thread_enter();
+    uint64_t out_len = 0;
+    uint8_t *ptr = bloodtv_sync_address_json((const uint8_t *)buf, (size_t)(n > 0 ? n : 0), &out_len);
+    jstring out = take_blood_string(env, ptr, out_len);
+    blood_thread_leave();
+    (*env)->ReleaseByteArrayElements(env, rawBytes, buf, JNI_ABORT);
+    return out;
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_bloodtv_tv_NativeCore_nativeSyncRequestPath(JNIEnv *env, jclass clazz, jbyteArray rawBytes) {
+    (void)clazz;
+    if (rawBytes == NULL) {
+        return (*env)->NewStringUTF(env, "");
+    }
+    jsize n = (*env)->GetArrayLength(env, rawBytes);
+    jbyte *buf = (*env)->GetByteArrayElements(env, rawBytes, NULL);
+    blood_thread_enter();
+    uint64_t out_len = 0;
+    uint8_t *ptr = bloodtv_sync_request_path((const uint8_t *)buf, (size_t)(n > 0 ? n : 0), &out_len);
+    jstring out = take_blood_string(env, ptr, out_len);
+    blood_thread_leave();
+    (*env)->ReleaseByteArrayElements(env, rawBytes, buf, JNI_ABORT);
+    return out;
+}
+
+JNIEXPORT jstring JNICALL
+Java_com_bloodtv_tv_NativeCore_nativeOpenSyncReplyJson(JNIEnv *env, jclass clazz, jbyteArray sealed, jbyteArray reqJson) {
+    (void)clazz;
+    if (sealed == NULL || reqJson == NULL) {
+        return (*env)->NewStringUTF(env, "");
+    }
+    jsize sealed_n = (*env)->GetArrayLength(env, sealed);
+    jbyte *sealed_buf = (*env)->GetByteArrayElements(env, sealed, NULL);
+    jsize req_n = (*env)->GetArrayLength(env, reqJson);
+    jbyte *req_buf = (*env)->GetByteArrayElements(env, reqJson, NULL);
+    blood_thread_enter();
+    uint64_t out_len = 0;
+    uint8_t *ptr = bloodtv_open_sync_reply_json(
+        (const uint8_t *)sealed_buf,
+        (size_t)(sealed_n > 0 ? sealed_n : 0),
+        (const uint8_t *)req_buf,
+        (size_t)(req_n > 0 ? req_n : 0),
+        &out_len
+    );
+    jstring out = take_blood_string(env, ptr, out_len);
+    blood_thread_leave();
+    (*env)->ReleaseByteArrayElements(env, sealed, sealed_buf, JNI_ABORT);
+    (*env)->ReleaseByteArrayElements(env, reqJson, req_buf, JNI_ABORT);
+    return out;
+}

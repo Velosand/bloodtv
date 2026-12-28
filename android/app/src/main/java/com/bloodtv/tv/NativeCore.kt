@@ -157,6 +157,15 @@ object NativeCore {
     @JvmStatic
     private external fun nativeParseBackupJson(rawBytes: ByteArray): String
 
+    @JvmStatic
+    private external fun nativeSyncAddressJson(rawBytes: ByteArray): String
+
+    @JvmStatic
+    private external fun nativeSyncRequestPath(reqJson: ByteArray): String
+
+    @JvmStatic
+    private external fun nativeOpenSyncReplyJson(sealed: ByteArray, reqJson: ByteArray): String
+
     fun version(): String = nativeVersion()
 
     fun sampleChannels(): PlaylistPayload = decodePlaylistPayload(nativeSampleChannelsJson())
@@ -318,8 +327,32 @@ object NativeCore {
         )
     }
 
-    fun parseBackup(rawBytes: ByteArray): BackupBundle? {
-        val raw = nativeParseBackupJson(rawBytes)
+    /** Splits a typed sync address into (base URL, pairing code), or null when it isn't one. */
+    fun syncAddress(typed: String): Pair<String, String>? {
+        val raw = nativeSyncAddressJson(typed.toByteArray(Charsets.UTF_8))
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        return obj.optString("base") to obj.optString("code")
+    }
+
+    /** Pairing inputs for one sync attempt, with a fresh one-time secret. */
+    fun newSyncRequest(serverKey: String, code: String): ByteArray {
+        val secret = ByteArray(32).also { java.security.SecureRandom().nextBytes(it) }
+        return JSONObject().apply {
+            put("secret", secret.joinToString("") { "%02x".format(java.util.Locale.ROOT, it) })
+            put("server_key", serverKey)
+            put("code", code)
+        }.toString().toByteArray(Charsets.UTF_8)
+    }
+
+    /** Path to request from the Mac, or null when its key is unusable. */
+    fun syncRequestPath(request: ByteArray): String? = nativeSyncRequestPath(request).ifEmpty { null }
+
+    fun openSyncReply(sealed: ByteArray, request: ByteArray): BackupBundle? =
+        decodeBackup(nativeOpenSyncReplyJson(sealed, request))
+
+    fun parseBackup(rawBytes: ByteArray): BackupBundle? = decodeBackup(nativeParseBackupJson(rawBytes))
+
+    private fun decodeBackup(raw: String): BackupBundle? {
         if (raw.isBlank()) return null
         val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return null
         val pArr = obj.optJSONArray("playlists") ?: JSONArray()

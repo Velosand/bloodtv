@@ -419,7 +419,9 @@ priv fn run_relay_suite() needs { std.sys.Net, std.sys.Random, std.sys.Clock, st
                         s.release()
                     }
                 }
-                let _ = http_raw(ss.port, "GET", "/${ss.code}")
+                let _ = http_raw(ss.port, "GET", "/key")
+                let sync_secret = Vec.filled<u8>(32, 0x22)
+                let _ = http_raw(ss.port, "GET", bloodtv.core.sync_request_path(sync_secret, bloodtv.core.sync_public_key(sync_secret) ?? "", ss.code) ?? "/")
                 let _ = http_raw(ss.port, "GET", "/")
                 let _ = http_raw(ss.port, "GET", "/bad")
                 let _ = http_raw(ss.port, "POST", "/${ss.code}")
@@ -596,6 +598,7 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
     a.app_version = "0.5.0"
     for stage in [bloodtv.UpdateStage.Idle, .Checking, .UpToDate, .Available(upd.clone()), .Installing(upd.clone()), .Ready("0.6.1"), .Failed("offline")] {
         a.set_update_stage(stage.clone())
+        a.lock_sync()
         let _ = bloodtv.update_text(a)
     }
     a.hear(.OpenUpdateDialog)
@@ -718,4 +721,14 @@ priv fn run_core_ffi_suite() {
     let _ = bloodtv.core_ffi.parse_xtream_series_info_json_str("bad")
     let _ = bloodtv.core_ffi.parse_backup_json_str("{\"version\":1}")
     let _ = bloodtv.core_ffi.parse_backup_json_str("bad")
+    let _ = bloodtv.core_ffi.sync_address_json_str("192.168.1.42:5000/A7K9M2")
+    let mac = Vec.filled<u8>(32, 0x11)
+    let sync_req = std.json.encode(bloodtv.core_ffi.SyncRequest {
+        secret: "2222222222222222222222222222222222222222222222222222222222222222"
+        server_key: bloodtv.core.sync_public_key(mac) ?? ""
+        code: "A7K9M2"
+    })
+    if bloodtv.core.answer_sync_request(mac, "A7K9M2", bloodtv.core_ffi.sync_request_path_str(sync_req), "{\"version\":1}") is .Sealed(sealed) {
+        let _ = bloodtv.core_ffi.open_sync_reply_str(sealed, sync_req)
+    }
 }

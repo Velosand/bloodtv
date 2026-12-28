@@ -1,0 +1,145 @@
+/// Encrypted LAN sync protocol shared by the Mac (server) and Android TV (client).
+///
+/// 1. The client fetches the server's one-time X25519 public key from `/key`.
+/// 2. It requests `/pull/<client public key>/<proof>`. The proof and the AES-256-GCM key both come from the shared
+///    secret and the pairing code, so the code itself never crosses the network.
+/// 3. The server checks the proof and answers with the sealed backup.
+///
+/// Someone recording the traffic can't read the backup. Someone actively posing as the Mac could still guess a
+/// 6-character code offline, so this does not replace a trusted network.
+namespace bloodtv.core
+
+pub const SYNC_CODE_LEN: u64 = 6
+priv const SYNC_LABEL: str = "bloodtv-lan-sync-v2"
+
+@derive(Eq, Show, std.Json)
+pub struct SyncAddress {
+    pub base: str = ""
+    pub code: str = ""
+}
+
+pub enum SyncReply {
+    /// Not a well-formed pull request.
+    NotPull
+    /// The client doesn't know the pairing code.
+    WrongCode
+    Sealed(Vec<u8>)
+}
+
+priv struct SyncKeys {
+    proof: Vec<u8>
+    seal: Vec<u8>
+}
+
+/// Parses `192.168.1.42:54321/A7K9M2`, `http://192.168.1.42:54321/#A7K9M2`, or either with `/sync/`.
+pub fn parse_sync_address(raw: str) -> Option<SyncAddress> {
+    let text = raw.trim()
+    let bare = if ascii_lower(text).starts_with("http://") { text[7..].clone() } else { text.clone() }
+    let slash = (try bare.find("/")).ok() ?? bare.len()
+    let hash = (try bare.find("#")).ok() ?? bare.len()
+    let cut = std.num.min(slash, hash)
+    let host = bare[0..cut].clone()
+    if !host.contains(":") || host.contains("@") || host.contains(" ") { return .None }
+    let rest = ascii_lower(bare[cut..].clone()).replace("/sync/", "").replace("/", "").replace("#", "")
+    if rest.len() != SYNC_CODE_LEN { return .None }
+    let code = std.bytes.Bytes.with_capacity(SYNC_CODE_LEN)
+    for b in std.bytes.of_str(rest) {
+        if b >= 'a' && b <= 'z' {
+            code.push_byte(b - 32)
+        } else if b >= '0' && b <= '9' {
+            code.push_byte(b)
+        } else {
+            return .None
+        }
+    }
+    .Some(SyncAddress { base: "http://${host}", code: code.to_str() ?? "" })
+}
+
+/// Hex X25519 public key for a 32-byte secret.
+pub fn sync_public_key(secret: [u8]) -> Option<str> {
+    let s = key32(secret)?
+    .Some(hex_of(std.crypto.x25519_public(s)))
+}
+
+/// Client: the path that asks for the backup, or `.None` for an unusable server key.
+pub fn sync_request_path(secret: [u8], server_key: str, code: str) -> Option<str> {
+    let server_pub = key_from_hex(server_key.trim())?
+    let client_pub = std.crypto.x25519_public(key32(secret)?)
+    let keys = sync_keys(secret, server_pub, server_pub, client_pub, code)?
+    .Some("/pull/${hex_of(client_pub)}/${hex_of(keys.proof)}")
+}
+
+/// Client: decrypts the backup. `.None` when it was altered or came from a server without the pairing code.
+pub fn open_sync_reply(secret: [u8], server_key: str, code: str, sealed: [u8]) -> Option<str> {
+    let server_pub = key_from_hex(server_key.trim())?
+    let client_pub = std.crypto.x25519_public(key32(secret)?)
+    let keys = sync_keys(secret, server_pub, server_pub, client_pub, code)?
+    let out = std.bytes.Bytes.new()
+    if (try std.crypto.aes_gcm_open(keys.seal, zero_nonce(), std.bytes.of_str(SYNC_LABEL), sealed, mut out)) is .Err(_) { return .None }
+    (try out.to_str()).ok()
+}
+
+/// Server: checks a `/pull/...` path and seals `payload` for that client.
+pub fn answer_sync_request(secret: [u8], code: str, path: str, payload: str) -> SyncReply {
+    let parts = path.split("/")
+    if parts.len() != 4 || parts[1] != "pull" { return .NotPull }
+    let .Some(client_pub) = key_from_hex(parts[2]) else { return .NotPull }
+    let .Some(proof) = key_from_hex(parts[3]) else { return .NotPull }
+    let .Some(own) = key32(secret) else { return .NotPull }
+    let server_pub = std.crypto.x25519_public(own)
+    let .Some(keys) = sync_keys(secret, client_pub, server_pub, client_pub, code) else { return .WrongCode }
+    if !std.crypto.ct_eq(keys.proof, proof) { return .WrongCode }
+    // The key is unique to this pair of one-time keys and only ever seals this one payload, so a fixed nonce is safe.
+    let out = std.bytes.Bytes.with_capacity(payload.len() + 16)
+    if (try std.crypto.aes_gcm_seal(keys.seal, zero_nonce(), std.bytes.of_str(SYNC_LABEL), std.bytes.of_str(payload), mut out)) is .Err(_) { return .NotPull }
+    .Sealed(out.into_vec())
+}
+
+priv fn sync_keys(secret: [u8], peer: [u8; 32], server_pub: [u8; 32], client_pub: [u8; 32], code: str) -> Option<SyncKeys> {
+    let shared = (try std.crypto.x25519_shared(key32(secret)?, peer)).ok()?
+    let ikm = std.bytes.Bytes.new()
+    ikm.push_bytes(shared)
+    ikm.push_str(code)
+    let salt = std.bytes.Bytes.new()
+    salt.push_bytes(server_pub)
+    salt.push_bytes(client_pub)
+    let prk = std.crypto.hkdf_sha256_extract(salt.view_of(), ikm.view_of())
+    let okm = (try std.crypto.hkdf_sha256_expand(prk, std.bytes.of_str(SYNC_LABEL), 64)).ok()?
+    .Some(SyncKeys { proof: okm.slice(0, 32), seal: okm.slice(32, 64) })
+}
+
+priv fn zero_nonce() -> Vec<u8> {
+    Vec.filled<u8>(12, 0)
+}
+
+priv fn key32(raw: [u8]) -> Option<[u8; 32]> {
+    if raw.len() != 32 { return .None }
+    let out: [u8; 32] = [0; 32]
+    for i in 0..32u64 { out[i] = raw[i] }
+    .Some(out)
+}
+
+priv fn key_from_hex(hex: str) -> Option<[u8; 32]> {
+    let raw = sync_bytes_from_hex(hex)?
+    key32(raw)
+}
+
+priv fn hex_of(raw: [u8]) -> str {
+    let out = std.bytes.Bytes.with_capacity(raw.len() * 2)
+    for b in raw { out.push_hex(b.to_u64(), 2, .Lower) }
+    out.to_str() ?? ""
+}
+
+/// Decodes lowercase or uppercase hex.
+pub fn sync_bytes_from_hex(hex: str) -> Option<Vec<u8>> {
+    let src = std.bytes.of_str(ascii_lower(hex))
+    if src.len() % 2 != 0 { return .None }
+    let out: Vec<u8> = []
+    let half: u8 = 0
+    for i in 0..src.len() {
+        let c = src[i]
+        let n: u8 = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 } else { return .None }
+        if i % 2 == 0 { half = n } else { out.push(half * 16 + n) }
+    }
+    .Some(out)
+}
