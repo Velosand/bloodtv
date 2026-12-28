@@ -144,6 +144,7 @@ priv fn run_core_suite() {
     assert bloodtv.core.parse_m3u_epg_url("#EXTM3U\n") is .None
     let epg_xml = "<tv><programme start=\"20261227160000 +0000\" stop=\"20261227170000 +0000\" channel=\"c1\"><title>News</title><desc>Live</desc></programme><programme start=\"20261227170000 +0000\" stop=\"20261227180000 +0000\" channel=\"c1\"><title>Sports</title></programme></tv>"
     let epg = bloodtv.core.parse_xmltv(std.bytes.of_str(epg_xml))
+    let _ = bloodtv.core.Epg.from_programs(epg.all_programs().view_of())
     if bloodtv.core.parse_xmltv_time("20261227163000 +0000") is .Some(mid) {
         let _ = epg.now_next("c1", mid)
         let _ = epg.now_next("missing", mid)
@@ -537,6 +538,22 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
         .Tick
         .Tick
     ]
+    // Exercise SQLite channel & EPG cache (`bsqlite`)
+    let cache_db = std.path.join(cov_support, "cov_cache.db")
+    let csrc = bloodtv.core.PlaylistSource { name: "Cov", location: "https://cov.example/p.m3u" }
+    let ckey = bloodtv.playlist_cache_key(csrc)
+    let _ = bloodtv.load_playlist_cache(cache_db, ckey)
+    let _ = bloodtv.save_playlist_cache(cache_db, ckey, "Cov", bloodtv.core.sample_channels().view_of(), "https://cov.example/epg.xml", 1_798_390_000)
+    let _ = bloodtv.load_playlist_cache(cache_db, ckey)
+    let _ = bloodtv.load_playlist_page(cache_db, ckey, "Movies", false, "Sintel", 10, 0)
+    let _ = bloodtv.load_playlist_page(cache_db, ckey, "", true, "", 10, 0)
+    let _ = bloodtv.load_group_counts_cache(cache_db, ckey)
+    let cov_epg = bloodtv.core.parse_xmltv(std.bytes.of_str("<tv><programme start=\"20261227160000 +0000\" stop=\"20261227170000 +0000\" channel=\"c1\"><title>Show</title><desc>D</desc></programme></tv>"))
+    let _ = bloodtv.save_epg_cache(cache_db, "https://cov.example/epg.xml", cov_epg, 1_700_000_000, 1_798_390_000)
+    let _ = bloodtv.load_epg_cache(cache_db, "https://cov.example/epg.xml", 1_700_000_000)
+    let _ = bloodtv.query_epg_window_cache(cache_db, "https://cov.example/epg.xml", "c1", 1_798_380_000, 1_798_400_000)
+    let _ = bloodtv.delete_playlist_cache(cache_db, ckey)
+
     let _ = bloodtv.run_gui_with(.Some(m3u_file), move script, .Some(cov_support))
 }
 
