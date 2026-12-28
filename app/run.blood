@@ -2,7 +2,7 @@
 /// macOS media keys, Floating PiP, stall auto-recovery, and headless `look` renderer.
 namespace bloodtv
 
-pub bundle Runtime = { std.sys.Host, std.tasks.Tasks, ui.WindowHost, bloodtv.sources.Net, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime }
+pub bundle Runtime = { std.sys.Host, std.tasks.Tasks, ui.WindowHost, bloodtv.sources.Net, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime }
 
 priv enum FetchJob {
     M3uUrl(str, str, str)
@@ -29,6 +29,8 @@ priv struct Screen {
     plane: Option<bloodtv.window.Plane> = .None
     plane_win: Win = .Main
     media_keys: Option<bloodtv.window.MediaKeys> = .None
+    app_menu: Option<bloodtv.window.AppMenu> = .None
+    about_configured: bool = false
     last_now_playing: str = ""
 }
 
@@ -61,6 +63,7 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
 
     let me = running_app()
     a.app_version = me.version.clone()
+    a.app_build = me.build.clone()
     if script.is_empty() && a.library.auto_update_check { a.start_update_check() }
 
     if initial_playlist is .Some(loc) {
@@ -528,10 +531,19 @@ priv fn window_loop(
         let going = r.next(
             mut a,
             { a, mut sh => declare_shell(a, mut sh) },
-            { id, a, mut v => if id == .Float { draw_float(a, mut v) } else { draw(a, mut v) } },
+            { id, a, mut v => match id {
+                .Float => draw_float(a, mut v)
+                .About => draw_about(a, mut v)
+                .Main => draw(a, mut v)
+            } },
             { mut a, move m, mut _c => a.hear(move m) },
         )
         if !going { break }
+
+        // Install macOS application menu bar once the main window has initialized NSApplication
+        if !headless && screen.app_menu is .None && r.window_handle(.Main) != 0 {
+            screen.app_menu = .Some(bloodtv.window.AppMenu.install())
+        }
 
         if headless {
             if script_idx < script.len() {
@@ -550,6 +562,17 @@ priv fn window_loop(
         }
 
         let changed = false
+
+        // Poll macOS application menu bar actions
+        if screen.app_menu is .Some(am) {
+            for cmd in am.poll() {
+                changed = true
+                match cmd {
+                    .About => a.hear(.OpenAbout)
+                    .CheckUpdates => a.hear(.OpenUpdateDialog)
+                }
+            }
+        }
 
         // Poll macOS hardware media keys & AirPods
         if screen.media_keys is .Some(mk) {
@@ -839,6 +862,9 @@ priv fn window_loop(
                 .OpenReleasePage => {
                     if !headless { let _ = open_with_system(RELEASE_PAGE_URL, false) }
                 }
+                .OpenExternalUrl(url) => {
+                    if !headless { let _ = open_with_system(url, false) }
+                }
                 .Relaunch => {
                     if !headless {
                         a.relaunching = true
@@ -883,6 +909,30 @@ priv fn window_loop(
         }
 
         if a.relaunching { break }
+
+        // Configure About window chrome and upload its crisp app icon when opened
+        if a.about_open {
+            let about_host = r.window_handle(.About)
+            if about_host != 0 {
+                if !headless && !screen.about_configured {
+                    bloodtv.window.configure_about_window(about_host)
+                    screen.about_configured = true
+                }
+                if a.about_icon is .None {
+                    let icon_rgba = app_icon_rgba(176)
+                    let uploaded: Option<ui.ImageId> = .None
+                    let _ = r.with_window(.About) { mut w =>
+                        uploaded = .Some(w.upload_image(icon_rgba.view_of(), 176, 176))
+                    }
+                    if uploaded is .Some(_) {
+                        a.about_icon = uploaded
+                        changed = true
+                    }
+                }
+            }
+        } else {
+            screen.about_configured = false
+        }
 
         // Re-attach AVPlayerLayer if target window opened on this turn (e.g. first turn of Floating PiP)
         if !screen.player.is_empty() {
@@ -1061,6 +1111,16 @@ priv fn declare_shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {
         sh.on_close(.ToggleFloat)
     }
 
+    if a.about_open {
+        let akind = ui.app.WindowKind.Standard {
+            initial_size: ui.app.Size { w: 420.0, h: 380.0 }
+            min: .Some(ui.app.Size { w: 420.0, h: 380.0 })
+            close: .Hide
+        }
+        sh.window_with(.About, "", ui.app.WindowSpec { kind: akind, theme: .Dark })
+        sh.on_close(.CloseAbout)
+    }
+
     sh.every("tick", std.time.millis(120), .Tick)
 }
 
@@ -1082,6 +1142,10 @@ priv fn close_screen(mut screen: Screen, relay: bloodtv.relay.Relay) needs { blo
     if screen.media_keys is .Some(mk) {
         mk.close()
         screen.media_keys = .None
+    }
+    if screen.app_menu is .Some(am) {
+        am.close()
+        screen.app_menu = .None
     }
 }
 
@@ -1176,27 +1240,37 @@ https://ntv1.akamaized.net/hls/live/2014075/NASA-NTV1-HLS/master.m3u8
         "update" => {
             a.app_version = "0.5.0"
             a.update_dialog_open = true
-            a.update_stage = .Available(bloodtv.core.UpdateInfo { version: "0.6.0", zip_url: "https://demo/BloodTV.zip" })
+            a.update_stage = .Available(bloodtv.core.UpdateInfo { version: "0.6.1", zip_url: "https://demo/BloodTV.zip" })
         }
         "epg" => {
             a.epg_dialog_open = true
             a.epg_input = "https://epg.example/guide.xml.gz"
+        }
+        "about" => {
+            win = .About
+            a.about_open = true
+            a.app_version = "0.6.0"
+            a.app_build = "1"
         }
         _ => {}
     }
 
     let r = ui.app.Runner.open_headless<Win, Msg>()
     defer r.close()
-    let kind: ui.app.WindowKind = if win == .Float {
-        .FloatingPanel { size: ui.app.Size { w: 460.0, h: 260.0 } }
-    } else {
-        .Standard { initial_size: ui.app.Size { w: 1180.0, h: 740.0 }, toolbar: .Unified { sidebar_w: SIDEBAR_W } }
+    let kind: ui.app.WindowKind = match win {
+        .Float => .FloatingPanel { size: ui.app.Size { w: 460.0, h: 260.0 } }
+        .About => .Standard { initial_size: ui.app.Size { w: 420.0, h: 380.0 } }
+        .Main => .Standard { initial_size: ui.app.Size { w: 1180.0, h: 740.0 }, toolbar: .Unified { sidebar_w: SIDEBAR_W } }
     }
     for turn in 0..8u64 {
         let _ = r.next(
             mut a,
-            { _a, mut sh => sh.window_with(win, "BloodTV", ui.app.WindowSpec { kind, theme: .Dark, motion: .Instant }) },
-            { id, a, mut v => if id == .Float { draw_float(a, mut v) } else { draw(a, mut v) } },
+            { _a, mut sh => sh.window_with(win, if win == .About { "" } else { "BloodTV" }, ui.app.WindowSpec { kind, theme: .Dark, motion: .Instant }) },
+            { id, a, mut v => match id {
+                .Float => draw_float(a, mut v)
+                .About => draw_about(a, mut v)
+                .Main => draw(a, mut v)
+            } },
             { mut a, move m, mut _c => a.hear(move m) },
         )
         if turn == 1 && win == .Main {
@@ -1205,6 +1279,12 @@ https://ntv1.akamaized.net/hls/live/2014075/NASA-NTV1-HLS/master.m3u8
                 a.logos.insert("https://demo/meridian.png", w.upload_image(demo_logo_rgba(0xD97706).view_of(), 40, 28))
                 a.logos.insert("https://demo/circuit.png", w.upload_image(demo_logo_rgba(0xC82342).view_of(), 40, 28))
                 a.logos.insert("https://demo/summit.png", w.upload_image(demo_logo_rgba(0x2563EB).view_of(), 40, 28))
+            }
+        }
+        if turn == 1 && win == .About {
+            let icon_rgba = app_icon_rgba(176)
+            let _ = r.with_window(.About) { mut w =>
+                a.about_icon = .Some(w.upload_image(icon_rgba.view_of(), 176, 176))
             }
         }
         r.invalidate_all()

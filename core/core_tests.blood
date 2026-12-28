@@ -455,14 +455,14 @@ test "update versions compare numerically and GitHub release JSON yields the Mac
     assert is_newer_version("0.5.1", "0.5.0")
     assert !is_newer_version("0.5.0", "0.5.0")
     assert !is_newer_version("0.4.9", "0.5.0")
-    assert !is_newer_version("0.6.0-beta", "0.5.0")
-    assert !is_newer_version("0.6.0", "")
+    assert !is_newer_version("0.6.1-beta", "0.5.0")
+    assert !is_newer_version("0.6.1", "")
 
-    let raw = "{\"tag_name\":\"v0.6.0\",\"html_url\":\"https://gh/r\",\"assets\":[{\"name\":\"BloodTV-0.6.0-macos-arm64.dmg\",\"browser_download_url\":\"https://gh/a.dmg\"},{\"name\":\"BloodTV-0.6.0-macos-arm64.zip\",\"browser_download_url\":\"https://gh/a.zip\",\"digest\":\"sha256:abc123\"}]}"
+    let raw = "{\"tag_name\":\"v0.6.1\",\"html_url\":\"https://gh/r\",\"assets\":[{\"name\":\"BloodTV-0.6.1-macos-arm64.dmg\",\"browser_download_url\":\"https://gh/a.dmg\"},{\"name\":\"BloodTV-0.6.1-macos-arm64.zip\",\"browser_download_url\":\"https://gh/a.zip\",\"digest\":\"sha256:abc123\"}]}"
     let .Some(info) = parse_release_json(raw) else { assert false; return }
-    assert info == UpdateInfo { version: "0.6.0", page_url: "https://gh/r", zip_url: "https://gh/a.zip", sha256: "abc123" }
+    assert info == UpdateInfo { version: "0.6.1", page_url: "https://gh/r", zip_url: "https://gh/a.zip", sha256: "abc123" }
 
-    assert parse_release_json("{\"tag_name\":\"v0.6.0\",\"assets\":[]}") is .Some(bare) && bare.zip_url.is_empty()
+    assert parse_release_json("{\"tag_name\":\"v0.6.1\",\"assets\":[]}") is .Some(bare) && bare.zip_url.is_empty()
     assert parse_release_json("{\"message\":\"Not Found\"}") is .None
     assert parse_release_json("<html>") is .None
 }

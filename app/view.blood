@@ -17,6 +17,8 @@ priv fn c_live() -> ui.Color { ui.Color.from_rgb(0x2ECC71, 1.0) }
 priv fn c_scrim() -> ui.Color { ui.Color.from_rgb(0x08080B, 0.80) }
 priv fn c_osd() -> ui.Color { ui.Color.from_rgb(0x101016, 0.86) }
 priv fn c_bar_track() -> ui.Color { ui.Color.from_rgb(0xFFFFFF, 0.12) }
+priv fn c_link() -> ui.Color { ui.Color.from_rgb(0x4DA3FF, 1.0) }
+priv fn c_link_hover() -> ui.Color { ui.Color.from_rgb(0x4DA3FF, 0.12) }
 
 priv fn f_title() -> ui.Font { ui.Font { size_pt: 20.0, face: ui.FACE_BOLD, explicit_face: true } }
 priv fn f_heading() -> ui.Font { ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD, explicit_face: true } }
@@ -89,6 +91,90 @@ pub fn draw_float(a: App, mut v: ui.View<Msg>) {
     v.key(.Space, plain, .TogglePause)
     v.key(.Char { ch: 'p' }, plain, .ToggleFloat)
     v.key(.Escape, plain, .StopWatching)
+}
+
+/// Formats the About dialog version subtitle (e.g. `Version 0.6.0 (1)`).
+pub fn about_version_label(version: str, build: str) -> str {
+    if !version.is_empty() && !build.is_empty() {
+        "Version ${version} (${build})"
+    } else if !version.is_empty() {
+        "Version ${version}"
+    } else {
+        "Version 0.6.2 (dev)"
+    }
+}
+
+/// Draws the standalone macOS About BloodTV dialog window.
+pub fn draw_about(a: App, mut v: ui.View<Msg>) {
+    let root_st = v.style(ui.Style { bg: .Some(c_sidebar()), color: .Some(c_text()), font: f_body() })
+    v.col("about_root", ui.Box {
+        h: .Fill
+        align: .Center
+        justify: .Center
+        pad: ui.Insets { left: 32.0, top: 28.0, right: 32.0, bottom: 26.0 }
+        gap: 14.0
+        style: root_st
+    }) { mut v =>
+        // App icon
+        if a.about_icon is .Some(icon_id) {
+            v.image("about_icon", ui.Size { w: 88.0, h: 88.0 }, icon_id)
+        } else {
+            let ph_st = v.style(ui.Style { bg: .Some(c_accent()), radius: 20.0 })
+            v.row("about_icon_ph", ui.Box { w: .Fixed { pt: 76.0 }, h: .Fixed { pt: 76.0 }, style: ph_st }) { mut _v => {} }
+        }
+
+        // Title and version
+        v.col("about_hdr", ui.Box { w: .Hug, align: .Center, gap: 4.0 }) { mut v =>
+            let title_st = v.style(ui.Style { font: f_title(), color: .Some(c_text()) })
+            v.text("about_name", "BloodTV", title_st)
+            let ver_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
+            v.text("about_ver", about_version_label(a.app_version, a.app_build), ver_st)
+        }
+
+        // Short description
+        v.col("about_desc", ui.Box { w: .Hug, align: .Center, gap: 3.0 }) { mut v =>
+            let body_st = v.style(ui.Style { font: f_body(), color: .Some(c_text()) })
+            v.text("about_d1", "Native macOS IPTV player built in Blood.", body_st)
+            v.text("about_d2", "Stream Live TV, Movies, Series, and EPG guides", body_st)
+            v.text("about_d3", "with hardware AVFoundation playback.", body_st)
+        }
+
+        // Website link
+        let link_box_st = v.style(ui.Style {
+            hover_bg: .Some(c_link_hover())
+            radius: 6.0
+            pad: ui.Insets.xy(8.0, 3.0)
+        })
+        let link_txt_st = v.style(ui.Style { font: f_body(), color: .Some(c_link()) })
+        v.row("about_site", ui.Box { w: .Hug, align: .Center, style: link_box_st }) { mut v =>
+            v.on_click(.OpenExternalUrl(WEBSITE_URL.clone()))
+            v.text("about_site_lbl", WEBSITE_LABEL, link_txt_st)
+        }
+
+        // Maintainer credit
+        let inline_link_st = v.style(ui.Style {
+            hover_bg: .Some(c_link_hover())
+            radius: 5.0
+            pad: ui.Insets.xy(4.0, 2.0)
+        })
+        v.row("about_credit", ui.Box { w: .Hug, align: .Center, gap: 0.0 }) { mut v =>
+            let body_st = v.style(ui.Style { font: f_body(), color: .Some(c_text()) })
+            v.text("about_by", "Developed and maintained by", body_st)
+            v.row("about_author", ui.Box { w: .Hug, align: .Center, style: inline_link_st }) { mut v =>
+                v.on_click(.OpenExternalUrl(AUTHOR_URL.clone()))
+                v.text("about_author_lbl", AUTHOR_HANDLE, link_txt_st)
+            }
+        }
+
+        // Copyright notice
+        let copy_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
+        v.text("about_copy", "Copyright © 2026 iLyas Bakouch", copy_st)
+    }
+
+    let plain = ui.Mods {}
+    let cmd = ui.Mods { cmd: true }
+    v.key(.Escape, plain, .CloseAbout)
+    v.key(.Char { ch: 'w' }, cmd, .CloseAbout)
 }
 
 priv fn bind_keys(a: App, mut v: ui.View<Msg>) {
@@ -212,6 +298,9 @@ priv fn draw_sidebar(a: App, mut v: ui.View<Msg>) {
                 }
             }
         }
+
+        ui.kit.divider_oriented(mut v, "div_about", .Horizontal, .Dark)
+        ui.kit.button(mut v, "about_btn", "About BloodTV", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, .Dark, .OpenAbout)
     }
 }
 

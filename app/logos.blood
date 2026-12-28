@@ -59,3 +59,81 @@ pub fn demo_logo_rgba(seed_rgb: u32) -> Vec<u8> {
     }
     out
 }
+
+/// Renders the BloodTV crimson-on-obsidian macOS squircle app icon into an RGBA8 buffer
+/// (matching `scripts/make_icon`), used in the About dialog and headless previews.
+pub fn app_icon_rgba(size: u64) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(size * size * 4)
+    if size == 0 { return out }
+    let sf = size.to_f64()
+    let half = sf * 0.5
+    let r_box = sf * 0.402
+
+    let ax = -0.22
+    let ay = -0.34
+    let bx = -0.22
+    let by = 0.34
+    let cx = 0.42
+    let cy = 0.0
+
+    for y in 0..size {
+        let ny = (y.to_f64() + 0.5 - half) / half
+        for x in 0..size {
+            let nx = (x.to_f64() + 0.5 - half) / half
+            let sx = (nx * half).abs() / r_box
+            let sy = (ny * half).abs() / r_box
+            let d = (sx.pow(5.0) + sy.pow(5.0)).pow(0.2)
+            let aa = std.f64.clamp((1.0 - d) * (sf * 0.18), 0.0, 1.0)
+            if aa <= 0.0 {
+                out.push(0); out.push(0); out.push(0); out.push(0)
+                continue
+            }
+
+            let glow = std.f64.max(0.0, 1.0 - std.f64.hypot(nx - 0.05, ny + 0.05) * 1.05)
+            let vert = 1.0 - (ny + 1.0) * 0.5
+            let bg_r = 16.0 + 18.0 * vert + glow * 42.0
+            let bg_g = 15.0 + 10.0 * vert + glow * 8.0
+            let bg_b = 22.0 + 14.0 * vert + glow * 16.0
+
+            let rim = std.f64.clamp((d - 0.945) * 28.0, 0.0, 1.0) * (1.0 - std.f64.max(0.0, (d - 0.99) * 80.0))
+            bg_r += rim * 46.0
+            bg_g += rim * 24.0
+            bg_b += rim * 32.0
+
+            let rad = std.f64.hypot(nx + 0.06, ny)
+            let ang = std.f64.atan2(ny, nx + 0.06)
+            if ang.abs() < 0.72 {
+                let d1 = (rad - 0.52).abs()
+                if d1 < 0.032 {
+                    let k = std.f64.max(0.0, 1.0 - d1 / 0.032) * 0.55
+                    bg_r = bg_r * (1.0 - k) + 230.0 * k
+                    bg_g = bg_g * (1.0 - k) + 56.0 * k
+                    bg_b = bg_b * (1.0 - k) + 88.0 * k
+                }
+                let d2 = (rad - 0.68).abs()
+                if d2 < 0.032 {
+                    let k = std.f64.max(0.0, 1.0 - d2 / 0.032) * 0.55
+                    bg_r = bg_r * (1.0 - k) + 230.0 * k
+                    bg_g = bg_g * (1.0 - k) + 56.0 * k
+                    bg_b = bg_b * (1.0 - k) + 88.0 * k
+                }
+            }
+
+            let e1 = (nx - ax) * (by - ay) - (ny - ay) * (bx - ax)
+            let e2 = (nx - bx) * (cy - by) - (ny - by) * (cx - bx)
+            let e3 = (nx - cx) * (ay - cy) - (ny - cy) * (ax - cx)
+            if (e1 >= 0.0 && e2 >= 0.0 && e3 >= 0.0) || (e1 <= 0.0 && e2 <= 0.0 && e3 <= 0.0) {
+                let t = std.f64.clamp((nx + 0.25) / 0.70, 0.0, 1.0)
+                bg_r = 200.0 + 38.0 * t
+                bg_g = 28.0 + 28.0 * (1.0 - ny.abs())
+                bg_b = 62.0 + 26.0 * t
+            }
+
+            out.push(std.f64.clamp(bg_r, 0.0, 255.0).to_u8())
+            out.push(std.f64.clamp(bg_g, 0.0, 255.0).to_u8())
+            out.push(std.f64.clamp(bg_b, 0.0, 255.0).to_u8())
+            out.push(std.f64.clamp(aa * 255.0, 0.0, 255.0).to_u8())
+        }
+    }
+    out
+}
