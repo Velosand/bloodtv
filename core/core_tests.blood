@@ -302,6 +302,8 @@ test "XMLTV EPG parser handles timestamps, timezones, CDATA, gzip fallback, and 
 """
     let epg = parse_xmltv(std.bytes.of_str(xml_doc))
     assert epg.total_programs == 2
+    let roundtrip = Epg.from_programs(epg.all_programs().view_of())
+    assert roundtrip.total_programs == 2
 
     let .Some(mid) = parse_xmltv_time("20261227163000 +0000") else { assert false; return }
     let nn = epg.now_next("bbc.one", mid)

@@ -58,6 +58,8 @@ pub enum Effect {
     LoadFile(str, str)
     LoadXtream(str, bloodtv.core.XtreamConfig)
     LoadSeriesInfo(bloodtv.core.XtreamConfig, str)
+    LoadPlaylistCached(bloodtv.core.PlaylistSource)
+    DeletePlaylistCache(str)
     LoadEpg(str)
     SaveLibrary
 }
@@ -571,7 +573,7 @@ pub fn App.hear(mut a: App, move msg: Msg) {
             if idx < a.library.playlists.len() {
                 let p = a.library.playlists[idx].clone()
                 a.library.active_playlist = idx
-                queue_playlist_load(mut a, p)
+                a.pending.push(.LoadPlaylistCached(p))
                 a.pending.push(.SaveLibrary)
             }
         }
@@ -586,12 +588,14 @@ pub fn App.hear(mut a: App, move msg: Msg) {
         .RemovePlaylist(idx) => {
             if idx < a.library.playlists.len() {
                 let removed_name = a.library.playlists[idx].name.clone()
+                let removed_key = playlist_cache_key(a.library.playlists[idx])
                 if a.library.remove_playlist(idx) {
+                    a.pending.push(.DeletePlaylistCache(removed_key))
                     a.pending.push(.SaveLibrary)
                     if a.active_playlist_name == removed_name {
                         if !a.library.playlists.is_empty() {
                             let next_p = a.library.playlists[a.library.active_playlist].clone()
-                            queue_playlist_load(mut a, next_p)
+                            a.pending.push(.LoadPlaylistCached(next_p))
                         } else {
                             a.set_channels("Built-in Test Streams", bloodtv.core.sample_channels())
                         }
