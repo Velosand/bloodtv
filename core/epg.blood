@@ -102,6 +102,8 @@ priv fn parse_plain_xmltv(bytes: [u8]) -> Epg {
 
     let in_prog = false
     let cur_ch = ""
+    let last_raw = std.bytes.Bytes.new()
+    let cur_at: Option<u64> = .None // where `cur_ch` is in the index, once it has a programme
     let cur_start: i64 = 0
     let cur_stop: i64 = 0
     let cur_title = ""
@@ -125,22 +127,37 @@ priv fn parse_plain_xmltv(bytes: [u8]) -> Epg {
                 match token.kind {
                     .StartTag => {
                         if token.named(buf, "programme") {
-                            let ch = match token.attr(buf, "channel") { .Some(a) => a.value(buf), .None => "" }
-                            let st_s = match token.attr(buf, "start") { .Some(a) => a.value(buf), .None => "" }
-                            let sp_s = match token.attr(buf, "stop") { .Some(a) => a.value(buf), .None => "" }
-                            if !ch.is_empty() {
-                                match (parse_xmltv_time(st_s), parse_xmltv_time(sp_s)) {
-                                    (.Some(st), .Some(sp)) => {
-                                        in_prog = true
-                                        cur_ch = ascii_lower(ch.trim().clone())
-                                        cur_start = st
-                                        cur_stop = sp
-                                        cur_title = ""
-                                        cur_desc = ""
-                                        capture_kind = 0
-                                    }
-                                    _ => {}
+                            let ch: Option<xml.Attribute> = .None
+                            let st: Option<xml.Attribute> = .None
+                            let sp: Option<xml.Attribute> = .None
+                            let attrs = token.attrs(buf)
+                            while attrs.next(buf) is .Some(a) {
+                                if ch is .None && a.named(buf, "channel") {
+                                    ch = .Some(a)
+                                } else if st is .None && a.named(buf, "start") {
+                                    st = .Some(a)
+                                } else if sp is .None && a.named(buf, "stop") {
+                                    sp = .Some(a)
                                 }
+                            }
+                            match (ch, attr_time(st, buf), attr_time(sp, buf)) {
+                                (.Some(c), .Some(start), .Some(stop)) if !c.raw_value(buf).is_empty() => {
+                                    in_prog = true
+                                    // Guides list a channel's programmes together, so the id is usually the last one again
+                                    let raw = c.raw_value(buf)
+                                    if !std.bytes.eq(raw, last_raw.view_of()) {
+                                        last_raw.clear()
+                                        last_raw.push_bytes(raw)
+                                        cur_ch = ascii_lower(c.value(buf).trim().clone())
+                                        cur_at = .None
+                                    }
+                                    cur_start = start
+                                    cur_stop = stop
+                                    cur_title = ""
+                                    cur_desc = ""
+                                    capture_kind = 0
+                                }
+                                _ => {}
                             }
                         } else if in_prog && token.named(buf, "title") && cur_title.is_empty() {
                             capture_kind = 1
@@ -152,9 +169,9 @@ priv fn parse_plain_xmltv(bytes: [u8]) -> Epg {
                         if in_prog && capture_kind != 0 {
                             let txt = xml.decode(token.content(buf))
                             if capture_kind == 1 {
-                                cur_title.push(txt)
-                            } else if capture_kind == 2 {
-                                cur_desc.push(txt)
+                                append_text(mut cur_title, move txt)
+                            } else {
+                                append_text(mut cur_desc, move txt)
                             }
                         }
                     }
@@ -164,15 +181,18 @@ priv fn parse_plain_xmltv(bytes: [u8]) -> Epg {
                         } else if token.named(buf, "programme") && in_prog {
                             in_prog = false
                             capture_kind = 0
-                            let title = cur_title.trim().clone()
+                            let title = into_trimmed(std.mem.take(mut cur_title))
                             if !title.is_empty() && cur_stop > cur_start {
-                                epg.insert_program(Program {
+                                let at = cur_at ?? epg.by_channel.ensure(cur_ch.clone(), [])
+                                cur_at = .Some(at)
+                                epg.by_channel.push_at(at, Program {
                                     channel_id: cur_ch.clone()
                                     start: cur_start
                                     stop: cur_stop
                                     title: title
-                                    desc: cur_desc.trim().clone()
+                                    desc: into_trimmed(std.mem.take(mut cur_desc))
                                 })
+                                epg.total_programs += 1
                             }
                         }
                     }
@@ -182,6 +202,21 @@ priv fn parse_plain_xmltv(bytes: [u8]) -> Epg {
         }
     }
     epg
+}
+
+priv fn attr_time(a: Option<xml.Attribute>, buf: [u8]) -> Option<i64> {
+    let .Some(found) = a else { return .None }
+    if plain_utc_time(found.raw_value(buf)) is .Some(t) { return .Some(t) }
+    parse_xmltv_time(found.value(buf))
+}
+
+priv fn append_text(mut out: str, move more: str) {
+    if out.is_empty() { out = more } else { out.push(more) }
+}
+
+priv fn into_trimmed(move s: str) -> str {
+    let kept = std.text.trim_view(s).len()
+    if kept == s.len() { s } else { s.trim().clone() }
 }
 
 priv fn Epg.insert_program(mut epg: Epg, move prog: Program) {
@@ -305,8 +340,7 @@ pub fn parse_xmltv_time(raw: str) -> Option<i64> {
 }
 
 /// The usual `YYYYMMDDHHMMSS[ +HHMM]` in plain digits. Anything else is left to the general parser.
-priv fn plain_utc_time(s: str) -> Option<i64> {
-    let b: [u8] = s
+priv fn plain_utc_time(b: [u8]) -> Option<i64> {
     if b.len() != 14 && b.len() != 20 { return .None }
     let (.Some(ymd), .Some(hms)) = (plain_digits(b, 0, 8), plain_digits(b, 8, 14)) else { return .None }
     let (m, d) = (ymd / 100 % 100, ymd % 100)
