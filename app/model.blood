@@ -42,6 +42,18 @@ pub struct Watching {
 }
 
 @derive(Eq, Show)
+pub enum UpdateStage {
+    Idle
+    Checking
+    UpToDate
+    Available(bloodtv.core.UpdateInfo)
+    Installing(bloodtv.core.UpdateInfo)
+    /// The new version is on disk; it takes over at the next launch.
+    Ready(str)
+    Failed(str)
+}
+
+@derive(Eq, Show)
 pub enum Effect {
     PlayChannel(bloodtv.core.Channel, u64)
     StopPlayback
@@ -66,6 +78,10 @@ pub enum Effect {
     StopLanSync
     ExportBackupPanel
     ImportBackupPanel
+    CheckUpdate
+    InstallUpdate(bloodtv.core.UpdateInfo)
+    OpenReleasePage
+    Relaunch
 }
 
 @derive(Eq, Show)
@@ -118,6 +134,13 @@ pub enum Msg {
     CloseSyncDialog
     ExportBackup
     ImportBackup
+    OpenUpdateDialog
+    CloseUpdateDialog
+    CheckUpdate
+    InstallUpdate
+    OpenReleasePage
+    RelaunchApp
+    ToggleAutoUpdateCheck
     DismissNotice
 }
 
@@ -157,6 +180,11 @@ pub struct App {
     pub sync_url: str = ""
     pub sync_code: str = ""
     pub sync_qr: Option<ui.ImageId> = .None
+    /// Version of the running app bundle; empty for a development binary, which can't update itself.
+    pub app_version: str = ""
+    pub update_dialog_open: bool = false
+    pub update_stage: UpdateStage = .Idle
+    pub relaunching: bool = false
     pub loading_playlist: bool = false
     pub notice: str = ""
     pub pending: Vec<Effect> = []
@@ -258,6 +286,32 @@ pub fn App.epg_window_for(a: App, ch: bloodtv.core.Channel, start_unix: i64, end
 
 pub fn App.tell(mut a: App, msg: str) {
     a.notice = msg.clone()
+}
+
+/// Starts a check unless one is running or an update is already on its way.
+pub fn App.start_update_check(mut a: App) {
+    if a.app_version.is_empty() { return }
+    match a.update_stage {
+        .Checking => return
+        .Installing(_) => return
+        .Ready(_) => return
+        _ => {}
+    }
+    a.update_stage = .Checking
+    a.pending.push(.CheckUpdate)
+}
+
+/// Applies a result from the update worker. A check that fails in the background stays quiet.
+pub fn App.set_update_stage(mut a: App, move stage: UpdateStage) {
+    let quiet = !a.update_dialog_open && a.update_stage is .Checking && stage is .Failed(_)
+    a.update_stage = if quiet { .Idle } else { move stage }
+    if !a.update_dialog_open {
+        match a.update_stage {
+            .Ready(v) => a.tell("BloodTV ${v} is installed. Relaunch to use it.")
+            .Failed(why) => a.tell(why.clone())
+            _ => {}
+        }
+    }
 }
 
 priv fn queue_playlist_load(mut a: App, p: bloodtv.core.PlaylistSource) {
@@ -498,6 +552,7 @@ pub fn App.hear(mut a: App, move msg: Msg) {
             a.url_dialog_open = true
             a.epg_dialog_open = false
             a.sync_dialog_open = false
+            a.update_dialog_open = false
             a.url_input = ""
             a.name_input = ""
             a.xtream_user = ""
@@ -563,6 +618,7 @@ pub fn App.hear(mut a: App, move msg: Msg) {
             a.epg_dialog_open = true
             a.url_dialog_open = false
             a.sync_dialog_open = false
+            a.update_dialog_open = false
             a.epg_input = a.library.epg_url.clone()
         }
         .CloseEpgDialog => {
@@ -687,6 +743,7 @@ pub fn App.hear(mut a: App, move msg: Msg) {
             a.sync_dialog_open = true
             a.url_dialog_open = false
             a.epg_dialog_open = false
+            a.update_dialog_open = false
             a.pending.push(.StartLanSync)
         }
         .CloseSyncDialog => {
@@ -701,6 +758,36 @@ pub fn App.hear(mut a: App, move msg: Msg) {
         }
         .ImportBackup => {
             a.pending.push(.ImportBackupPanel)
+        }
+        .OpenUpdateDialog => {
+            if a.sync_dialog_open { a.hear(.CloseSyncDialog) }
+            a.url_dialog_open = false
+            a.epg_dialog_open = false
+            a.update_dialog_open = true
+            if !(a.update_stage is .Available(_)) { a.start_update_check() }
+        }
+        .CloseUpdateDialog => {
+            a.update_dialog_open = false
+        }
+        .CheckUpdate => {
+            a.start_update_check()
+        }
+        .InstallUpdate => {
+            if a.update_stage is .Available(found) {
+                let info = found.clone()
+                a.update_stage = .Installing(info.clone())
+                a.pending.push(.InstallUpdate(info))
+            }
+        }
+        .OpenReleasePage => {
+            a.pending.push(.OpenReleasePage)
+        }
+        .RelaunchApp => {
+            if a.update_stage is .Ready(_) { a.pending.push(.Relaunch) }
+        }
+        .ToggleAutoUpdateCheck => {
+            a.library.auto_update_check = !a.library.auto_update_check
+            a.pending.push(.SaveLibrary)
         }
         .DismissNotice => {
             a.notice = ""

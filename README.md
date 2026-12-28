@@ -57,7 +57,7 @@ Most desktop IPTV apps either wrap a browser in Electron (150–300 MB, sluggish
 - **Single-connection friendly channel zapping:** Switching channels bumps an atomic generation counter that cancels the previous upstream `NSURLSession` stream immediately, preventing HTTP 403/509 kicks on single-connection IPTV accounts.
 - **Real-world M3U / M3U8 support:** Handles `#EXTINF` attributes (`tvg-id`, `tvg-name`, `tvg-logo`, `group-title`, including commas inside quoted values), `#EXTGRP`, `#EXTVLCOPT:http-user-agent` / `http-referrer`, and Kodi-style `url|User-Agent=...&Referer=...` pipe options — from both local files (native `NSOpenPanel`) and remote URLs.
 - **Instant fuzzy search & keyboard control:** Built-in fuzzy ranking (`pkg/fuzzy`), group filters, persistent favorites and recents, and full keyboard navigation.
-- **Private by default:** Ephemeral `NSURLSession` (no cookies, no disk cache), localhost relay protected by a per-launch 128-bit random secret path token, and zero telemetry.
+- **Private by default:** Ephemeral `NSURLSession` (no cookies, no disk cache), localhost relay protected by a per-launch 128-bit random secret path token, and zero telemetry. The macOS app asks GitHub for the latest release at launch; turn that off in the update dialog (`Cmd+U`).
 
 ---
 
@@ -93,6 +93,8 @@ Switch between M3U/M3U8 URLs and Xtream Codes API login (auto-loading Live TV, M
 1. **[Download the latest `.dmg` from GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest)** (2.4 MB DMG / 1.9 MB ZIP).
 2. Open the disk image and drag **BloodTV.app** into **Applications**.
 3. Launch **BloodTV** directly — releases are Developer ID signed and Apple-notarized, so no Gatekeeper workaround is required.
+
+Later versions install from inside the app: choose **Check for Updates** in the sidebar (`Cmd+U`). BloodTV verifies the download's checksum, Developer ID signature, and notarization before replacing itself.
 
 ### Android TV (64-bit `arm64-v8a`, Android 9+ / API 28+)
 
@@ -175,6 +177,7 @@ To regenerate headless Metal GPU screenshots of the UI without opening a window:
 | `Cmd+L` | Open Add Source dialog (M3U / M3U8 & Xtream Codes) |
 | `Cmd+E` | Load XMLTV EPG guide (`.xml` or `.xml.gz`) |
 | `Cmd+R` | Refresh active playlist & EPG |
+| `Cmd+U` | Check for updates and install them (macOS) |
 | `Cmd+F` | Toggle native fullscreen |
 | `G` | Toggle 2D TV Guide Timeline (browsing) or Quick Channel Zap mini-guide (watching) |
 | `A` / `C` | Cycle audio tracks / cycle subtitles & closed captions |
@@ -202,7 +205,7 @@ BloodTV is organized into 8 cleanly separated Blood packages plus the Android TV
 | [`relay/`](relay/) | Localhost-only secret-token HTTP server serving live segmented `.m3u8`/`.ts` and proxied HLS playlists |
 | [`player/`](player/) | Native macOS `AVFoundation` (`AVPlayer`, `AVPlayerItem`, display sleep prevention) |
 | [`window/`](window/) | AppKit bridge: `AVPlayerLayer` video plane under `UiMetalView`, `NSOpenPanel`, fullscreen toggle |
-| [`app/`](app/) | Application state (`model.blood`), Metal GPU views (`view.blood`), main event loop & headless `look` (`run.blood`) |
+| [`app/`](app/) | Application state (`model.blood`), Metal GPU views (`view.blood`), macOS self-update (`update.blood`), main event loop & headless `look` (`run.blood`) |
 | [`program/`](program/) | Thin CLI & app entry point (`main.blood`) |
 
 ---
@@ -244,7 +247,8 @@ BloodTV is actively moving toward a rock-solid **`v1.0.0`** for both **macOS (Ap
 - [ ] **Apple Developer ID signing & notarization** (removes the `xattr -cr` Gatekeeper step on macOS)
 - [ ] **Dedicated Android release keystore** for seamless in-place APK upgrades
 - [ ] **GitHub Actions CI/CD** running `blood check`, `blood test`, `./scripts/coverage` (≥90% gate), and `./scripts/build_android` on every PR and tag
-- [ ] **In-app update notifications** via GitHub Releases
+- [x] **In-app updates on macOS** via GitHub Releases
+- [ ] **In-app updates on Android TV** (needs the dedicated release keystore)
 
 ### How to Collaborate
 

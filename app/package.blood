@@ -1,7 +1,7 @@
 /// BloodTV application state, GPU UI views, and main event loop.
 Package {
     name: "bloodtv"
-    caps: [.Clock, .Env, .Fs, .Net, .Random, .Scheduler, .Stdio]
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     test_caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
     deps: [
         Dep { name: "bloodtv.core" }
