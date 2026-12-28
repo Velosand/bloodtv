@@ -174,8 +174,8 @@ pub struct TsSegmenter {
     pub video_codec: u8 = STREAM_TYPE_H264
     pub pat_packet: Vec<u8> = []
     pub pmt_packet: Vec<u8> = []
-    priv leftover: Vec<u8> = []
-    priv current: Vec<u8> = []
+    priv leftover: std.bytes.Bytes = std.bytes.Bytes.new()
+    priv current: std.bytes.Bytes = std.bytes.Bytes.new()
     priv seg_start_pts: Option<u64> = .None
     priv last_pts: Option<u64> = .None
     pub segments: Vec<TsSegment> = []
@@ -189,33 +189,32 @@ pub fn TsSegmenter.new(target_secs: f64, window_size: u64) -> TsSegmenter {
 /// Returns the number of newly completed HLS segments.
 pub fn TsSegmenter.push(mut s: TsSegmenter, chunk: [u8]) -> u64 {
     let made: u64 = 0
-    for b in chunk { s.leftover.push(b) }
+    // Taken out of `s` so its packets can be read in place while `s` changes
+    let input = std.mem.take(mut s.leftover)
+    input.push_bytes(chunk)
+    let bytes = input.view_of()
 
     let pos: u64 = 0
-    let total = s.leftover.len()
+    let total = bytes.len()
 
     while pos + TS_PACKET_SIZE <= total {
         // Resync if needed
-        if s.leftover[pos] != TS_SYNC_BYTE {
+        if bytes[pos] != TS_SYNC_BYTE {
             pos += 1
             continue
         }
         // If we have another packet ahead, verify sync stride
-        if pos + TS_PACKET_SIZE < total && s.leftover[pos + TS_PACKET_SIZE] != TS_SYNC_BYTE {
+        if pos + TS_PACKET_SIZE < total && bytes[pos + TS_PACKET_SIZE] != TS_SYNC_BYTE {
             pos += 1
             continue
         }
 
-        let pkt = s.leftover.view_of()[pos..(pos + TS_PACKET_SIZE)]
-        if s.process_packet(pkt) { made += 1 }
+        if s.process_packet(bytes[pos..(pos + TS_PACKET_SIZE)]) { made += 1 }
         pos += TS_PACKET_SIZE
     }
 
-    if pos > 0 {
-        let rest: Vec<u8> = []
-        for i in pos..total { rest.push(s.leftover[i]) }
-        s.leftover = rest
-    }
+    input.consume(pos)
+    s.leftover = input
     made
 }
 
@@ -274,14 +273,14 @@ priv fn TsSegmenter.process_packet(mut s: TsSegmenter, pkt: [u8]) -> bool {
     // Start new segment with PAT + PMT so AVPlayer can decode every segment independently
     if s.current.is_empty() {
         if !s.pat_packet.is_empty() && info.pid != PAT_PID {
-            append_bytes(mut s.current, s.pat_packet.view_of())
+            s.current.push_bytes(s.pat_packet.view_of())
         }
         if !s.pmt_packet.is_empty() && !(s.pmt_pid is .Some(pmt) && info.pid == pmt) {
-            append_bytes(mut s.current, s.pmt_packet.view_of())
+            s.current.push_bytes(s.pmt_packet.view_of())
         }
     }
 
-    append_bytes(mut s.current, pkt)
+    s.current.push_bytes(pkt)
     cut
 }
 
@@ -293,7 +292,7 @@ priv fn TsSegmenter.current_duration(s: TsSegmenter) -> f64 {
 }
 
 priv fn TsSegmenter.commit_segment(mut s: TsSegmenter, dur: f64) {
-    let data = std.mem.take(mut s.current)
+    let data = std.bytes.Bytes.into_vec(std.mem.take(mut s.current))
     let seq = s.next_seq
     s.next_seq += 1
     s.segments.push(TsSegment { seq, duration: dur, data })
@@ -354,11 +353,7 @@ priv fn format_duration(secs: f64) -> str {
 }
 
 priv fn slice_to_vec(xs: [u8]) -> Vec<u8> {
-    let out: Vec<u8> = []
-    for b in xs { out.push(b) }
-    out
-}
-
-priv fn append_bytes(mut dst: Vec<u8>, src: [u8]) {
-    for b in src { dst.push(b) }
+    let out = std.bytes.Bytes.with_capacity(xs.len())
+    out.push_bytes(xs)
+    std.bytes.Bytes.into_vec(move out)
 }

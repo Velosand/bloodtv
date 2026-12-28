@@ -22,6 +22,8 @@ pub struct Epg {
     pub total_programs: u64 = 0
 }
 
+priv const SCAN_CHUNK: u64 = 262_144
+
 pub fn Epg.empty() -> Epg { Epg {} }
 
 /// Reconstructs an `Epg` index from a flat slice of programmes (e.g., loaded from SQLite cache).
@@ -62,9 +64,9 @@ pub fn Epg.each_schedule(epg: Epg, visit: |str, [Program]| -> ()) {
 /// Decompresses gzip-encoded bytes (magic `0x1F 0x8B`), or returns `raw` unchanged if plain XML.
 pub fn gunzip_if_needed(raw: [u8]) -> Vec<u8> {
     if raw.len() < 2 || raw[0] != 0x1F || raw[1] != 0x8B {
-        let out: Vec<u8> = []
-        for b in raw { out.push(b) }
-        return out
+        let out = std.bytes.Bytes.with_capacity(raw.len())
+        out.push_bytes(raw)
+        return std.bytes.Bytes.into_vec(move out)
     }
     let dec = std.compress.gzip.Decoder.with_options(std.compress.gzip.Options { max_out: 67_108_864 })
     let out: Vec<u8> = []
@@ -84,13 +86,19 @@ pub fn gunzip_if_needed(raw: [u8]) -> Vec<u8> {
 
 /// Parses an XMLTV EPG document (plain UTF-8 XML or `.xml.gz`) into a channel-indexed schedule.
 pub fn parse_xmltv(raw_bytes: [u8]) -> Epg {
-    let bytes = gunzip_if_needed(raw_bytes)
+    if raw_bytes.len() >= 2 && raw_bytes[0] == 0x1F && raw_bytes[1] == 0x8B {
+        return parse_plain_xmltv(gunzip_if_needed(raw_bytes).view_of())
+    }
+    parse_plain_xmltv(raw_bytes)
+}
+
+priv fn parse_plain_xmltv(bytes: [u8]) -> Epg {
     let epg = Epg {}
     if bytes.is_empty() { return epg }
 
+    // Fed a piece at a time so the scanner's own copy stays small enough for the CPU cache
     let scanner = xml.Scanner.new()
-    scanner.push(bytes.view_of())
-    scanner.finish()
+    let fed: u64 = 0
 
     let in_prog = false
     let cur_ch = ""
@@ -106,7 +114,12 @@ pub fn parse_xmltv(raw_bytes: [u8]) -> Epg {
             .Err(_) => break
         }
         match step {
-            .Eof | .NeedMore => break
+            .Eof => break
+            .NeedMore => {
+                let end = std.num.min(fed + SCAN_CHUNK, bytes.len())
+                if end > fed { scanner.push(bytes[fed..end]) } else { scanner.finish() }
+                fed = end
+            }
             .Token { token } => {
                 let buf = scanner.buffer()
                 match token.kind {
@@ -251,8 +264,9 @@ pub fn format_hhmm(unix_secs: i64) -> str {
 
 /// Parses an XMLTV timestamp (`YYYYMMDDHHMMSS [+/-HHMM]`) into Unix epoch seconds.
 pub fn parse_xmltv_time(raw: str) -> Option<i64> {
-    let s = raw.trim()
+    let s = std.text.trim_view(raw)
     if s.len() < 14 { return .None }
+    if plain_utc_time(s) is .Some(t) { return .Some(t) }
     let year: Option<i64> = try std.num.parse_i64(s[0..4].clone())
     let month: Option<i64> = try std.num.parse_i64(s[4..6].clone())
     let day: Option<i64> = try std.num.parse_i64(s[6..8].clone())
@@ -288,6 +302,31 @@ pub fn parse_xmltv_time(raw: str) -> Option<i64> {
         }
     }
     .Some(utc - tz_secs)
+}
+
+/// The usual `YYYYMMDDHHMMSS[ +HHMM]` in plain digits. Anything else is left to the general parser.
+priv fn plain_utc_time(s: str) -> Option<i64> {
+    let b: [u8] = s
+    if b.len() != 14 && b.len() != 20 { return .None }
+    let (.Some(ymd), .Some(hms)) = (plain_digits(b, 0, 8), plain_digits(b, 8, 14)) else { return .None }
+    let (m, d) = (ymd / 100 % 100, ymd % 100)
+    let (h, mi, se) = (hms / 10_000, hms / 100 % 100, hms % 100)
+    if m < 1 || m > 12 || d < 1 || d > 31 || h > 23 || mi > 59 || se > 60 { return .None }
+    let utc = days_from_civil(ymd / 10_000, m, d) * 86_400 + h * 3600 + mi * 60 + se
+    if b.len() == 14 { return .Some(utc) }
+    if b[14] != ' ' || (b[15] != '+' && b[15] != '-') { return .None }
+    let .Some(zone) = plain_digits(b, 16, 20) else { return .None }
+    let offset = zone / 100 * 3600 + zone % 100 * 60
+    .Some(if b[15] == '+' { utc - offset } else { utc + offset })
+}
+
+priv fn plain_digits(b: [u8], from: u64, to: u64) -> Option<i64> {
+    let n: i64 = 0
+    for i in from..to {
+        if b[i] < '0' || b[i] > '9' { return .None }
+        n = n * 10 + (b[i] - '0').to_i64()
+    }
+    .Some(n)
 }
 
 /// Howard Hinnant's exact civil-to-days algorithm (days since 1970-01-01).
