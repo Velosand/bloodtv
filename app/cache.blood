@@ -1,14 +1,15 @@
 /// Pure-Blood SQLite channel & EPG cache (`bsqlite`, zero external dylibs).
 ///
 /// The app always loads a whole playlist or guide, so neither is stored a row at a time: channels are
-/// packed `CHANNELS_PER_BLOCK` to a row, and programmes one guide channel to a row. That replaces about
-/// 95,000 inserts for a large provider with a few hundred, and still lets a page of channels or one
-/// channel's schedule be read without unpacking the rest.
+/// packed `CHANNELS_PER_BLOCK` to a row, and guide channels are spread over `GUIDE_BUCKETS` rows. That
+/// replaces about 95,000 inserts for a large provider with about 50, and still lets a page of channels
+/// or one channel's schedule be read without unpacking the rest.
 namespace bloodtv
 
 pub const CACHE_STALE_SECS: i64 = 21_600 // 6 hours
 
 priv const CHANNELS_PER_BLOCK: u64 = 1000
+priv const GUIDE_BUCKETS: u64 = 32
 
 @derive(Eq, Show)
 pub struct CachedPlaylist {
@@ -40,7 +41,7 @@ pub fn save_playlist_cache(
 ) -> bool needs { std.sys.Fs } {
     let .Some(db) = open_cache(db_path) else { return false }
     defer db.close()
-    if (try db.exec("BEGIN")) is .Err(_) { return false }
+    if !begin_save(mut db) { return false }
     let ok = write_channel_blocks(mut db, key, channels)
         && set_meta(mut db, "pl_title:${key}", title)
         && set_meta(mut db, "pl_epg:${key}", epg_url)
@@ -142,7 +143,7 @@ pub fn save_epg_cache(
 ) -> bool needs { std.sys.Fs } {
     let .Some(db) = open_cache(db_path) else { return false }
     defer db.close()
-    if (try db.exec("BEGIN")) is .Err(_) { return false }
+    if !begin_save(mut db) { return false }
     let ok = write_schedules(mut db, epg_key, epg, min_stop_unix)
         && set_meta(mut db, "epg_updated:${epg_key}", "${updated_unix}")
     end_transaction(mut db, ok)
@@ -161,16 +162,18 @@ pub fn load_epg_cache(
 
     let params: Vec<bsqlite.OwnedVal> = [text_val(epg_key)]
     let .Ok(rs) = (try db.query_params(
-        "SELECT channel_id, programs FROM epg_schedules WHERE epg_key = ? ORDER BY channel_id ASC",
+        "SELECT schedules FROM guide_buckets WHERE epg_key = ? ORDER BY bucket ASC",
         params.view_of(),
     )) else { return .None }
 
     let epg = bloodtv.core.Epg.empty()
     for row in rs.rows {
-        if row.vals.len() < 2 { continue }
-        let channel_id = val_to_str(row.vals[0])
-        let list = unpack_programs(channel_id, val_bytes(row.vals[1]), min_stop_unix)
-        epg.add_schedule(channel_id, move list)
+        if row.vals.is_empty() { continue }
+        let raw = val_bytes(row.vals[0])
+        let r = Unpacker {}
+        while r.next_schedule(raw) is .Some((id, from, to)) {
+            epg.add_schedule(id, unpack_programs(id, raw[from..to], min_stop_unix))
+        }
     }
     if epg.total_programs == 0 { return .None }
     let upd_s = get_meta(mut db, "epg_updated:${epg_key}") ?? "0"
@@ -192,48 +195,58 @@ pub fn query_epg_window_cache(
     defer db.close()
 
     let id = bloodtv.core.ascii_lower(channel_id.trim().clone())
-    let params: Vec<bsqlite.OwnedVal> = [text_val(epg_key), text_val(id)]
+    let params: Vec<bsqlite.OwnedVal> = [text_val(epg_key), bsqlite.OwnedVal.Int(bucket_of(id).to_i64())]
     let .Ok(rs) = (try db.query_params(
-        "SELECT programs FROM epg_schedules WHERE epg_key = ? AND channel_id = ?",
+        "SELECT schedules FROM guide_buckets WHERE epg_key = ? AND bucket = ?",
         params.view_of(),
     )) else { return out }
 
     for row in rs.rows {
         if row.vals.is_empty() { continue }
-        for p in move unpack_programs(id, val_bytes(row.vals[0]), window_start) {
-            if p.start < window_end { out.push(move p) }
+        let raw = val_bytes(row.vals[0])
+        let r = Unpacker {}
+        while r.next_schedule(raw) is .Some((found, from, to)) {
+            if found != id { continue }
+            for p in move unpack_programs(id, raw[from..to], window_start) {
+                if p.start < window_end { out.push(move p) }
+            }
         }
     }
     out
 }
 
-/// Opens the cache for reading and writing with its tables in place.
+/// Opens the cache for reading and writing, after moving over any rows an older version left.
 priv fn open_cache(db_path: str) -> Option<bsqlite.Database> needs { std.sys.Fs } {
     let .Ok(db) = (try bsqlite.Database.open_rw(db_path)) else { return .None }
-    if !init_cache_schema(mut db) {
+    // Everything here can be fetched again. NORMAL can lose the last save in a power cut, not the file.
+    let _ = try db.exec("PRAGMA synchronous = NORMAL")
+    if (has_table(mut db, "channels") || has_table(mut db, "epg_programs")) && !pack_old_rows(mut db) {
         db.close()
         return .None
     }
     .Some(move db)
 }
 
-priv fn init_cache_schema(mut db: bsqlite.Database) -> bool needs { std.sys.Fs } {
-    let has_rows = has_table(mut db, "channels") || has_table(mut db, "epg_programs")
-    if !has_rows && has_table(mut db, "epg_schedules") { return true }
+/// Starts a transaction with the cache's tables in place. Close it with `end_transaction`.
+priv fn begin_save(mut db: bsqlite.Database) -> bool needs { std.sys.Fs } {
     if (try db.exec("BEGIN")) is .Err(_) { return false }
     let stmts: Vec<str> = [
         "CREATE TABLE IF NOT EXISTS cache_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"
         "CREATE TABLE IF NOT EXISTS channel_blocks (playlist_key TEXT NOT NULL, ord INTEGER NOT NULL, channels BLOB NOT NULL, PRIMARY KEY (playlist_key, ord))"
-        "CREATE TABLE IF NOT EXISTS epg_schedules (epg_key TEXT NOT NULL, channel_id TEXT NOT NULL, programs BLOB NOT NULL, PRIMARY KEY (epg_key, channel_id))"
+        "CREATE TABLE IF NOT EXISTS guide_buckets (epg_key TEXT NOT NULL, bucket INTEGER NOT NULL, schedules BLOB NOT NULL, PRIMARY KEY (epg_key, bucket))"
     ]
-    let ok = true
     for s in stmts {
-        if ok && (try db.exec(s)) is .Err(_) { ok = false }
+        if (try db.exec(s)) is .Err(_) { return end_transaction(mut db, false) }
     }
-    ok = ok && pack_old_channels(mut db) && pack_old_programs(mut db)
+    true
+}
+
+priv fn pack_old_rows(mut db: bsqlite.Database) -> bool needs { std.sys.Fs } {
+    if !begin_save(mut db) { return false }
+    let ok = pack_old_channels(mut db) && pack_old_programs(mut db)
     if !end_transaction(mut db, ok) { return false }
     // Only gives back the disk space the rows used; the cache is complete without it.
-    if has_rows { let _ = try db.exec("VACUUM") }
+    let _ = try db.exec("VACUUM")
     true
 }
 
@@ -309,19 +322,29 @@ priv fn write_channel_blocks(mut db: bsqlite.Database, key: str, channels: [bloo
 /// Replaces a guide's schedules, dropping programmes that ended by `min_stop_unix`. Must run inside a transaction.
 priv fn write_schedules(mut db: bsqlite.Database, epg_key: str, epg: bloodtv.core.Epg, min_stop_unix: i64) -> bool needs { std.sys.Fs } {
     let del_p: Vec<bsqlite.OwnedVal> = [text_val(epg_key)]
-    if (try db.exec_params("DELETE FROM epg_schedules WHERE epg_key = ?", del_p.view_of())) is .Err(_) { return false }
-    let ok = true
+    if (try db.exec_params("DELETE FROM guide_buckets WHERE epg_key = ?", del_p.view_of())) is .Err(_) { return false }
+    let buckets: Vec<std.bytes.Bytes> = []
+    for _ in 0..GUIDE_BUCKETS { buckets.push(std.bytes.Bytes.new()) }
     epg.each_schedule({ channel_id, programs =>
-        if ok {
-            let packed = pack_programs(programs, min_stop_unix)
-            if !packed.is_empty() {
-                let params: Vec<bsqlite.OwnedVal> = [text_val(epg_key), text_val(channel_id), bsqlite.OwnedVal.Blob(packed)]
-                ok = (try db.exec_params("INSERT INTO epg_schedules (epg_key, channel_id, programs) VALUES (?, ?, ?)", params.view_of())) is .Ok(_)
-            }
+        let packed = pack_programs(programs, min_stop_unix)
+        if !packed.is_empty() {
+            let b = bucket_of(channel_id)
+            pack_text(mut buckets[b], channel_id)
+            buckets[b].push_u32_le(packed.len().to_u32())
+            buckets[b].push_bytes(packed.view_of())
         }
     })
-    ok
+    for i in 0..GUIDE_BUCKETS {
+        if buckets[i].is_empty() { continue }
+        let packed = std.bytes.Bytes.into_vec(std.mem.take(mut buckets[i]))
+        let params: Vec<bsqlite.OwnedVal> = [text_val(epg_key), bsqlite.OwnedVal.Int(i.to_i64()), bsqlite.OwnedVal.Blob(packed)]
+        if (try db.exec_params("INSERT INTO guide_buckets (epg_key, bucket, schedules) VALUES (?, ?, ?)", params.view_of())) is .Err(_) { return false }
+    }
+    true
 }
+
+/// The row a guide channel is stored in. Changing this makes saved guides unreadable by channel.
+priv fn bucket_of(channel_id: str) -> u64 { std.hash.fnv1a(channel_id) % GUIDE_BUCKETS }
 
 /// Visits a playlist's channels in order, one block at a time, until `visit` returns false.
 priv fn each_channel(mut db: bsqlite.Database, key: str, visit: |move bloodtv.core.Channel| -> bool) needs { std.sys.Fs } {
@@ -441,6 +464,16 @@ priv fn Unpacker.take(mut r: Unpacker, raw: [u8], n: u64) -> Option<u64> {
     let at = r.pos
     r.pos += n
     .Some(at)
+}
+
+/// The next guide channel in a bucket, and where its packed programmes start and end.
+priv fn Unpacker.next_schedule(mut r: Unpacker, raw: [u8]) -> Option<(str, u64, u64)> {
+    if r.pos >= raw.len() { return .None }
+    let id = r.text(raw)
+    let .Some(at) = r.take(raw, 4) else { return .None }
+    let n = std.bytes.load_u32_le(raw, at).to_u64()
+    let .Some(from) = r.take(raw, n) else { return .None }
+    .Some((id, from, from + n))
 }
 
 priv fn Unpacker.byte(mut r: Unpacker, raw: [u8]) -> u8 {
