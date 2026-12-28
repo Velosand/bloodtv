@@ -1,0 +1,105 @@
+name: Setup Blood
+description: Install the pinned Blood toolchain from workspace.blood (SHA-256 verified) with caching.
+
+inputs:
+  version:
+    description: Override Blood toolchain version (defaults to toolchain in workspace.blood)
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Resolve Blood toolchain version
+      id: toolchain
+      shell: bash
+      env:
+        INPUT_VERSION: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        if [[ -n "$INPUT_VERSION" ]]; then
+          ver="$INPUT_VERSION"
+        else
+          ver="$(sed -n 's/^[[:space:]]*toolchain:[[:space:]]*"\([^"]*\)".*/\1/p' workspace.blood | head -n 1)"
+        fi
+        if [[ -z "$ver" ]]; then
+          echo "::error::Could not determine Blood toolchain version from workspace.blood"
+          exit 1
+        fi
+        echo "version=$ver" >> "$GITHUB_OUTPUT"
+        echo "Resolved Blood toolchain: v$ver"
+
+    - name: Cache Blood toolchain
+      id: blood-cache
+      uses: actions/cache@v4
+      with:
+        path: ~/.blood
+        key: blood-toolchain-${{ runner.os }}-${{ runner.arch }}-v${{ steps.toolchain.outputs.version }}
+
+    - name: Install Blood toolchain
+      if: steps.blood-cache.outputs.cache-hit != 'true'
+      shell: bash
+      env:
+        BLOOD_VERSION: ${{ steps.toolchain.outputs.version }}
+      run: |
+        set -euo pipefail
+        platform="$(uname -sm)"
+        case "$platform" in
+          "Darwin arm64") host="macos-arm64" ;;
+          "Linux x86_64") host="linux-x86_64" ;;
+          "Linux aarch64") host="linux-arm64" ;;
+          *)
+            echo "::error::Unsupported runner platform for Blood: $platform"
+            exit 1
+            ;;
+        esac
+
+        archive="blood-${BLOOD_VERSION}-${host}.tar.gz"
+        base="https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}"
+
+        tmp="$(mktemp -d)"
+        trap 'rm -rf "$tmp"' EXIT
+
+        echo "Downloading $archive..."
+        curl -fsSL --retry 3 --retry-delay 2 "$base/$archive" -o "$tmp/$archive"
+        curl -fsSL --retry 3 --retry-delay 2 "$base/SHA256SUMS.txt" -o "$tmp/SHA256SUMS.txt"
+
+        (
+          cd "$tmp"
+          grep "  ${archive}\$" SHA256SUMS.txt > archive.sha256
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum -c archive.sha256
+          else
+            shasum -a 256 -c archive.sha256
+          fi
+        )
+
+        dest="$HOME/.blood/toolchains/v${BLOOD_VERSION}"
+        rm -rf "$HOME/.blood"
+        mkdir -p "$dest" "$HOME/.blood/bin"
+        tar -xzf "$tmp/$archive" -C "$dest"
+
+        if [[ ! -x "$dest/blood" || ! -s "$dest/std-store/sysroot.k2" ]]; then
+          echo "::error::Expected blood binary and std-store/sysroot.k2 in archive"
+          exit 1
+        fi
+
+        ln -s "toolchains/v${BLOOD_VERSION}" "$HOME/.blood/default"
+        ln -s "../default/blood" "$HOME/.blood/bin/blood"
+        if [[ -x "$dest/blood-dev" ]]; then
+          ln -s "../default/blood-dev" "$HOME/.blood/bin/blood-dev"
+        fi
+
+    - name: Add Blood to PATH
+      shell: bash
+      run: |
+        echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+        "$HOME/.blood/bin/blood" --version
+
+    - name: Cache Blood build & package cache
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/blood
+        key: blood-cache-${{ runner.os }}-${{ runner.arch }}-v${{ steps.toolchain.outputs.version }}-${{ hashFiles('package.lock') }}
+        restore-keys: |
+          blood-cache-${{ runner.os }}-${{ runner.arch }}-v${{ steps.toolchain.outputs.version }}-

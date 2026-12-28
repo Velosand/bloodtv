@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  macos:
+    name: macOS (Check, Test, Coverage & Bundle)
+    runs-on: macos-15
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Blood
+        uses: ./.github/actions/setup-blood
+
+      - name: Check workspace
+        run: blood check
+
+      - name: Run tests & LLVM PGO coverage gate (>= 90%)
+        run: ./scripts/coverage
+
+      - name: Build & verify macOS app bundle
+        run: ./scripts/bundle
+
+      - name: Verify zero external dylibs
+        run: |
+          set -euo pipefail
+          bin="build/BloodTV.app/Contents/MacOS/bloodtv"
+          echo "Linked libraries:"
+          otool -L "$bin"
+          bad="$(otool -L "$bin" | tail -n +2 | awk '{print $1}' | grep -Ev '^(/System/Library/|/usr/lib/)' || true)"
+          if [[ -n "$bad" ]]; then
+            echo "::error::Unexpected external dylibs linked into BloodTV:"
+            echo "$bad"
+            exit 1
+          fi
+          echo "OK: only Apple system frameworks/libraries are linked."
+
+  android:
+    name: Android TV (core_ffi & APK)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Ensure Clang is installed
+        run: |
+          set -euo pipefail
+          if ! command -v clang >/dev/null 2>&1; then
+            sudo apt-get update
+            sudo apt-get install -y clang lld
+          fi
+          clang --version
+
+      - name: Setup JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Ensure Android SDK 35, NDK 27, and CMake 3.22.1
+        run: |
+          set -euo pipefail
+          sdkmanager="$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager"
+          yes | "$sdkmanager" --licenses >/dev/null || true
+          "$sdkmanager" \
+            "platforms;android-35" \
+            "build-tools;35.0.0" \
+            "ndk;27.1.12297006" \
+            "cmake;3.22.1"
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> "$GITHUB_ENV"
+
+      - name: Setup Blood
+        uses: ./.github/actions/setup-blood
+
+      - name: Cross-compile core_ffi & build Android TV APK
+        run: ./scripts/build_android
+
+      - name: Verify Android TV build artifacts
+        run: |
+          set -euo pipefail
+          test -s android/app/src/main/jniLibs/arm64-v8a/libbloodtv_core.so
+          test -s android/app/src/main/cpp/bloodtv_core.h
+          ls -lh build/BloodTV-*-android-tv-arm64.apk
