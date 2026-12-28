@@ -103,3 +103,7 @@ runs:
         key: blood-cache-${{ runner.os }}-${{ runner.arch }}-v${{ steps.toolchain.outputs.version }}-${{ hashFiles('package.lock') }}
         restore-keys: |
           blood-cache-${{ runner.os }}-${{ runner.arch }}-v${{ steps.toolchain.outputs.version }}-
+
+    - name: Fetch locked Blood packages
+      shell: bash
+      run: blood pkg fetch
