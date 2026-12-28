@@ -40,12 +40,8 @@ pub fn Epg.from_programs(programs: [Program]) -> Epg {
 /// Returns all programmes stored in the EPG index (for persisting to SQLite cache).
 pub fn Epg.all_programs(epg: Epg) -> Vec<Program> {
     let out: Vec<Program> = []
-    for k in epg.by_channel.keys() {
-        if epg.by_channel.get_cloned(k) is .Some(list) {
-            for p in list {
-                out.push(p.clone())
-            }
-        }
+    for list in epg.by_channel.values_view() {
+        for p in list { out.push(p.clone()) }
     }
     out
 }
@@ -163,13 +159,7 @@ pub fn parse_xmltv(raw_bytes: [u8]) -> Epg {
 }
 
 priv fn Epg.insert_program(mut epg: Epg, move prog: Program) {
-    let key = prog.channel_id.clone()
-    let list = match epg.by_channel.get_cloned(key) {
-        .Some(v) => v
-        .None => []
-    }
-    list.push(move prog)
-    epg.by_channel.insert(key, list)
+    epg.by_channel.push_entry(prog.channel_id.clone(), move prog)
     epg.total_programs += 1
 }
 
@@ -178,7 +168,7 @@ priv fn Epg.insert_program(mut epg: Epg, move prog: Program) {
 pub fn Epg.now_next(epg: Epg, channel_id: str, now_unix: i64) -> NowNext {
     let key = ascii_lower(channel_id.trim().clone())
     if key.is_empty() { return NowNext {} }
-    let .Some(list) = epg.by_channel.get_cloned(key) else { return NowNext {} }
+    let .Some(list) = epg.by_channel.get_view(key) else { return NowNext {} }
 
     let now_prog: Option<Program> = .None
     let next_prog: Option<Program> = .None
@@ -216,7 +206,7 @@ pub fn Epg.programs_in_window(epg: Epg, channel_id: str, window_start: i64, wind
     if window_end <= window_start { return out }
     let key = ascii_lower(channel_id.trim().clone())
     if key.is_empty() { return out }
-    let .Some(list) = epg.by_channel.get_cloned(key) else { return out }
+    let .Some(list) = epg.by_channel.get_view(key) else { return out }
     for p in list {
         if p.stop > window_start && p.start < window_end {
             out.push(p.clone())
