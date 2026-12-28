@@ -1,0 +1,40 @@
+#!/bin/sh
+# Points the Homebrew cask at a published release: ./scripts/update_tap 0.6.2
+# Run it after the GitHub release is live; the checksum comes from its SHA256SUMS.txt.
+#
+# Environment:
+#   BLOODTV_TAP_REMOTE  tap to update (default: https://github.com/isbkch/homebrew-tap.git)
+set -eu
+
+version="${1:?usage: scripts/update_tap VERSION}"
+version="${version#v}"
+remote="${BLOODTV_TAP_REMOTE:-https://github.com/isbkch/homebrew-tap.git}"
+zip="BloodTV-$version-macos-arm64.zip"
+
+sums=$(curl -fsSL "https://github.com/isbkch/bloodtv/releases/download/v$version/SHA256SUMS.txt")
+sha=$(printf '%s\n' "$sums" | awk -v f="$zip" '$2 == f { print $1 }')
+if ! printf '%s\n' "$sha" | grep -Eqx '[0-9a-f]{64}'; then
+  echo "error: no checksum for $zip in the v$version release" >&2
+  exit 1
+fi
+
+tap=$(mktemp -d "${TMPDIR:-/tmp}/bloodtv-tap.XXXXXX")
+trap 'rm -rf "$tap"' EXIT
+git clone --quiet --depth 1 "$remote" "$tap"
+
+cask="$tap/Casks/bloodtv.rb"
+sed -i '' \
+  -e "s/^  version \".*\"/  version \"$version\"/" \
+  -e "s/^  sha256 \".*\"/  sha256 \"$sha\"/" "$cask"
+if ! grep -qF "version \"$version\"" "$cask" || ! grep -qF "sha256 \"$sha\"" "$cask"; then
+  echo "error: couldn't update the version and checksum in $cask" >&2
+  exit 1
+fi
+
+if git -C "$tap" diff --quiet; then
+  echo "The tap already has BloodTV $version."
+  exit 0
+fi
+git -C "$tap" commit --quiet -am "bloodtv $version"
+git -C "$tap" push --quiet origin HEAD
+echo "The tap now installs BloodTV $version."

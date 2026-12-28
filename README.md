@@ -90,6 +90,14 @@ Switch between M3U/M3U8 URLs and Xtream Codes API login (auto-loading Live TV, M
 
 ### macOS (Apple Silicon, macOS 15+)
 
+With [Homebrew](https://brew.sh):
+
+```sh
+brew install --cask isbkch/tap/bloodtv
+```
+
+Or install it by hand:
+
 1. **[Download the latest `.dmg` from GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest)** (2.4 MB DMG / 1.9 MB ZIP).
 2. Open the disk image and drag **BloodTV.app** into **Applications**.
 3. Launch **BloodTV** directly — releases are Developer ID signed and Apple-notarized, so no Gatekeeper workaround is required.
