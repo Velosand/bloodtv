@@ -580,6 +580,24 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
     a.hear(.LoadSamplePlaylist)
     let _ = bloodtv.short_label("/")
 
+    // Exercise update states, dialog text, and install refusals (the swap itself is covered by `blood test`)
+    let upd = bloodtv.core.UpdateInfo { version: "0.6.0", zip_url: "https://gh/a.zip" }
+    a.app_version = "0.5.0"
+    for stage in [bloodtv.UpdateStage.Idle, .Checking, .UpToDate, .Available(upd.clone()), .Installing(upd.clone()), .Ready("0.6.0"), .Failed("offline")] {
+        a.set_update_stage(stage.clone())
+        let _ = bloodtv.update_text(a)
+    }
+    a.hear(.OpenUpdateDialog)
+    a.hear(.CloseUpdateDialog)
+    let _ = bloodtv.running_app()
+    let _ = bloodtv.bundle_of_exe("/Applications/BloodTV.app/Contents/MacOS/bloodtv")
+    let _ = bloodtv.plist_string("<key>V</key><string>1</string>", "V")
+    let _ = bloodtv.check_for_update("http://127.0.0.1:9/latest", "0.5.0", { => true })
+    let bad = bloodtv.core.UpdateInfo { version: "0.6.0", sha256: "00" }
+    let _ = bloodtv.install_update(bloodtv.RunningApp {}, bad, [], bloodtv.release_policy())
+    let _ = bloodtv.core.is_newer_version("0.6.0", "0.5.0")
+    let _ = bloodtv.core.parse_release_json("{\"tag_name\":\"v0.6.0\",\"html_url\":\"https://gh/r\",\"assets\":[{\"name\":\"BloodTV-0.6.0-macos-arm64.zip\",\"digest\":\"sha256:ab\"}]}")
+
     // Exercise all headless UI views (`guide`, `tvguide`, `player`, `dialog`, `xtream`, `epg`, `float`)
     let tmp = std.sys.Env.var("TMPDIR") ?? "/tmp"
     let _ = bloodtv.render_look("guide", std.path.join(tmp, "cov_guide.png"))
@@ -588,6 +606,7 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
     let _ = bloodtv.render_look("dialog", std.path.join(tmp, "cov_dialog.png"))
     let _ = bloodtv.render_look("xtream", std.path.join(tmp, "cov_xtream.png"))
     let _ = bloodtv.render_look("epg", std.path.join(tmp, "cov_epg.png"))
+    let _ = bloodtv.render_look("update", std.path.join(tmp, "cov_update.png"))
     let _ = bloodtv.render_look("float", std.path.join(tmp, "cov_float.png"))
 
     // Exercise FULL `run_gui_with` + `window_loop` + `run_playlist_fetcher` + `close_screen` headlessly!

@@ -59,6 +59,10 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
         }
     }
 
+    let me = running_app()
+    a.app_version = me.version.clone()
+    if script.is_empty() && a.library.auto_update_check { a.start_update_check() }
+
     if initial_playlist is .Some(loc) {
         let label = short_label(loc)
         a.loading_playlist = true
@@ -121,6 +125,8 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
     let epg_inbox: Shared<Mutex<Vec<EpgResult>>> = Shared.new_mutex<Vec<EpgResult>>([])
     let logo_jobs: Shared<Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
     let logo_inbox: Shared<Mutex<Vec<DecodedLogo>>> = Shared.new_mutex<Vec<DecodedLogo>>([])
+    let update_jobs: Shared<Mutex<Vec<UpdateJob>>> = Shared.new_mutex<Vec<UpdateJob>>([])
+    let update_inbox: Shared<Mutex<Vec<UpdateStage>>> = Shared.new_mutex<Vec<UpdateStage>>([])
     let cancel_bg: Shared<Atomic<bool>> = Shared.new_atomic(false)
     let sync_stop: Shared<Atomic<bool>> = Shared.new_atomic(true)
 
@@ -202,8 +208,17 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
                     Shared.release_mutex(move out)
                     Shared.release_atomic(move stop)
                 }
+                let update_task = fork {
+                    let q = update_jobs.share()
+                    let out = update_inbox.share()
+                    let stop = cancel_bg.share()
+                    run_updater(me, q, out, stop)
+                    Shared.release_mutex(move q)
+                    Shared.release_mutex(move out)
+                    Shared.release_atomic(move stop)
+                }
 
-                code = window_loop(mut a, relay, sync_ch, sync_stop, fetch_jobs, inbox, epg_jobs, epg_inbox, logo_jobs, logo_inbox, lib_path, cache_path, move script)
+                code = window_loop(mut a, relay, sync_ch, sync_stop, fetch_jobs, inbox, epg_jobs, epg_inbox, logo_jobs, logo_inbox, update_jobs, update_inbox, lib_path, cache_path, move script)
 
                 cancel_bg.with { c => c.store(true, .Release) }
                 sync_stop.with { s => s.store(true, .Release) }
@@ -214,6 +229,7 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
                 std.tasks.Task.join_ok(move fetch_task)
                 std.tasks.Task.join_ok(move epg_task)
                 std.tasks.Task.join_ok(move logo_task)
+                std.tasks.Task.join_ok(move update_task)
             }
         }
         code
@@ -233,10 +249,14 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
     Shared.release_mutex(move epg_inbox)
     Shared.release_mutex(move logo_jobs)
     Shared.release_mutex(move logo_inbox)
+    Shared.release_mutex(move update_jobs)
+    Shared.release_mutex(move update_inbox)
     Shared.release_atomic(move cancel_bg)
     Shared.release_atomic(move sync_stop)
     relay.release()
     std.sys.Net.close_quiet(move listener)
+    // Everything is saved and closed, so the new version can take over.
+    if a.relaunching { let _ = open_with_system(me.path, true) }
     status
 }
 
@@ -487,6 +507,8 @@ priv fn window_loop(
     epg_inbox: Shared<Mutex<Vec<EpgResult>>>,
     logo_jobs: Shared<Mutex<Vec<str>>>,
     logo_inbox: Shared<Mutex<Vec<DecodedLogo>>>,
+    update_jobs: Shared<Mutex<Vec<UpdateJob>>>,
+    update_inbox: Shared<Mutex<Vec<UpdateStage>>>,
     lib_path: str,
     cache_path: str,
     move script: Vec<Msg>,
@@ -586,6 +608,13 @@ priv fn window_loop(
                 a.epg = move eres.epg
                 a.tell("Loaded EPG (${n} programmes)")
             }
+        }
+
+        // Drain update check & install results
+        let update_arrived = update_inbox.with_mutex { mut q => std.mem.take(mut q) }
+        for stage in move update_arrived {
+            changed = true
+            a.set_update_stage(move stage)
         }
 
         // Drain decoded channel logos and upload to Metal
@@ -801,6 +830,21 @@ priv fn window_loop(
                 .StopLanSync => {
                     sync_stop.with { s => s.store(true, .Release) }
                 }
+                .CheckUpdate => {
+                    update_jobs.with_mutex { mut q => q.push(.Check) }
+                }
+                .InstallUpdate(info) => {
+                    update_jobs.with_mutex { mut q => q.push(.Install(info)) }
+                }
+                .OpenReleasePage => {
+                    if !headless { let _ = open_with_system(RELEASE_PAGE_URL, false) }
+                }
+                .Relaunch => {
+                    if !headless {
+                        a.relaunching = true
+                        r.request_quit()
+                    }
+                }
                 .ExportBackupPanel => {
                     if !headless {
                         if bloodtv.window.ask_export_backup_file() is .Some(path) {
@@ -837,6 +881,8 @@ priv fn window_loop(
                 }
             }
         }
+
+        if a.relaunching { break }
 
         // Re-attach AVPlayerLayer if target window opened on this turn (e.g. first turn of Floating PiP)
         if !screen.player.is_empty() {
@@ -1126,6 +1172,11 @@ https://ntv1.akamaized.net/hls/live/2014075/NASA-NTV1-HLS/master.m3u8
             a.url_dialog_open = true
             a.name_input = "Living Room IPTV"
             a.url_input = "https://provider.example/get.php?type=m3u_plus"
+        }
+        "update" => {
+            a.app_version = "0.5.0"
+            a.update_dialog_open = true
+            a.update_stage = .Available(bloodtv.core.UpdateInfo { version: "0.6.0", zip_url: "https://demo/BloodTV.zip" })
         }
         "epg" => {
             a.epg_dialog_open = true

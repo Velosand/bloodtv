@@ -43,6 +43,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         if a.url_dialog_open { draw_url_dialog(a, mut v) }
         if a.epg_dialog_open { draw_epg_dialog(a, mut v) }
         if a.sync_dialog_open { draw_sync_dialog(a, mut v) }
+        if a.update_dialog_open { draw_update_dialog(a, mut v) }
         if !a.notice.is_empty() { draw_notice(a, mut v) }
     }
 
@@ -97,10 +98,13 @@ priv fn bind_keys(a: App, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'l' }, cmd, .OpenUrlDialog)
     v.key(.Char { ch: 'e' }, cmd, .OpenEpgDialog)
     v.key(.Char { ch: 's' }, cmd, .OpenSyncDialog)
+    v.key(.Char { ch: 'u' }, cmd, .OpenUpdateDialog)
     v.key(.Char { ch: 'r' }, cmd, .RefreshActive)
     v.key(.Char { ch: 'f' }, cmd, .ToggleFullscreen)
 
-    if a.shows_video_in_main() {
+    if a.update_dialog_open {
+        v.key(.Escape, plain, .CloseUpdateDialog)
+    } else if a.shows_video_in_main() {
         v.key(.Escape, plain, .StopWatching)
         v.key(.Space, plain, .TogglePause)
         v.key(.Char { ch: 'm' }, plain, .ToggleMute)
@@ -154,6 +158,13 @@ priv fn draw_sidebar(a: App, mut v: ui.View<Msg>) {
             ui.kit.button(mut v, "add_epg", "EPG", btn_sec, .Dark, .OpenEpgDialog)
         }
         ui.kit.button(mut v, "sync_tv", "Sync to TV / Backup", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, fill: true }, .Dark, .OpenSyncDialog)
+        let (upd_label, upd_kind): (str, ui.kit.ButtonKind) = match a.update_stage {
+            .Available(info) => ("Update to ${info.version}", .Primary)
+            .Installing(info) => ("Installing ${info.version}...", .Secondary)
+            .Ready(_) => ("Relaunch to Update", .Primary)
+            _ => ("Check for Updates", .Ghost)
+        }
+        ui.kit.button(mut v, "update", upd_label, ui.kit.ButtonStyle { kind: upd_kind, size: .Sm, fill: true }, .Dark, .OpenUpdateDialog)
 
         // Saved playlists section with Reload & Delete controls
         let sec_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
@@ -863,6 +874,68 @@ priv fn draw_sync_dialog(a: App, mut v: ui.View<Msg>) {
                 ui.kit.button(mut v, "sync_done", "Done", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, .CloseSyncDialog)
             }
         }
+    }
+}
+
+priv fn draw_update_dialog(a: App, mut v: ui.View<Msg>) {
+    let scrim = v.style(ui.Style { bg: .Some(c_scrim()) })
+    v.col("upd_scrim", ui.Box { h: .Fill, align: .Center, justify: .Center, style: scrim }) { mut v =>
+        let card = v.style(ui.Style {
+            bg: .Some(c_sidebar())
+            border: .Some(c_border())
+            border_w: 1.0
+            radius: 14.0
+            pad: ui.Insets.xy(22.0, 20.0)
+        })
+        v.col("upd_card", ui.Box { w: .Fixed { pt: 540.0 }, gap: 14.0, style: card }) { mut v =>
+            let (title, detail) = update_text(a)
+            let t_st = v.style(ui.Style { font: f_title(), color: .Some(c_text()) })
+            v.text("ut", title, t_st)
+            let sub_st = v.style(ui.Style { font: f_body(), color: .Some(c_muted()) })
+            v.text_box("us", detail, .Fill, .Hug, sub_st)
+
+            let auto_label = if a.library.auto_update_check { "Check at launch: On" } else { "Check at launch: Off" }
+            v.row("u_btns", ui.Box { align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
+                ui.kit.button(mut v, "uauto", auto_label, ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .ToggleAutoUpdateCheck)
+                v.row("u_main", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
+                    let main = ui.kit.ButtonStyle { kind: .Primary, size: .Md }
+                    let side = ui.kit.ButtonStyle { kind: .Secondary, size: .Md }
+                    match a.update_stage {
+                        .Available(info) => {
+                            ui.kit.button(mut v, "unotes", "What's New", side, .Dark, .OpenReleasePage)
+                            if !info.zip_url.is_empty() { ui.kit.button(mut v, "uinst", "Install Update", main, .Dark, .InstallUpdate) }
+                        }
+                        .Ready(_) => ui.kit.button(mut v, "urel", "Relaunch Now", main, .Dark, .RelaunchApp)
+                        .Failed(_) => {
+                            ui.kit.button(mut v, "upage", "Open GitHub", side, .Dark, .OpenReleasePage)
+                            ui.kit.button(mut v, "uretry", "Check Again", main, .Dark, .CheckUpdate)
+                        }
+                        _ => if a.app_version.is_empty() { ui.kit.button(mut v, "upage", "Open GitHub", side, .Dark, .OpenReleasePage) }
+                    }
+                    ui.kit.button(mut v, "uclose", "Close", ui.kit.ButtonStyle { kind: .Ghost, size: .Md }, .Dark, .CloseUpdateDialog)
+                }
+            }
+        }
+    }
+}
+
+/// Title and explanation for the update dialog.
+pub fn update_text(a: App) -> (str, str) {
+    if a.app_version.is_empty() {
+        return ("Development Build", "Only the packaged BloodTV app can update itself. Releases are on GitHub.")
+    }
+    match a.update_stage {
+        .Idle => ("Software Update", "You have BloodTV ${a.app_version}.")
+        .Checking => ("Checking for Updates...", "You have BloodTV ${a.app_version}.")
+        .UpToDate => ("BloodTV Is Up to Date", "BloodTV ${a.app_version} is the latest version.")
+        .Available(info) => if info.zip_url.is_empty() {
+            ("BloodTV ${info.version} Is Out", "This release has no Mac download yet. You have ${a.app_version}.")
+        } else {
+            ("BloodTV ${info.version} Is Available", "You have ${a.app_version}. Your playlists and favorites stay as they are.")
+        }
+        .Installing(info) => ("Installing BloodTV ${info.version}...", "Downloading and verifying the update. You can keep watching.")
+        .Ready(ver) => ("BloodTV ${ver} Is Installed", "Relaunch to start using it, or it will open next time.")
+        .Failed(why) => ("Couldn't Update", why.clone())
     }
 }
 
