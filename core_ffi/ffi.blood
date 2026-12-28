@@ -67,7 +67,7 @@ pub struct EpgResponse {
 
 // Pure Blood helpers (directly unit-tested and covered by LLVM PGO).
 
-pub fn version_str() -> str { "0.6.2" }
+pub fn version_str() -> str { "0.6.5" }
 
 pub fn sample_channels_json() -> str {
     let channels = bloodtv.core.sample_channels()
@@ -179,6 +179,39 @@ pub fn parse_backup_json_str(raw: str) -> str {
     }
 }
 
+/// Pairing inputs for one LAN sync: a fresh random 32-byte `secret` (hex), the Mac's `/key` reply, and the code.
+@derive(Eq, Show, std.Json)
+pub struct SyncRequest {
+    pub secret: str = ""
+    pub server_key: str = ""
+    pub code: str = ""
+}
+
+/// Splits a typed sync address into `{"base","code"}`, or returns "" when it isn't one.
+pub fn sync_address_json_str(raw: str) -> str {
+    match bloodtv.core.parse_sync_address(raw) {
+        .Some(addr) => std.json.encode(addr)
+        .None => ""
+    }
+}
+
+/// Path to request from the Mac, or "" on bad input.
+pub fn sync_request_path_str(req_json: str) -> str {
+    let .Ok(req) = (try std.json.decode<SyncRequest>(req_json)) else { return "" }
+    let .Some(secret) = bloodtv.core.sync_bytes_from_hex(req.secret) else { return "" }
+    bloodtv.core.sync_request_path(secret, req.server_key, req.code) ?? ""
+}
+
+/// Decrypts the Mac's reply into backup JSON, or "" when it can't be trusted.
+pub fn open_sync_reply_str(sealed: [u8], req_json: str) -> str {
+    let .Ok(req) = (try std.json.decode<SyncRequest>(req_json)) else { return "" }
+    let .Some(secret) = bloodtv.core.sync_bytes_from_hex(req.secret) else { return "" }
+    match bloodtv.core.open_sync_reply(secret, req.server_key, req.code, sealed) {
+        .Some(json) => parse_backup_json_str(json)
+        .None => ""
+    }
+}
+
 priv fn bytes_to_str(raw: [u8]) -> str {
     match (try std.bytes.to_str(raw)) {
         .Ok(s) => s.clone()
@@ -284,4 +317,22 @@ pub fn bloodtv_parse_xtream_series_info_json(req_json: [u8], mut out_len: u64) -
 pub fn bloodtv_parse_backup_json(raw: [u8], mut out_len: u64) -> std.ffi.MutPtr<u8> {
     let text = bytes_to_str(raw)
     provide { CMem } { provide { std.Unsafe } { alloc_c_string(parse_backup_json_str(text), mut out_len) } }
+}
+
+@export("bloodtv_sync_address_json")
+pub fn bloodtv_sync_address_json(raw: [u8], mut out_len: u64) -> std.ffi.MutPtr<u8> {
+    let text = bytes_to_str(raw)
+    provide { CMem } { provide { std.Unsafe } { alloc_c_string(sync_address_json_str(text), mut out_len) } }
+}
+
+@export("bloodtv_sync_request_path")
+pub fn bloodtv_sync_request_path(req_json: [u8], mut out_len: u64) -> std.ffi.MutPtr<u8> {
+    let text = bytes_to_str(req_json)
+    provide { CMem } { provide { std.Unsafe } { alloc_c_string(sync_request_path_str(text), mut out_len) } }
+}
+
+@export("bloodtv_open_sync_reply_json")
+pub fn bloodtv_open_sync_reply_json(sealed: [u8], req_json: [u8], mut out_len: u64) -> std.ffi.MutPtr<u8> {
+    let text = bytes_to_str(req_json)
+    provide { CMem } { provide { std.Unsafe } { alloc_c_string(open_sync_reply_str(sealed, text), mut out_len) } }
 }

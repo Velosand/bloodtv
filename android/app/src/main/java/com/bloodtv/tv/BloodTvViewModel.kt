@@ -16,6 +16,8 @@ import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 
+private class HttpStatusException(val code: Int) : Exception("HTTP $code")
+
 enum class NavSection {
     ALL,
     FAVORITES,
@@ -26,7 +28,7 @@ enum class NavSection {
 }
 
 data class BloodTvUiState(
-    val coreVersion: String = "0.6.2",
+    val coreVersion: String = "0.6.5",
     val channels: List<Channel> = emptyList(),
     val groups: List<GroupCount> = emptyList(),
     val visibleIndices: List<Int> = emptyList(),
@@ -58,7 +60,7 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
     val state: StateFlow<BloodTvUiState> = _state.asStateFlow()
 
     init {
-        val ver = runCatching { NativeCore.version() }.getOrDefault("0.6.2")
+        val ver = runCatching { NativeCore.version() }.getOrDefault("0.6.5")
         val savedFavs = prefs.getStringSet("favorites", emptySet())?.toSet() ?: emptySet()
         val savedSources = loadSavedSources()
         val savedResumes = loadResumePositions()
@@ -186,16 +188,30 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
     fun syncFromLanUrl(rawInput: String) {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return
-        val fullUrl = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-            trimmed
-        } else {
-            "http://$trimmed"
+        val address = NativeCore.syncAddress(trimmed)
+        if (address == null) {
+            _state.update { it.copy(status = "Enter the full address shown on your Mac, like 192.168.1.42:54321/A7K9M2") }
+            return
         }
-        _state.update { it.copy(showSyncDialog = false, loading = true, status = "Syncing from Mac ($fullUrl)...") }
+        val (base, code) = address
+        _state.update { it.copy(showSyncDialog = false, loading = true, status = "Syncing from Mac ($base)...") }
         viewModelScope.launch(Dispatchers.IO) {
             val res = runCatching {
-                val bytes = httpGetBytes(fullUrl)
-                NativeCore.parseBackup(bytes) ?: throw IllegalArgumentException("Invalid BloodTV sync payload")
+                val serverKey = try {
+                    httpGetBytes("$base/key").toString(Charsets.UTF_8)
+                } catch (e: HttpStatusException) {
+                    throw IllegalStateException("update BloodTV on your Mac", e)
+                }
+                val request = NativeCore.newSyncRequest(serverKey, code)
+                val path = NativeCore.syncRequestPath(request)
+                    ?: throw IllegalStateException("update BloodTV on your Mac")
+                val sealed = try {
+                    httpGetBytes("$base$path")
+                } catch (e: HttpStatusException) {
+                    throw IllegalStateException(if (e.code == 403) "wrong pairing code" else "HTTP ${e.code}", e)
+                }
+                NativeCore.openSyncReply(sealed, request)
+                    ?: throw IllegalArgumentException("couldn't verify the Mac's reply")
             }
             res.onSuccess { bundle ->
                 applyBackupBundle(bundle, "Synced from Mac")
@@ -599,11 +615,11 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
             connectTimeout = 15_000
             readTimeout = 30_000
             instanceFollowRedirects = true
-            setRequestProperty("User-Agent", "BloodTV/0.6.2 (Android TV)")
+            setRequestProperty("User-Agent", "BloodTV/0.6.5 (Android TV)")
         }
         try {
             val code = conn.responseCode
-            if (code !in 200..299) throw IllegalStateException("HTTP $code")
+            if (code !in 200..299) throw HttpStatusException(code)
             conn.inputStream.use { input ->
                 val out = ByteArrayOutputStream()
                 val buf = ByteArray(16 * 1024)

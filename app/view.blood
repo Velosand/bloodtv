@@ -100,7 +100,7 @@ pub fn about_version_label(version: str, build: str) -> str {
     } else if !version.is_empty() {
         "Version ${version}"
     } else {
-        "Version 0.6.2 (dev)"
+        "Version 0.6.5 (beta)"
     }
 }
 
@@ -926,7 +926,7 @@ priv fn draw_sync_dialog(a: App, mut v: ui.View<Msg>) {
             let t_st = v.style(ui.Style { font: f_title(), color: .Some(c_text()) })
             v.text("st", "Sync to Android TV & JSON Backup", t_st)
             let sub_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-            v.text("ss", "Scan this QR code or enter the short LAN address in BloodTV for Android TV (same Wi-Fi). The server stops automatically when you close this dialog.", sub_st)
+            v.text("ss", "In BloodTV for Android TV, choose Sync from Mac / Backup and enter this address (same Wi-Fi). The backup is encrypted, and the server stops when you close this dialog.", sub_st)
 
             let qr_box_st = v.style(ui.Style {
                 bg: .Some(c_card())
@@ -945,10 +945,10 @@ priv fn draw_sync_dialog(a: App, mut v: ui.View<Msg>) {
                     let code_st = v.style(ui.Style { font: f_title(), color: .Some(c_text()) })
                     let url_st = v.style(ui.Style { font: f_mono(), color: .Some(c_live()) })
                     v.text("sc_l", "PAIRING CODE", lbl_st)
-                    let code_txt = if a.sync_code.is_empty() { "Starting..." } else { a.sync_code.clone() }
+                    let code_txt = if a.sync_locked { "Stopped" } else if a.sync_code.is_empty() { "Starting..." } else { a.sync_code.clone() }
                     v.text("sc_v", code_txt, code_st)
                     v.text("su_l", "LAN SYNC URL", lbl_st)
-                    let url_txt = if a.sync_url.is_empty() { "Preparing local server..." } else { a.sync_url.clone() }
+                    let url_txt = if a.sync_locked { "Too many wrong codes, or an outdated TV app. Update BloodTV on your TV, then reopen this dialog for a new code." } else if a.sync_url.is_empty() { "Preparing local server..." } else { a.sync_url.clone() }
                     v.text_box("su_v", url_txt, .Fill, .Hug, url_st)
                 }
             }

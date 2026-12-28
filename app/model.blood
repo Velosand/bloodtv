@@ -184,6 +184,8 @@ pub struct App {
     pub sync_url: str = ""
     pub sync_code: str = ""
     pub sync_qr: Option<ui.ImageId> = .None
+    /// The sync server shut itself down because its pairing code was guessed at or exposed.
+    pub sync_locked: bool = false
     /// Version of the running app bundle; empty for a development binary, which can't update itself.
     pub app_version: str = ""
     pub app_build: str = ""
@@ -748,6 +750,7 @@ pub fn App.hear(mut a: App, move msg: Msg) {
         }
         .OpenSyncDialog => {
             a.sync_dialog_open = true
+            a.sync_locked = false
             a.url_dialog_open = false
             a.epg_dialog_open = false
             a.update_dialog_open = false
@@ -758,6 +761,7 @@ pub fn App.hear(mut a: App, move msg: Msg) {
             a.sync_url = ""
             a.sync_code = ""
             a.sync_qr = .None
+            a.sync_locked = false
             a.pending.push(.StopLanSync)
         }
         .ExportBackup => {
@@ -821,4 +825,12 @@ pub fn short_label(loc: str) -> str {
         if !s.is_empty() { return s.clone() }
     }
     "Playlist"
+}
+
+/// Shows that the running LAN sync server shut itself down. Its code is dead, so stop displaying it.
+pub fn App.lock_sync(mut a: App) {
+    a.sync_locked = true
+    a.sync_url = ""
+    a.sync_code = ""
+    a.sync_qr = .None
 }
