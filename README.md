@@ -237,7 +237,7 @@ BloodTV is actively moving toward a rock-solid **`v1.0.0`** for both **macOS (Ap
 - [x] **Xtream Codes Series (Seasons & Episodes)** + VOD resume playback position
 - [x] **Mac → Android TV QR / LAN playlist sync** & JSON backup export/import (no typing long URLs with a TV remote)
 
-#### `v0.6.1` — Playback Hardening & Native Polish
+#### `v0.6.0` — Playback Hardening & Native Polish
 - [ ] **macOS `AudioToolbox` audio fallback** for MPEG-TS feeds using `MP2` / `AC3` / `DTS` (keeping zero external dylibs)
 - [ ] **MPEG-TS 33-bit PTS wrap-around & exponential-backoff reconnects** for 24/7 live streams
 - [ ] **Android TV in-player Quick Channel Zap mini-guide**, local `.m3u` USB/storage import, and emulator/device UI tests
@@ -275,7 +275,7 @@ You are helping me contribute to BloodTV (https://github.com/isbkch/bloodtv), a 
    - If we are working on Android TV, also verify Android SDK/NDK (API 28+) and JDK 21 are available for `./scripts/build_android`.
 
 2. Pick a Roadmap Item:
-   - Read the "Roadmap to v1.0.0" section in `README.md` and list the unchecked items for `v0.5.0`, `v0.6.1`, and `v1.0.0` (and check open GitHub issues if `gh` is available).
+   - Read the "Roadmap to v1.0.0" section in `README.md` and list the unchecked items for `v0.5.0`, `v0.6.0`, and `v1.0.0` (and check open GitHub issues if `gh` is available).
    - Ask me which item I want to work on, then propose a concise implementation plan before editing code.
 
 3. Engineering Rules & Verification:
