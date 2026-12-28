@@ -1,12 +1,21 @@
 /// Unit tests for macOS AppKit, AVPlayerLayer, and MediaPlayer remote command helpers.
 namespace bloodtv.window
 
-test "is_fullscreen, toggle_fullscreen, and Plane.open handle invalid host safely" {
+test "is_fullscreen, toggle_fullscreen, configure_about_window, and Plane.open handle invalid host safely" {
     provide { AppKit, Layers, mackit.base.Cf, mackit.base.Runtime } {
         assert !is_fullscreen(0)
         toggle_fullscreen(0)
+        configure_about_window(0)
         let dummy = mackit.base.ref_at(1)
         assert Plane.open(0, dummy) is .None
+    }
+}
+
+test "AppMenu install, poll, and close" {
+    provide { AppMenuHost, mackit.base.Cf, mackit.base.Runtime } {
+        let menu = AppMenu.install()
+        assert menu.poll().is_empty()
+        menu.close()
     }
 }
 

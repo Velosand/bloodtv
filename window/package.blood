@@ -9,15 +9,17 @@ Package {
     ffi: Ffi {
         symbols: [
             "AVPlayerLayer", "CGColor", "MPNowPlayingInfoCenter", "MPRemoteCommandCenter"
-            "NSColor", "NSCursor", "NSOpenPanel", "NSSavePanel", "NSView"
-            "URL", "addSubview:positioned:relativeTo:", "addTarget:action:", "blackColor"
-            "blood_mac_nswindow", "bloodtv_media_*", "bounds", "contentView", "defaultCenter"
-            "initWithFrame:", "isKindOfClass:", "isReadyForDisplay", "nextTrackCommand"
+            "NSApplication", "NSColor", "NSCursor", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSSavePanel", "NSView"
+            "URL", "action", "addItem:", "addSubview:positioned:relativeTo:", "addTarget:action:", "alloc", "blackColor"
+            "blood_mac_nswindow", "bloodtv_media_*", "bloodtv_menu_*", "bounds", "center", "contentView", "defaultCenter"
+            "initWithFrame:", "initWithTitle:", "initWithTitle:action:keyEquivalent:", "insertItem:atIndex:"
+            "isKindOfClass:", "isReadyForDisplay", "itemAtIndex:", "mainMenu", "nextTrackCommand", "numberOfItems"
             "openPanel", "path", "pauseCommand", "playCommand", "playerLayerWithPlayer:"
-            "previousTrackCommand", "removeFromSuperview", "removeTarget:", "runModal", "savePanel"
-            "setAutoresizingMask:", "setBackgroundColor:", "setEnabled:", "setHiddenUntilMouseMoves:"
-            "setLayer:", "setMessage:", "setNameFieldStringValue:", "setNowPlayingInfo:", "setPlaybackState:", "setPlayer:"
-            "setPrompt:", "setWantsLayer:", "sharedCommandCenter", "styleMask", "subviews"
+            "previousTrackCommand", "removeFromSuperview", "removeTarget:", "runModal", "savePanel", "separatorItem"
+            "setAction:", "setAutoresizingMask:", "setBackgroundColor:", "setEnabled:", "setHiddenUntilMouseMoves:"
+            "setLayer:", "setMainMenu:", "setMessage:", "setNameFieldStringValue:", "setNowPlayingInfo:"
+            "setPlaybackState:", "setPlayer:", "setPrompt:", "setStyleMask:", "setSubmenu:", "setTarget:", "setTitle:"
+            "setWantsLayer:", "sharedApplication", "sharedCommandCenter", "styleMask", "submenu", "subviews", "title"
             "toggleFullScreen:", "togglePlayPauseCommand"
         ]
         macos: Link { frameworks: ["AppKit", "AVFoundation", "MediaPlayer", "QuartzCore"] }

@@ -4,7 +4,7 @@ namespace bloodtv
 pub const PAGE_SIZE: u64 = 100
 
 @derive(Copy, Eq, Show)
-pub enum Win { Main, Float }
+pub enum Win { Main, Float, About }
 
 @derive(Eq, Show)
 pub enum NavFilter {
@@ -81,6 +81,7 @@ pub enum Effect {
     CheckUpdate
     InstallUpdate(bloodtv.core.UpdateInfo)
     OpenReleasePage
+    OpenExternalUrl(str)
     Relaunch
 }
 
@@ -139,6 +140,9 @@ pub enum Msg {
     CheckUpdate
     InstallUpdate
     OpenReleasePage
+    OpenExternalUrl(str)
+    OpenAbout
+    CloseAbout
     RelaunchApp
     ToggleAutoUpdateCheck
     DismissNotice
@@ -182,6 +186,9 @@ pub struct App {
     pub sync_qr: Option<ui.ImageId> = .None
     /// Version of the running app bundle; empty for a development binary, which can't update itself.
     pub app_version: str = ""
+    pub app_build: str = ""
+    pub about_open: bool = false
+    pub about_icon: Option<ui.ImageId> = .None
     pub update_dialog_open: bool = false
     pub update_stage: UpdateStage = .Idle
     pub relaunching: bool = false
@@ -781,6 +788,16 @@ pub fn App.hear(mut a: App, move msg: Msg) {
         }
         .OpenReleasePage => {
             a.pending.push(.OpenReleasePage)
+        }
+        .OpenExternalUrl(url) => {
+            a.pending.push(.OpenExternalUrl(url))
+        }
+        .OpenAbout => {
+            a.about_open = true
+        }
+        .CloseAbout => {
+            a.about_open = false
+            a.about_icon = .None
         }
         .RelaunchApp => {
             if a.update_stage is .Ready(_) { a.pending.push(.Relaunch) }

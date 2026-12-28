@@ -1,0 +1,245 @@
+/// Native macOS application menu bar integration (`BloodTV -> About BloodTV`, `Check for Updates...`).
+namespace bloodtv.window
+
+@derive(Copy, Eq, Show)
+pub enum MenuCmd {
+    About
+    CheckUpdates
+}
+
+@target(os: "macos")
+pub shareable extern service AppMenuHost {
+    @objc_class("NSApplication") priv fn c_app() -> mackit.base.Ref
+    @objc("sharedApplication") priv fn shared_app(c: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("mainMenu") priv fn main_menu(app: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("setMainMenu:") priv fn set_main_menu(app: mackit.base.Ref, menu: mackit.base.Ref)
+    @objc_class("NSMenu") priv fn c_menu() -> mackit.base.Ref
+    @objc_class("NSMenuItem") priv fn c_item() -> mackit.base.Ref
+    @objc("alloc") priv fn alloc(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("initWithTitle:") priv fn init_menu(menu: mackit.base.Ref, title: mackit.base.Ref) -> mackit.base.Ref
+    @objc("initWithTitle:action:keyEquivalent:") priv fn init_item(
+        item: mackit.base.Ref,
+        title: mackit.base.Ref,
+        action: Option<mackit.base.Ref>,
+        key: mackit.base.Ref,
+    ) -> mackit.base.Ref
+    @objc("separatorItem") priv fn separator_item(c: mackit.base.Ref) -> mackit.base.Ref
+    @objc("numberOfItems") priv fn item_count(menu: mackit.base.Ref) -> i64
+    @objc("itemAtIndex:") priv fn item_at(menu: mackit.base.Ref, index: i64) -> Option<mackit.base.Ref>
+    @objc("insertItem:atIndex:") priv fn insert_item(menu: mackit.base.Ref, item: mackit.base.Ref, index: i64)
+    @objc("addItem:") priv fn add_item(menu: mackit.base.Ref, item: mackit.base.Ref)
+    @objc("submenu") priv fn submenu(item: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("setSubmenu:") priv fn set_submenu(item: mackit.base.Ref, sub: mackit.base.Ref)
+    @objc("setTitle:") priv fn set_title(item: mackit.base.Ref, title: mackit.base.Ref)
+    @objc("title") priv fn title(item: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("setTarget:") priv fn set_target(item: mackit.base.Ref, target: Option<mackit.base.Ref>)
+    @objc("setAction:") priv fn set_action(item: mackit.base.Ref, sel: Option<mackit.base.Ref>)
+    @objc("action") priv fn action(item: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @c_symbol("bloodtv_menu_asked") priv fn handler() -> std.ffi.CFn<fn(Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>) -> ()>
+}
+
+priv const MENU_SELECTORS: [std.ffi.CStr; 2] = [c"btvAbout:", c"btvCheckUpdates:"]
+priv const MENU_RING_CAP: u64 = 16
+priv const MENU_OFF_HEAD: u64 = 0
+priv const MENU_OFF_TAIL: u64 = 8
+priv const MENU_OFF_SLOTS: u64 = 16
+
+@target(os: "macos")
+@c_fn("bloodtv_menu_asked")
+pub fn on_menu_command(
+    me: Option<mackit.base.Ref>,
+    sel: Option<mackit.base.Ref>,
+    _sender: Option<mackit.base.Ref>,
+) needs { mackit.base.Cf, mackit.base.Runtime } {
+    let (.Some(ear), .Some(s)) = (me, sel) else { return }
+    let idx: u64 = 99
+    for i in 0..2u64 {
+        if mackit.base.Runtime.selector(MENU_SELECTORS[i]) == s {
+            idx = i
+            break
+        }
+    }
+    if idx < 2 {
+        let mem = mackit.base.Runtime.memory(ear)
+        let head = mem.offset(MENU_OFF_HEAD).number()
+        let tail = mem.offset(MENU_OFF_TAIL).number()
+        if head - tail < MENU_RING_CAP {
+            let slot = head % MENU_RING_CAP
+            mem.offset(MENU_OFF_SLOTS + slot * 8).set_number(idx)
+            mem.offset(MENU_OFF_HEAD).set_number(head + 1)
+        }
+    }
+}
+
+@derive(Copy)
+pub struct AppMenu {
+    priv ear: mackit.base.Ref
+    priv active: bool
+}
+
+/// Installs "About BloodTV" and "Check for Updates…" into the macOS application menu bar.
+pub fn AppMenu.install() -> AppMenu needs { AppMenuHost, mackit.base.Cf, mackit.base.Runtime } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let cls = mackit.base.class(c"BloodTvMenuTarget", mackit.base.Runtime.c_object()) { made =>
+        for s in MENU_SELECTORS { made.answer(s, c"v@:@", AppMenuHost.handler()) }
+    }
+    let ear = cls.object(MENU_OFF_SLOTS + MENU_RING_CAP * 8)
+
+    let .Some(app) = AppMenuHost.shared_app(AppMenuHost.c_app()) else {
+        return AppMenu { ear, active: true }
+    }
+
+    let main_menu = match AppMenuHost.main_menu(app) {
+        .Some(m) => m
+        .None => {
+            let m = AppMenuHost.init_menu(AppMenuHost.alloc(AppMenuHost.c_menu()), mackit.base.pooled(""))
+            AppMenuHost.set_main_menu(app, m)
+            mackit.base.Cf.release(m)
+            m
+        }
+    }
+
+    let app_item = if AppMenuHost.item_count(main_menu) > 0 {
+        match AppMenuHost.item_at(main_menu, 0) {
+            .Some(it) => it
+            .None => {
+                let it = AppMenuHost.init_item(AppMenuHost.alloc(AppMenuHost.c_item()), mackit.base.pooled("BloodTV"), .None, mackit.base.pooled(""))
+                AppMenuHost.add_item(main_menu, it)
+                mackit.base.Cf.release(it)
+                it
+            }
+        }
+    } else {
+        let it = AppMenuHost.init_item(AppMenuHost.alloc(AppMenuHost.c_item()), mackit.base.pooled("BloodTV"), .None, mackit.base.pooled(""))
+        AppMenuHost.add_item(main_menu, it)
+        mackit.base.Cf.release(it)
+        it
+    }
+
+    let app_sub = match AppMenuHost.submenu(app_item) {
+        .Some(sub) => sub
+        .None => {
+            let sub = AppMenuHost.init_menu(AppMenuHost.alloc(AppMenuHost.c_menu()), mackit.base.pooled("BloodTV"))
+            AppMenuHost.set_submenu(app_item, sub)
+            mackit.base.Cf.release(sub)
+            sub
+        }
+    }
+
+    let about_sel = mackit.base.Runtime.selector(MENU_SELECTORS[0])
+    let update_sel = mackit.base.Runtime.selector(MENU_SELECTORS[1])
+    let std_about_sel = mackit.base.Runtime.selector(c"orderFrontStandardAboutPanel:")
+    let initial_count = AppMenuHost.item_count(app_sub)
+
+    // Wire or insert "About BloodTV" as the first item in the app menu.
+    let replaced_about = false
+    if initial_count > 0 {
+        if AppMenuHost.item_at(app_sub, 0) is .Some(first) {
+            let is_about_act = match AppMenuHost.action(first) {
+                .Some(a) => a == std_about_sel || a == about_sel
+                .None => false
+            }
+            let is_about_title = match AppMenuHost.title(first) {
+                .Some(t) => match t.text() {
+                    .Some(s) => s.starts_with("About")
+                    .None => false
+                }
+                .None => false
+            }
+            if is_about_act || is_about_title {
+                AppMenuHost.set_title(first, mackit.base.pooled("About BloodTV"))
+                AppMenuHost.set_target(first, .Some(ear))
+                AppMenuHost.set_action(first, .Some(about_sel))
+                replaced_about = true
+            }
+        }
+    }
+
+    if !replaced_about {
+        let about_item = AppMenuHost.init_item(
+            AppMenuHost.alloc(AppMenuHost.c_item()),
+            mackit.base.pooled("About BloodTV"),
+            .Some(about_sel),
+            mackit.base.pooled(""),
+        )
+        AppMenuHost.set_target(about_item, .Some(ear))
+        AppMenuHost.insert_item(app_sub, about_item, 0)
+        mackit.base.Cf.release(about_item)
+        if initial_count > 0 {
+            AppMenuHost.insert_item(app_sub, AppMenuHost.separator_item(AppMenuHost.c_item()), 1)
+        }
+    }
+
+    // Add "Check for Updates…" directly under "About BloodTV" if not already present.
+    let has_update = false
+    let cur_count = AppMenuHost.item_count(app_sub)
+    for i in 0..cur_count {
+        if AppMenuHost.item_at(app_sub, i) is .Some(it) {
+            if AppMenuHost.action(it) is .Some(a) && a == update_sel {
+                has_update = true
+                break
+            }
+        }
+    }
+    if !has_update {
+        let upd_item = AppMenuHost.init_item(
+            AppMenuHost.alloc(AppMenuHost.c_item()),
+            mackit.base.pooled("Check for Updates…"),
+            .Some(update_sel),
+            mackit.base.pooled(""),
+        )
+        AppMenuHost.set_target(upd_item, .Some(ear))
+        AppMenuHost.insert_item(app_sub, upd_item, 1)
+        mackit.base.Cf.release(upd_item)
+    }
+
+    // If the app submenu was empty before we populated it, add standard Hide and Quit items.
+    if initial_count == 0 {
+        AppMenuHost.add_item(app_sub, AppMenuHost.separator_item(AppMenuHost.c_item()))
+        let hide_item = AppMenuHost.init_item(
+            AppMenuHost.alloc(AppMenuHost.c_item()),
+            mackit.base.pooled("Hide BloodTV"),
+            .Some(mackit.base.Runtime.selector(c"hide:")),
+            mackit.base.pooled("h"),
+        )
+        AppMenuHost.add_item(app_sub, hide_item)
+        mackit.base.Cf.release(hide_item)
+        AppMenuHost.add_item(app_sub, AppMenuHost.separator_item(AppMenuHost.c_item()))
+        let quit_item = AppMenuHost.init_item(
+            AppMenuHost.alloc(AppMenuHost.c_item()),
+            mackit.base.pooled("Quit BloodTV"),
+            .Some(mackit.base.Runtime.selector(c"terminate:")),
+            mackit.base.pooled("q"),
+        )
+        AppMenuHost.add_item(app_sub, quit_item)
+        mackit.base.Cf.release(quit_item)
+    }
+
+    AppMenu { ear, active: true }
+}
+
+/// Drains any pending macOS menu bar commands.
+pub fn AppMenu.poll(m: AppMenu) -> Vec<MenuCmd> needs { mackit.base.Cf, mackit.base.Runtime } {
+    let out: Vec<MenuCmd> = []
+    if !m.active { return out }
+    let mem = mackit.base.Runtime.memory(m.ear)
+    let head = mem.offset(MENU_OFF_HEAD).number()
+    let tail = mem.offset(MENU_OFF_TAIL).number()
+    while tail < head {
+        let code = mem.offset(MENU_OFF_SLOTS + (tail % MENU_RING_CAP) * 8).number()
+        tail += 1
+        match code {
+            0 => out.push(.About)
+            1 => out.push(.CheckUpdates)
+            _ => {}
+        }
+    }
+    mem.offset(MENU_OFF_TAIL).set_number(tail)
+    out
+}
+
+pub fn AppMenu.close(m: AppMenu) needs { mackit.base.Cf } {
+    if !m.active { return }
+    mackit.base.Cf.release(m.ear)
+}
