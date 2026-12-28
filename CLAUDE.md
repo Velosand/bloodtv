@@ -75,4 +75,5 @@ Video is an `AVPlayerLayer` view inserted below Blood's `UiMetalView` (`window/p
 - Shared IPTV logic (parsing, EPG, search) belongs in `core/`, exposed through `core_ffi/`, so both platforms get it.
 - Coverage is measured by a separate harness, `tools/cov/main.blood`, not by the `*_tests.blood` files. New functions need a call there as well as a test.
 - The version is hardcoded in several places. For a bump, run `git grep` for the old version; it appears in `scripts/`, `core_ffi/ffi.blood` and its test, `tools/cov/main.blood`, the Android Gradle and Kotlin files (also raise `versionCode`), and the README and its release badge.
+- After publishing a GitHub release, run `scripts/update_tap <version>` to update the Homebrew cask in `isbkch/homebrew-tap`. It needs the release's macOS `.zip` and `SHA256SUMS.txt`.
 - The in-app updater (`app/update.blood`) accepts only builds matching the pinned bundle identifier and Developer ID team, so changing either breaks updates for installed copies.
