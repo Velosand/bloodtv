@@ -122,77 +122,111 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
     let logo_jobs: Shared<Mutex<Vec<str>>> = Shared.new_mutex<Vec<str>>([])
     let logo_inbox: Shared<Mutex<Vec<DecodedLogo>>> = Shared.new_mutex<Vec<DecodedLogo>>([])
     let cancel_bg: Shared<Atomic<bool>> = Shared.new_atomic(false)
+    let sync_stop: Shared<Atomic<bool>> = Shared.new_atomic(true)
 
     let relay_ch = std.sync.Channel.new<bloodtv.relay.Relay>(4)
     send_relay(relay_ch, relay.share())
     send_relay(relay_ch, relay.share())
     let raw_listener = listener.borrow().raw_fd()
+    let sync_ch = std.sync.Channel.new<(bloodtv.relay.SyncServer, i32)>(4)
 
     let status: u8 = relay_ch.with_receiver { given =>
         let code: u8 = 0
-        scope {
-            let http_task = fork {
-                let rx = given.share()
-                defer std.sync.Receiver.release(move rx)
-                let got: Option<bloodtv.relay.Relay> = (try rx.recv()).ok()
-                if move got is .Some(r_http) {
-                    let fd = std.os.from_raw(raw_listener)
-                    r_http.serve(fd)
-                    let _ = std.os.into_raw(move fd)
-                    r_http.release()
+        sync_ch.with_receiver { sync_given =>
+            scope {
+                let http_task = fork {
+                    let rx = given.share()
+                    defer std.sync.Receiver.release(move rx)
+                    let got: Option<bloodtv.relay.Relay> = (try rx.recv()).ok()
+                    if move got is .Some(r_http) {
+                        let fd = std.os.from_raw(raw_listener)
+                        r_http.serve(fd)
+                        let _ = std.os.into_raw(move fd)
+                        r_http.release()
+                    }
                 }
-            }
-            let pump_task = fork {
-                let rx = given.share()
-                defer std.sync.Receiver.release(move rx)
-                let got: Option<bloodtv.relay.Relay> = (try rx.recv()).ok()
-                if move got is .Some(r_pump) {
-                    r_pump.run_pump()
-                    r_pump.release()
+                let pump_task = fork {
+                    let rx = given.share()
+                    defer std.sync.Receiver.release(move rx)
+                    let got: Option<bloodtv.relay.Relay> = (try rx.recv()).ok()
+                    if move got is .Some(r_pump) {
+                        r_pump.run_pump()
+                        r_pump.release()
+                    }
                 }
-            }
-            let fetch_task = fork {
-                let q = fetch_jobs.share()
-                let out = inbox.share()
-                let stop = cancel_bg.share()
-                run_playlist_fetcher(q, out, cache_path.clone(), stop)
-                Shared.release_mutex(move q)
-                Shared.release_mutex(move out)
-                Shared.release_atomic(move stop)
-            }
-            let epg_task = fork {
-                let q = epg_jobs.share()
-                let out = epg_inbox.share()
-                let stop = cancel_bg.share()
-                run_epg_fetcher(q, out, cache_path.clone(), stop)
-                Shared.release_mutex(move q)
-                Shared.release_mutex(move out)
-                Shared.release_atomic(move stop)
-            }
-            let logo_task = fork {
-                let q = logo_jobs.share()
-                let out = logo_inbox.share()
-                let stop = cancel_bg.share()
-                run_logo_fetcher(q, out, logo_dir, stop)
-                Shared.release_mutex(move q)
-                Shared.release_mutex(move out)
-                Shared.release_atomic(move stop)
-            }
+                let sync_task = fork {
+                    let rx = sync_given.share()
+                    let stop = cancel_bg.share()
+                    defer {
+                        std.sync.Receiver.release(move rx)
+                        Shared.release_atomic(move stop)
+                    }
+                    loop {
+                        if stop.with({ c => c.load(.Acquire) }) { break }
+                        match rx.try_recv() {
+                            .Ok((srv, raw_fd)) => {
+                                let fd = std.os.from_raw(raw_fd)
+                                srv.serve(fd)
+                                std.sys.Net.close_quiet(move fd)
+                                srv.release()
+                            }
+                            .Err(.Empty) => std.time.sleep(std.time.millis(25))
+                            .Err(.Closed) => break
+                        }
+                    }
+                }
+                let fetch_task = fork {
+                    let q = fetch_jobs.share()
+                    let out = inbox.share()
+                    let stop = cancel_bg.share()
+                    run_playlist_fetcher(q, out, cache_path.clone(), stop)
+                    Shared.release_mutex(move q)
+                    Shared.release_mutex(move out)
+                    Shared.release_atomic(move stop)
+                }
+                let epg_task = fork {
+                    let q = epg_jobs.share()
+                    let out = epg_inbox.share()
+                    let stop = cancel_bg.share()
+                    run_epg_fetcher(q, out, cache_path.clone(), stop)
+                    Shared.release_mutex(move q)
+                    Shared.release_mutex(move out)
+                    Shared.release_atomic(move stop)
+                }
+                let logo_task = fork {
+                    let q = logo_jobs.share()
+                    let out = logo_inbox.share()
+                    let stop = cancel_bg.share()
+                    run_logo_fetcher(q, out, logo_dir, stop)
+                    Shared.release_mutex(move q)
+                    Shared.release_mutex(move out)
+                    Shared.release_atomic(move stop)
+                }
 
-            code = window_loop(mut a, relay, fetch_jobs, inbox, epg_jobs, epg_inbox, logo_jobs, logo_inbox, lib_path, cache_path, move script)
+                code = window_loop(mut a, relay, sync_ch, sync_stop, fetch_jobs, inbox, epg_jobs, epg_inbox, logo_jobs, logo_inbox, lib_path, cache_path, move script)
 
-            cancel_bg.with { c => c.store(true, .Release) }
-            relay.stop()
-            std.tasks.Task.join_ok(move http_task)
-            std.tasks.Task.join_ok(move pump_task)
-            std.tasks.Task.join_ok(move fetch_task)
-            std.tasks.Task.join_ok(move epg_task)
-            std.tasks.Task.join_ok(move logo_task)
+                cancel_bg.with { c => c.store(true, .Release) }
+                sync_stop.with { s => s.store(true, .Release) }
+                relay.stop()
+                std.tasks.Task.join_ok(move http_task)
+                std.tasks.Task.join_ok(move pump_task)
+                std.tasks.Task.join_ok(move sync_task)
+                std.tasks.Task.join_ok(move fetch_task)
+                std.tasks.Task.join_ok(move epg_task)
+                std.tasks.Task.join_ok(move logo_task)
+            }
         }
         code
     }
 
     std.sync.Channel.close_drain(move relay_ch, { move r => r.release() })
+    std.sync.Channel.close_drain(move sync_ch, { move pair =>
+        let (srv, raw_fd) = move pair
+        srv.stop()
+        srv.release()
+        let fd = std.os.from_raw(raw_fd)
+        std.sys.Net.close_quiet(move fd)
+    })
     Shared.release_mutex(move fetch_jobs)
     Shared.release_mutex(move inbox)
     Shared.release_mutex(move epg_jobs)
@@ -200,6 +234,7 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
     Shared.release_mutex(move logo_jobs)
     Shared.release_mutex(move logo_inbox)
     Shared.release_atomic(move cancel_bg)
+    Shared.release_atomic(move sync_stop)
     relay.release()
     std.sys.Net.close_quiet(move listener)
     status
@@ -444,6 +479,8 @@ priv fn run_logo_fetcher(
 priv fn window_loop(
     mut a: App,
     relay: bloodtv.relay.Relay,
+    sync_ch: std.sync.Channel<(bloodtv.relay.SyncServer, i32)>,
+    sync_stop: Shared<Atomic<bool>>,
     fetch_jobs: Shared<Mutex<Vec<FetchJob>>>,
     inbox: Shared<Mutex<Vec<FetchResult>>>,
     epg_jobs: Shared<Mutex<Vec<str>>>,
@@ -724,6 +761,80 @@ priv fn window_loop(
                 .SaveLibrary => {
                     let _ = try std.sys.write_text(lib_path, std.json.encode(a.library))
                 }
+                .StartLanSync => {
+                    sync_stop.with { s => s.store(true, .Release) }
+                    std.time.sleep(std.time.millis(20))
+                    sync_stop.with { s => s.store(false, .Release) }
+                    let payload = bloodtv.core.export_backup_json(a.library, a.now_unix, true)
+                    let opened_sync: Option<(bloodtv.relay.SyncServer, std.os.Fd)> = try bloodtv.relay.SyncServer.open_with_stop(payload, sync_stop.share())
+                    if move opened_sync is .Some((srv, fd)) {
+                        a.sync_url = srv.sync_url()
+                        a.sync_code = srv.code.clone()
+                        if bloodtv.core.encode_qr(a.sync_url) is .Some(qr) {
+                            let (rgba, qw, qh) = qr.to_rgba(6, 3)
+                            let uploaded: Option<ui.ImageId> = .None
+                            let _ = r.with_window(.Main) { mut w =>
+                                uploaded = .Some(w.upload_image(rgba.view_of(), qw.to_u64(), qh.to_u64()))
+                            }
+                            a.sync_qr = uploaded
+                        }
+                        let raw_fd = std.os.into_raw(move fd)
+                        match sync_ch.send((move srv, raw_fd)) {
+                            .Ok(_) => {}
+                            .Err(.Full { item }) => {
+                                let (s2, fd2) = move item
+                                s2.stop(); s2.release()
+                                let f2 = std.os.from_raw(fd2)
+                                std.sys.Net.close_quiet(move f2)
+                            }
+                            .Err(.Closed { item }) => {
+                                let (s2, fd2) = move item
+                                s2.stop(); s2.release()
+                                let f2 = std.os.from_raw(fd2)
+                                std.sys.Net.close_quiet(move f2)
+                            }
+                        }
+                    } else {
+                        a.tell("Could not start LAN sync server")
+                    }
+                }
+                .StopLanSync => {
+                    sync_stop.with { s => s.store(true, .Release) }
+                }
+                .ExportBackupPanel => {
+                    if !headless {
+                        if bloodtv.window.ask_export_backup_file() is .Some(path) {
+                            let json = bloodtv.core.export_backup_json(a.library, a.now_unix, false)
+                            if (try std.sys.write_text(path, json)) is .Ok(_) {
+                                a.tell("Exported backup to ${short_label(path)}")
+                            } else {
+                                a.tell("Failed to write backup file")
+                            }
+                        }
+                    }
+                }
+                .ImportBackupPanel => {
+                    if !headless {
+                        if bloodtv.window.ask_import_backup_file() is .Some(path) {
+                            let read_bk: Option<str> = try std.sys.Fs.read_text(path)
+                            if read_bk is .Some(raw) {
+                                if bloodtv.core.parse_backup_json(raw) is .Some(bundle) {
+                                    let count = bloodtv.core.merge_backup(mut a.library, bundle, false)
+                                    a.pending.push(.SaveLibrary)
+                                    a.tell("Imported ${count} playlists from backup")
+                                    if !a.library.playlists.is_empty() {
+                                        let p = a.library.playlists[a.library.active_playlist].clone()
+                                        a.pending.push(.LoadPlaylistCached(p))
+                                    }
+                                } else {
+                                    a.tell("Invalid BloodTV backup JSON file")
+                                }
+                            } else {
+                                a.tell("Could not read backup file")
+                            }
+                        }
+                    }
+                }
             }
         }
 
@@ -845,6 +956,7 @@ priv fn window_loop(
     }
 
     save_active_vod_resume(mut a, screen)
+    sync_stop.with { s => s.store(true, .Release) }
     close_screen(mut screen, relay)
     let _ = try std.sys.write_text(lib_path, std.json.encode(a.library))
     0

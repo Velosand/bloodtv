@@ -42,6 +42,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
 
         if a.url_dialog_open { draw_url_dialog(a, mut v) }
         if a.epg_dialog_open { draw_epg_dialog(a, mut v) }
+        if a.sync_dialog_open { draw_sync_dialog(a, mut v) }
         if !a.notice.is_empty() { draw_notice(a, mut v) }
     }
 
@@ -95,6 +96,7 @@ priv fn bind_keys(a: App, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'o' }, cmd, .OpenFile)
     v.key(.Char { ch: 'l' }, cmd, .OpenUrlDialog)
     v.key(.Char { ch: 'e' }, cmd, .OpenEpgDialog)
+    v.key(.Char { ch: 's' }, cmd, .OpenSyncDialog)
     v.key(.Char { ch: 'r' }, cmd, .RefreshActive)
     v.key(.Char { ch: 'f' }, cmd, .ToggleFullscreen)
 
@@ -118,6 +120,8 @@ priv fn bind_keys(a: App, mut v: ui.View<Msg>) {
     } else if a.epg_dialog_open {
         v.key(.Escape, plain, .CloseEpgDialog)
         v.key(.Enter, plain, .SubmitEpgDialog)
+    } else if a.sync_dialog_open {
+        v.key(.Escape, plain, .CloseSyncDialog)
     } else {
         v.key(.Char { ch: 'g' }, plain, .ToggleTvGuide)
     }
@@ -149,6 +153,7 @@ priv fn draw_sidebar(a: App, mut v: ui.View<Msg>) {
             ui.kit.button(mut v, "add_url", "+ Source", btn_sec, .Dark, .OpenUrlDialog)
             ui.kit.button(mut v, "add_epg", "EPG", btn_sec, .Dark, .OpenEpgDialog)
         }
+        ui.kit.button(mut v, "sync_tv", "Sync to TV / Backup", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, fill: true }, .Dark, .OpenSyncDialog)
 
         // Saved playlists section with Reload & Delete controls
         let sec_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
@@ -802,6 +807,60 @@ priv fn draw_url_dialog(a: App, mut v: ui.View<Msg>) {
                 ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle { kind: .Ghost, size: .Md }, .Dark, .CloseUrlDialog)
                 let add_lbl = if a.dialog_xtream { "Connect Xtream" } else { "Load Playlist" }
                 ui.kit.button(mut v, "add", add_lbl, ui.kit.ButtonStyle { kind: .Primary, size: .Md }, .Dark, .SubmitUrlDialog)
+            }
+        }
+    }
+}
+
+priv fn draw_sync_dialog(a: App, mut v: ui.View<Msg>) {
+    let scrim = v.style(ui.Style { bg: .Some(c_scrim()) })
+    v.col("sync_scrim", ui.Box { h: .Fill, align: .Center, justify: .Center, style: scrim }) { mut v =>
+        let card = v.style(ui.Style {
+            bg: .Some(c_sidebar())
+            border: .Some(c_border())
+            border_w: 1.0
+            radius: 14.0
+            pad: ui.Insets.xy(24.0, 22.0)
+        })
+        v.col("sync_card", ui.Box { w: .Fixed { pt: 460.0 }, gap: 14.0, style: card }) { mut v =>
+            let t_st = v.style(ui.Style { font: f_title(), color: .Some(c_text()) })
+            v.text("st", "Sync to Android TV & JSON Backup", t_st)
+            let sub_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
+            v.text("ss", "Scan this QR code or enter the short LAN address in BloodTV for Android TV (same Wi-Fi). The server stops automatically when you close this dialog.", sub_st)
+
+            let qr_box_st = v.style(ui.Style {
+                bg: .Some(c_card())
+                border: .Some(c_border())
+                border_w: 1.0
+                radius: 12.0
+                pad: ui.Insets.xy(16.0, 14.0)
+            })
+            v.row("qr_panel", ui.Box { align: .Center, gap: 18.0, style: qr_box_st }) { mut v =>
+                if a.sync_qr is .Some(img_id) {
+                    let qr_st = v.style(ui.Style { radius: 8.0 })
+                    v.image_styled("qr_img", ui.Size { w: 164.0, h: 164.0 }, img_id, qr_st)
+                }
+                v.col("qr_info", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+                    let lbl_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
+                    let code_st = v.style(ui.Style { font: f_title(), color: .Some(c_text()) })
+                    let url_st = v.style(ui.Style { font: f_mono(), color: .Some(c_live()) })
+                    v.text("sc_l", "PAIRING CODE", lbl_st)
+                    let code_txt = if a.sync_code.is_empty() { "Starting..." } else { a.sync_code.clone() }
+                    v.text("sc_v", code_txt, code_st)
+                    v.text("su_l", "LAN SYNC URL", lbl_st)
+                    let url_txt = if a.sync_url.is_empty() { "Preparing local server..." } else { a.sync_url.clone() }
+                    v.text_box("su_v", url_txt, .Fill, .Hug, url_st)
+                }
+            }
+
+            ui.kit.divider_oriented(mut v, "sync_div", .Horizontal, .Dark)
+
+            v.row("bk_btns", ui.Box { justify: .SpaceBetween, align: .Center, gap: 8.0 }) { mut v =>
+                v.row("bk_io", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
+                    ui.kit.button(mut v, "exp_bk", "Export JSON Backup", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .ExportBackup)
+                    ui.kit.button(mut v, "imp_bk", "Import JSON Backup", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .ImportBackup)
+                }
+                ui.kit.button(mut v, "sync_done", "Done", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, .CloseSyncDialog)
             }
         }
     }

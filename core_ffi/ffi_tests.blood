@@ -132,4 +132,14 @@ test "core_ffi parses M3U, Xtream, XMLTV, fuzzy filter, and sample channels over
     let p9 = bloodtv_parse_xtream_series_info_json(std.bytes.of_str(sinfo_req), mut len)
     assert(!p9.is_null() && len > 20)
     bloodtv_free(.Some(p9))
+
+    // Backup JSON C-ABI export
+    let bk_json = bloodtv.core.export_backup_json(bloodtv.core.Library {
+        epg_url: "https://epg.example/g.xml"
+    }, 100, false)
+    assert(parse_backup_json_str(bk_json).contains("https://epg.example/g.xml"))
+    assert(parse_backup_json_str("bad") == "")
+    let p10 = bloodtv_parse_backup_json(std.bytes.of_str(bk_json), mut len)
+    assert(!p10.is_null() && len > 20)
+    bloodtv_free(.Some(p10))
 }

@@ -62,6 +62,10 @@ pub enum Effect {
     DeletePlaylistCache(str)
     LoadEpg(str)
     SaveLibrary
+    StartLanSync
+    StopLanSync
+    ExportBackupPanel
+    ImportBackupPanel
 }
 
 @derive(Eq, Show)
@@ -110,6 +114,10 @@ pub enum Msg {
     CloseSeries
     SelectSeason(u64)
     PlayEpisode(u64)
+    OpenSyncDialog
+    CloseSyncDialog
+    ExportBackup
+    ImportBackup
     DismissNotice
 }
 
@@ -145,6 +153,10 @@ pub struct App {
     pub xtream_pass: str = ""
     pub epg_dialog_open: bool = false
     pub epg_input: str = ""
+    pub sync_dialog_open: bool = false
+    pub sync_url: str = ""
+    pub sync_code: str = ""
+    pub sync_qr: Option<ui.ImageId> = .None
     pub loading_playlist: bool = false
     pub notice: str = ""
     pub pending: Vec<Effect> = []
@@ -485,6 +497,7 @@ pub fn App.hear(mut a: App, move msg: Msg) {
         .OpenUrlDialog => {
             a.url_dialog_open = true
             a.epg_dialog_open = false
+            a.sync_dialog_open = false
             a.url_input = ""
             a.name_input = ""
             a.xtream_user = ""
@@ -549,6 +562,7 @@ pub fn App.hear(mut a: App, move msg: Msg) {
         .OpenEpgDialog => {
             a.epg_dialog_open = true
             a.url_dialog_open = false
+            a.sync_dialog_open = false
             a.epg_input = a.library.epg_url.clone()
         }
         .CloseEpgDialog => {
@@ -668,6 +682,25 @@ pub fn App.hear(mut a: App, move msg: Msg) {
                     a.pending.push(.SaveLibrary)
                 }
             }
+        }
+        .OpenSyncDialog => {
+            a.sync_dialog_open = true
+            a.url_dialog_open = false
+            a.epg_dialog_open = false
+            a.pending.push(.StartLanSync)
+        }
+        .CloseSyncDialog => {
+            a.sync_dialog_open = false
+            a.sync_url = ""
+            a.sync_code = ""
+            a.sync_qr = .None
+            a.pending.push(.StopLanSync)
+        }
+        .ExportBackup => {
+            a.pending.push(.ExportBackupPanel)
+        }
+        .ImportBackup => {
+            a.pending.push(.ImportBackupPanel)
         }
         .DismissNotice => {
             a.notice = ""

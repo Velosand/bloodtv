@@ -172,6 +172,13 @@ pub fn parse_xtream_series_info_json_str(req_json: str) -> str {
     std.json.encode(info)
 }
 
+pub fn parse_backup_json_str(raw: str) -> str {
+    match bloodtv.core.parse_backup_json(raw) {
+        .Some(b) => std.json.encode(b)
+        .None => ""
+    }
+}
+
 priv fn bytes_to_str(raw: [u8]) -> str {
     match (try std.bytes.to_str(raw)) {
         .Ok(s) => s.clone()
@@ -271,4 +278,10 @@ pub fn bloodtv_parse_xtream_series_json(req_json: [u8], mut out_len: u64) -> std
 pub fn bloodtv_parse_xtream_series_info_json(req_json: [u8], mut out_len: u64) -> std.ffi.MutPtr<u8> {
     let text = bytes_to_str(req_json)
     provide { CMem } { provide { std.Unsafe } { alloc_c_string(parse_xtream_series_info_json_str(text), mut out_len) } }
+}
+
+@export("bloodtv_parse_backup_json")
+pub fn bloodtv_parse_backup_json(raw: [u8], mut out_len: u64) -> std.ffi.MutPtr<u8> {
+    let text = bytes_to_str(raw)
+    provide { CMem } { provide { std.Unsafe } { alloc_c_string(parse_backup_json_str(text), mut out_len) } }
 }
