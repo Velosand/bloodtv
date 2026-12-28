@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-VERSION="${VERSION:-0.6.0}"
+VERSION="${VERSION:-0.6.1}"
 
 export PATH="$HOME/.blood/bin:$PATH"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Library/Android/sdk}"
@@ -39,7 +39,7 @@ ls -lh "$ROOT/android/app/src/main/jniLibs/arm64-v8a/libbloodtv_core.so"
 echo "==> 2/3 Ensuring Gradle wrapper & sdk.dir"
 printf "sdk.dir=%s\n" "$ANDROID_HOME" > "$ROOT/android/local.properties"
 if [[ ! -x "$ROOT/android/gradlew" ]]; then
-    (cd "$ROOT/android" && gradle wrapper --gradle-version 8.14.9)
+    (cd "$ROOT/android" && gradle wrapper --gradle-version 9.9.4)
 fi
 
 echo "==> 3/3 Building Android TV Release APK"

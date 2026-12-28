@@ -493,7 +493,7 @@ test "update dialog, background checks, install, and relaunch transitions" {
     a.set_update_stage(.Failed("offline"))
     assert a.update_stage is .Failed(_)
     a.hear(.CheckUpdate)
-    let info = bloodtv.core.UpdateInfo { version: "0.6.0", zip_url: "https://gh/a.zip" }
+    let info = bloodtv.core.UpdateInfo { version: "0.6.1", zip_url: "https://gh/a.zip" }
     a.set_update_stage(.Available(info.clone()))
 
     // Relaunch does nothing until the update is installed.
@@ -504,8 +504,8 @@ test "update dialog, background checks, install, and relaunch transitions" {
     a.hear(.InstallUpdate)
     assert a.pending == [.InstallUpdate(info)]
     a.hear(.CloseUpdateDialog)
-    a.set_update_stage(.Ready("0.6.0"))
-    assert a.notice.contains("0.6.0")
+    a.set_update_stage(.Ready("0.6.1"))
+    assert a.notice.contains("0.6.1")
     a.pending = []
     a.hear(.OpenUpdateDialog)
     assert a.pending.is_empty()
@@ -546,27 +546,27 @@ test "install_update swaps in a verified app and leaves the old one alone on eve
         let installed_dir = dir.join("installed")?
         let new_dir = dir.join("new")?
         let path = make_test_app(installed_dir, "0.5.0")?
-        let fresh = make_test_app(new_dir, "0.6.0")?
+        let fresh = make_test_app(new_dir, "0.6.1")?
         let zip_path = dir.join("u.zip")?
         assert tool_ok("/usr/bin/ditto", ["-c", "-k", "--keepParent", fresh, zip_path.clone()])
         let zip = std.sys.Fs.read(zip_path)?
 
         let app = RunningApp { path: path.clone(), version: "0.5.0" }
         let adhoc = TrustPolicy { requirement: "=identifier \"dev.bloodtv.BloodTV\"", notarized: false }
-        let info = bloodtv.core.UpdateInfo { version: "0.6.0", sha256: sha256_hex(zip.view_of()) }
+        let info = bloodtv.core.UpdateInfo { version: "0.6.1", sha256: sha256_hex(zip.view_of()) }
 
         // Wrong checksum, not our signature, a version other than the one offered, not a zip, no bundle
-        let bad_sum = bloodtv.core.UpdateInfo { version: "0.6.0", sha256: "00" }
+        let bad_sum = bloodtv.core.UpdateInfo { version: "0.6.1", sha256: "00" }
         assert install_update(app, bad_sum, zip.view_of(), adhoc) is .Failed(m1) && m1.contains("damaged")
         assert install_update(app, info, zip.view_of(), release_policy()) is .Failed(m2) && m2.contains("signature")
         let other = bloodtv.core.UpdateInfo { version: "0.7.0" }
         assert install_update(app, other, zip.view_of(), adhoc) is .Failed(m3) && m3.contains("expected version")
-        assert install_update(app, bloodtv.core.UpdateInfo { version: "0.6.0" }, std.bytes.of_str("nope").view_of(), adhoc) is .Failed(_)
+        assert install_update(app, bloodtv.core.UpdateInfo { version: "0.6.1" }, std.bytes.of_str("nope").view_of(), adhoc) is .Failed(_)
         assert install_update(RunningApp {}, info, zip.view_of(), adhoc) is .Failed(_)
         assert bundle_version(path) == "0.5.0"
 
-        assert install_update(app, info, zip.view_of(), adhoc) == .Ready("0.6.0")
-        assert bundle_version(path) == "0.6.0"
+        assert install_update(app, info, zip.view_of(), adhoc) == .Ready("0.6.1")
+        assert bundle_version(path) == "0.6.1"
         assert !std.sys.Fs.exists(std.path.join(installed_dir, ".BloodTV-update"))?
     }
 }
@@ -578,7 +578,7 @@ test "check_for_update reports available, current, and rate-limited replies over
         let port = std.sys.Net.local_port(listener)?
         let raw_fd = listener.borrow().raw_fd()
         let url = "http://127.0.0.1:${port}/latest"
-        let body = "{\"tag_name\":\"v0.6.0\",\"assets\":[]}"
+        let body = "{\"tag_name\":\"v0.6.1\",\"assets\":[]}"
         scope {
             let srv = fork {
                 let fd = std.os.from_raw(raw_fd)
@@ -593,8 +593,8 @@ test "check_for_update reports available, current, and rate-limited replies over
                 }
                 let _ = std.os.into_raw(move fd)
             }
-            assert check_for_update(url, "0.5.0", { => true }) is .Available(info) && info.version == "0.6.0"
-            assert check_for_update(url, "0.6.0", { => true }) is .UpToDate
+            assert check_for_update(url, "0.5.0", { => true }) is .Available(info) && info.version == "0.6.1"
+            assert check_for_update(url, "0.6.1", { => true }) is .UpToDate
             assert check_for_update(url, "0.5.0", { => true }) is .Failed(why) && why.contains("limiting")
             std.tasks.Task.join_ok(move srv)
         }
