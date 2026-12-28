@@ -108,6 +108,10 @@ private fun BloodTvApp(vm: BloodTvViewModel = viewModel()) {
                 channel = playing,
                 epgEntry = state.epg.entries[playing.epgKey()],
                 isFavorite = playing.url in state.favorites,
+                initialResumeMs = if (playing.isVod) state.resumePositionsMs[playing.url] ?: 0L else 0L,
+                onSaveResume = { posMs, durMs ->
+                    if (playing.isVod) vm.saveResumePosition(playing.url, posMs, durMs)
+                },
                 onBack = { vm.closePlayer() },
                 onToggleFavorite = { vm.toggleFavorite(playing.url) },
                 onZapPrev = { vm.zapChannel(-1) },
@@ -222,6 +226,16 @@ private fun BrowseScreen(state: BloodTvUiState, vm: BloodTvViewModel) {
                         )
                     }
                 }
+                if (state.series.isNotEmpty()) {
+                    item {
+                        SidebarItem(
+                            label = "Series",
+                            badge = "${state.series.size}",
+                            selected = state.section == NavSection.SERIES,
+                            onClick = { vm.selectSection(NavSection.SERIES) },
+                        )
+                    }
+                }
                 item {
                     SidebarItem(
                         label = "TV Guide",
@@ -303,6 +317,7 @@ private fun BrowseScreen(state: BloodTvUiState, vm: BloodTvViewModel) {
                     NavSection.ALL -> "All Channels"
                     NavSection.FAVORITES -> "Favorites"
                     NavSection.VOD -> "Movies (VOD)"
+                    NavSection.SERIES -> state.activeSeries?.name?.ifBlank { "Series" } ?: "Series"
                     NavSection.TV_GUIDE -> "TV Guide"
                     NavSection.GROUP -> state.selectedGroup.ifEmpty { "Group" }
                 }
@@ -357,6 +372,8 @@ private fun BrowseScreen(state: BloodTvUiState, vm: BloodTvViewModel) {
 
             if (state.section == NavSection.TV_GUIDE) {
                 TvGuideTimeline(state = state, onPlay = { vm.playChannel(it) })
+            } else if (state.section == NavSection.SERIES) {
+                SeriesBrowser(state = state, vm = vm)
             } else {
                 ChannelList(
                     state = state,
@@ -393,6 +410,7 @@ private fun ChannelList(
                 channel = ch,
                 nowNext = epgEntry?.nowNext,
                 isFavorite = isFav,
+                resumeMs = if (ch.isVod) state.resumePositionsMs[ch.url] ?: 0L else 0L,
                 onClick = { onPlay(ch) },
                 onToggleFav = { onToggleFav(ch) },
             )
@@ -405,6 +423,7 @@ private fun ChannelRow(
     channel: Channel,
     nowNext: NowNext?,
     isFavorite: Boolean,
+    resumeMs: Long = 0L,
     onClick: () -> Unit,
     onToggleFav: () -> Unit,
 ) {
@@ -463,14 +482,16 @@ private fun ChannelRow(
                 )
                 if (channel.isVod) {
                     Spacer(Modifier.width(8.dp))
+                    val vodLabel = if (resumeMs >= 5_000L) "RESUME ${formatMmSs(resumeMs)}" else "VOD"
+                    val vodBg = if (resumeMs >= 5_000L) Color(0xFF10B981) else Crimson
                     Text(
-                        text = "VOD",
+                        text = vodLabel,
                         color = Color.White,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier
                             .clip(RoundedCornerShape(4.dp))
-                            .background(Crimson)
+                            .background(vodBg)
                             .padding(horizontal = 6.dp, vertical = 2.dp)
                     )
                 }
@@ -514,6 +535,152 @@ private fun ChannelRow(
             )
         }
     }
+}
+
+@Composable
+private fun SeriesBrowser(state: BloodTvUiState, vm: BloodTvViewModel) {
+    val active = state.activeSeries
+    if (active != null) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+            ) {
+                TvActionButton("<- Back", false, onClick = { vm.closeSeries() })
+                if (active.seasons.isNotEmpty()) {
+                    for (sNum in active.seasons.take(12)) {
+                        TvActionButton(
+                            label = "S$sNum",
+                            accent = state.activeSeason == sNum,
+                            onClick = { vm.selectSeason(sNum) },
+                        )
+                    }
+                }
+            }
+            if (state.loadingSeriesInfo) {
+                LinearProgressIndicator(
+                    color = Crimson,
+                    trackColor = BgCard,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+                )
+            }
+            val eps = active.episodes.filter { active.seasons.isEmpty() || it.season == state.activeSeason }
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(eps, key = { "${it.season}_${it.id}" }) { ep ->
+                    val resumeMs = state.resumePositionsMs[ep.url] ?: 0L
+                    var focused by remember { mutableStateOf(false) }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(if (focused) BgCardFocused else BgCard)
+                            .border(if (focused) 2.dp else 1.dp, if (focused) Crimson else BorderSubtle, RoundedCornerShape(12.dp))
+                            .onFocusChanged { focused = it.isFocused }
+                            .focusable()
+                            .clickable { vm.playEpisode(ep, active.name) }
+                            .padding(horizontal = 16.dp, vertical = 12.dp)
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "E${ep.episodeNum} · ${ep.title}",
+                                color = TextPrimary,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (ep.plot.isNotBlank()) {
+                                Text(
+                                    text = ep.plot,
+                                    color = TextMuted,
+                                    fontSize = 12.sp,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        if (resumeMs >= 5_000L) {
+                            Text(
+                                text = "RESUME ${formatMmSs(resumeMs)}",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(Color(0xFF10B981))
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+        return
+    }
+
+    val q = state.query.trim().lowercase()
+    val filtered = if (q.isEmpty()) state.series else state.series.filter {
+        it.name.lowercase().contains(q) || it.group.lowercase().contains(q)
+    }
+    if (filtered.isEmpty()) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("No series available.", color = TextMuted, fontSize = 16.sp)
+        }
+        return
+    }
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier.fillMaxSize()
+    ) {
+        items(filtered, key = { it.seriesId }) { s ->
+            var focused by remember { mutableStateOf(false) }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (focused) BgCardFocused else BgCard)
+                    .border(if (focused) 2.dp else 1.dp, if (focused) Crimson else BorderSubtle, RoundedCornerShape(12.dp))
+                    .onFocusChanged { focused = it.isFocused }
+                    .focusable()
+                    .clickable { vm.openSeries(s) }
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = s.name,
+                        color = TextPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        text = s.group + (if (s.rating.isNotBlank()) " · ★ ${s.rating}" else ""),
+                        color = TextMuted,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun formatMmSs(ms: Long): String {
+    val total = (ms / 1000L).coerceAtLeast(0L)
+    val h = total / 3600L
+    val m = (total % 3600L) / 60L
+    val s = total % 60L
+    val mm = m.toString().padStart(2, '0')
+    val ss = s.toString().padStart(2, '0')
+    return if (h > 0) "$h:$mm:$ss" else "$mm:$ss"
 }
 
 @Composable
@@ -626,6 +793,8 @@ private fun PlayerScreen(
     channel: Channel,
     epgEntry: EpgEntry?,
     isFavorite: Boolean,
+    initialResumeMs: Long = 0L,
+    onSaveResume: (Long, Long) -> Unit = { _, _ -> },
     onBack: () -> Unit,
     onToggleFavorite: () -> Unit,
     onZapPrev: () -> Unit,
@@ -656,6 +825,9 @@ private fun PlayerScreen(
             .build()
             .apply {
                 setMediaItem(MediaItem.fromUri(channel.url))
+                if (channel.isVod && initialResumeMs >= 5_000L) {
+                    seekTo(initialResumeMs)
+                }
                 playWhenReady = true
                 prepare()
             }
@@ -696,8 +868,24 @@ private fun PlayerScreen(
         }
         exoPlayer.addListener(listener)
         onDispose {
+            if (channel.isVod) {
+                onSaveResume(exoPlayer.currentPosition, exoPlayer.duration.coerceAtLeast(0L))
+            }
             exoPlayer.removeListener(listener)
             exoPlayer.release()
+        }
+    }
+
+    LaunchedEffect(exoPlayer, channel.url, channel.isVod) {
+        if (channel.isVod) {
+            while (true) {
+                delay(5000L)
+                val pos = exoPlayer.currentPosition
+                val dur = exoPlayer.duration.coerceAtLeast(0L)
+                if (pos >= 5_000L) {
+                    onSaveResume(pos, dur)
+                }
+            }
         }
     }
 

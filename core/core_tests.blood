@@ -350,6 +350,34 @@ test "Xtream Codes URL builders and Live/VOD JSON decoders" {
     let combined: Vec<Channel> = [live[0].clone(), vod[0].clone()]
     assert filter_vod_channels(combined.view_of(), "").len() == 1
     assert filter_vod_channels(combined.view_of(), "dune").len() == 1
+
+    // Series list, SeriesInfo (seasons + episodes), Episode.to_channel, and VOD resume positions
+    assert cfg.series_stream_url("77", "mkv") == "http://provider.example:8080/series/alice/secret/77.mkv"
+    assert cfg.series_stream_url("77", "") == "http://provider.example:8080/series/alice/secret/77.mp4"
+    assert cfg.series_info_url("12") == "http://provider.example:8080/player_api.php?username=alice&password=secret&action=get_series_info&series_id=12"
+
+    let ser_cats = parse_xtream_categories("[{\"category_id\":\"5\",\"category_name\":\"Drama\"}]")
+    let ser_list = parse_xtream_series("[{\"series_id\":12,\"name\":\"Severance\",\"category_id\":\"5\",\"cover\":\"https://l/s.jpg\",\"plot\":\"Office thriller\",\"rating\":\"8.7\"}]", ser_cats)
+    assert ser_list.len() == 1 && ser_list[0].name == "Severance" && ser_list[0].group == "Drama"
+    assert filter_series(ser_list.view_of(), "").len() == 1
+    assert filter_series(ser_list.view_of(), "sever").len() == 1
+
+    let sinfo_json = "{\"info\":{\"name\":\"Severance\",\"plot\":\"Office\",\"cover\":\"https://l/s.jpg\"},\"episodes\":{\"2\":[{\"id\":\"201\",\"episode_num\":1,\"title\":\"Hello Ms. Cobel\",\"container_extension\":\"mp4\",\"info\":{\"duration_secs\":3000}}],\"1\":[{\"id\":\"102\",\"episode_num\":2,\"title\":\"Half Loop\",\"container_extension\":\"mkv\"},{\"id\":\"101\",\"episode_num\":1,\"title\":\"Good News\",\"container_extension\":\"mp4\"}]}}"
+    let sinfo = parse_xtream_series_info(cfg, "12", sinfo_json)
+    assert sinfo.seasons.len() == 2 && sinfo.seasons[0] == 1 && sinfo.seasons[1] == 2
+    assert sinfo.episodes.len() == 3
+    assert sinfo.episodes[0].id == "101" && sinfo.episodes[1].id == "102" && sinfo.episodes[2].id == "201"
+    let ep_ch = sinfo.episodes[0].to_channel("Severance")
+    assert ep_ch.is_vod && ep_ch.url == "http://provider.example:8080/series/alice/secret/101.mp4" && ep_ch.name.contains("S01E01")
+
+    let lib = Library {}
+    assert lib.resume_position(ep_ch.url) == 0.0
+    lib.set_resume_position(ep_ch.url, 3.0, 1000.0)
+    assert lib.resume_position(ep_ch.url) == 0.0 // < 5s ignored
+    lib.set_resume_position(ep_ch.url, 125.0, 1000.0)
+    assert lib.resume_position(ep_ch.url) == 125.0
+    lib.set_resume_position(ep_ch.url, 960.0, 1000.0)
+    assert lib.resume_position(ep_ch.url) == 0.0 // >= 95% auto-cleared
 }
 
 test "Library.remove_playlist and Epg.programs_in_window with format_hhmm" {

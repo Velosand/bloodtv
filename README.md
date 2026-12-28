@@ -231,7 +231,7 @@ BloodTV is actively moving toward a rock-solid **`v1.0.0`** for both **macOS (Ap
 
 #### `v0.5.0` — Scale, Series & Seamless TV Setup
 - [x] **SQLite channel & EPG cache (`pkg/bsqlite`)** for instant startup and flat memory on 50k–200k channel playlists
-- [ ] **Xtream Codes Series (Seasons & Episodes)** + VOD resume playback position
+- [x] **Xtream Codes Series (Seasons & Episodes)** + VOD resume playback position
 - [ ] **Mac → Android TV QR / LAN playlist sync** & JSON backup export/import (no typing long URLs with a TV remote)
 
 #### `v0.6.0` — Playback Hardening & Native Polish
