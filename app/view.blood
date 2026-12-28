@@ -26,6 +26,26 @@ priv fn f_body() -> ui.Font { ui.Font { size_pt: 13.0, face: ui.FACE_REGULAR, ex
 priv fn f_small() -> ui.Font { ui.Font { size_pt: 11.5, face: ui.FACE_MEDIUM, explicit_face: true } }
 priv fn f_mono() -> ui.Font { ui.Font { size_pt: 11.0, face: ui.FACE_MONO, explicit_face: true } }
 
+/// Hashes everything a row shows. A row is rebuilt only when its stamp changes, so every input it
+/// draws or sends in a message has to go in.
+priv struct Stamp { h: u64 = 0 }
+
+priv fn Stamp.text(mut s: Stamp, t: str) { s.h = std.hash.wyhash(t, std.hash.mix64(s.h) ^ t.len()) }
+priv fn Stamp.num(mut s: Stamp, n: u64) { s.h = std.hash.mix64(s.h) ^ n }
+
+priv fn Stamp.channel(mut s: Stamp, vis_idx: u64, ch: bloodtv.core.Channel, logo: Option<ui.ImageId>) {
+    s.num(vis_idx)
+    s.text(ch.name)
+    s.text(ch.group)
+    s.text(ch.url)
+    s.num(if ch.is_vod { 1 } else { 0 })
+    s.text(match logo { .Some(id) => "${id}", .None => "" })
+}
+
+priv fn logo_of(a: App, ch: bloodtv.core.Channel) -> Option<ui.ImageId> {
+    if ch.logo.is_empty() { .None } else { a.logos.get_cloned(ch.logo) }
+}
+
 pub fn draw(a: App, mut v: ui.View<Msg>) {
     let root_bg: Option<ui.Color> = if a.is_clear_main() {
         .None
@@ -304,7 +324,19 @@ priv fn draw_sidebar(a: App, mut v: ui.View<Msg>) {
     }
 }
 
+/// `msg` must depend only on `key` and `label`.
 priv fn sidebar_item(mut v: ui.View<Msg>, key: str, label: str, badge: str, active: bool, move msg: Msg) {
+    let stamp = Stamp {}
+    stamp.text(label)
+    stamp.text(badge)
+    stamp.num(if active { 1 } else { 0 })
+    if v.begin_memo(key, stamp.h) is .Some(m) {
+        build_sidebar_item(mut v, key, label, badge, active, move msg)
+        v.end_memo(move m)
+    }
+}
+
+priv fn build_sidebar_item(mut v: ui.View<Msg>, key: str, label: str, badge: str, active: bool, move msg: Msg) {
     let st = v.style(ui.Style {
         bg: if active { .Some(c_accent_soft()) } else { .None }
         hover_bg: .Some(if active { c_accent_soft() } else { c_card() })
@@ -529,8 +561,36 @@ priv fn draw_tv_guide_row(
     track_w: f32,
     mut v: ui.View<Msg>,
 ) {
-    let span_f = (win_end - win_start).to_f64()
     let progs = a.epg_window_for(ch, win_start, win_end)
+    let logo = logo_of(a, ch)
+    let stamp = Stamp {}
+    stamp.channel(vis_idx, ch, logo)
+    stamp.num(win_start.cast_unsigned())
+    stamp.num(win_end.cast_unsigned())
+    for p in progs {
+        stamp.num(p.start.cast_unsigned())
+        stamp.num(p.stop.cast_unsigned())
+        stamp.text(p.title)
+        stamp.num(if p.start <= now && now < p.stop { 1 } else { 0 })
+    }
+    if v.begin_memo("tgr_${vis_idx}", stamp.h) is .Some(m) {
+        build_tv_guide_row(vis_idx, ch, logo, progs.view_of(), win_start, win_end, now, track_w, mut v)
+        v.end_memo(move m)
+    }
+}
+
+priv fn build_tv_guide_row(
+    vis_idx: u64,
+    ch: bloodtv.core.Channel,
+    logo: Option<ui.ImageId>,
+    progs: [bloodtv.core.Program],
+    win_start: i64,
+    win_end: i64,
+    now: i64,
+    track_w: f32,
+    mut v: ui.View<Msg>,
+) {
+    let span_f = (win_end - win_start).to_f64()
     let row_st = v.style(ui.Style {
         bg: .Some(c_card())
         border: .Some(c_border())
@@ -543,7 +603,7 @@ priv fn draw_tv_guide_row(
         let ch_st = v.style(ui.Style { hover_bg: .Some(c_card_hover()), radius: 6.0, pad: ui.Insets.xy(6.0, 4.0) })
         v.row("tgch", ui.Box { w: .Fixed { pt: 196.0 }, align: .Center, gap: 8.0, style: ch_st }) { mut v =>
             v.on_click(.PlayVisible(vis_idx))
-            if !ch.logo.is_empty() && a.logos.get_cloned(ch.logo) is .Some(img_id) {
+            if logo is .Some(img_id) {
                 let logo_st = v.style(ui.Style { radius: 4.0 })
                 v.image_styled("tgl", ui.Size { w: 32.0, h: 22.0 }, img_id, logo_st)
             }
@@ -608,6 +668,36 @@ priv fn draw_tv_guide_row(
 }
 
 priv fn draw_channel_row(a: App, vis_idx: u64, ch: bloodtv.core.Channel, mut v: ui.View<Msg>) {
+    let nn = a.epg_for(ch)
+    // Whole device pixels on a 2x display: the row changes only when the bar visibly moves
+    let bar_w = std.num.max((nn.progress * 360.0).round() / 2.0, 4.0)
+    let logo = logo_of(a, ch)
+    let resume_s = if ch.is_vod { a.library.resume_position(ch.url) } else { 0.0 }
+    let is_fav = a.library.is_favorite(ch.url)
+
+    let stamp = Stamp {}
+    stamp.channel(vis_idx, ch, logo)
+    stamp.text(match nn.now { .Some(p) => "=${p.title}", .None => "" })
+    stamp.text(match nn.next { .Some(p) => "=${p.title}", .None => "" })
+    stamp.num((bar_w * 2.0).to_u64())
+    stamp.text(if resume_s >= 5.0 { format_duration_mmss(resume_s) } else { "" })
+    stamp.num(if is_fav { 1 } else { 0 })
+    if v.begin_memo("ch_${vis_idx}", stamp.h) is .Some(m) {
+        build_channel_row(vis_idx, ch, logo, nn, bar_w, resume_s, is_fav, mut v)
+        v.end_memo(move m)
+    }
+}
+
+priv fn build_channel_row(
+    vis_idx: u64,
+    ch: bloodtv.core.Channel,
+    logo: Option<ui.ImageId>,
+    nn: bloodtv.core.NowNext,
+    bar_w: f32,
+    resume_s: f64,
+    is_fav: bool,
+    mut v: ui.View<Msg>,
+) {
     let row_st = v.style(ui.Style {
         bg: .Some(c_card())
         hover_bg: .Some(c_card_hover())
@@ -620,7 +710,7 @@ priv fn draw_channel_row(a: App, vis_idx: u64, ch: bloodtv.core.Channel, mut v: 
         v.row("play_hit", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
             v.on_click(.PlayVisible(vis_idx))
             // Channel logo thumbnail (if decoded) or channel number badge
-            if !ch.logo.is_empty() && a.logos.get_cloned(ch.logo) is .Some(img_id) {
+            if logo is .Some(img_id) {
                 let logo_st = v.style(ui.Style { radius: 6.0 })
                 v.image_styled("logo", ui.Size { w: 40.0, h: 28.0 }, img_id, logo_st)
             } else {
@@ -636,7 +726,6 @@ priv fn draw_channel_row(a: App, vis_idx: u64, ch: bloodtv.core.Channel, mut v: 
             }
 
             // Name, group, and EPG Now/Next + progress bar
-            let nn = a.epg_for(ch)
             v.col("meta", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
                 v.row("nm_row", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                     let name_st = v.style(ui.Style { font: f_heading(), color: .Some(c_text()) })
@@ -655,16 +744,14 @@ priv fn draw_channel_row(a: App, vis_idx: u64, ch: bloodtv.core.Channel, mut v: 
                     }
                     // EPG progress bar
                     let track_st = v.style(ui.Style { bg: .Some(c_bar_track()), radius: 2.0 })
-                    let fill_w = std.num.max(nn.progress * 180.0, 4.0)
                     let fill_st = v.style(ui.Style { bg: .Some(c_accent()), radius: 2.0 })
                     v.row("epg_bar", ui.Box { w: .Fixed { pt: 180.0 }, h: .Fixed { pt: 3.0 }, style: track_st }) { mut v =>
-                        v.row("epg_fill", ui.Box { w: .Fixed { pt: fill_w }, h: .Fixed { pt: 3.0 }, style: fill_st }) { mut _v => {} }
+                        v.row("epg_fill", ui.Box { w: .Fixed { pt: bar_w }, h: .Fixed { pt: 3.0 }, style: fill_st }) { mut _v => {} }
                     }
                 }
             }
 
             // Stream format badge (VOD / Resume / HLS / TS -> HLS / MP4)
-            let resume_s = if ch.is_vod { a.library.resume_position(ch.url) } else { 0.0 }
             let (kind_lbl, kind_col) = if ch.is_vod && resume_s >= 5.0 {
                 ("Resume ${format_duration_mmss(resume_s)}", ui.Color.from_rgb(0x10B981, 0.28))
             } else if ch.is_vod {
@@ -688,7 +775,6 @@ priv fn draw_channel_row(a: App, vis_idx: u64, ch: bloodtv.core.Channel, mut v: 
         }
 
         // Favorite star toggle
-        let is_fav = a.library.is_favorite(ch.url)
         let star_lbl = if is_fav { "★" } else { "☆" }
         let fav_btn = ui.kit.ButtonStyle { kind: if is_fav { .Primary } else { .Ghost }, size: .Sm }
         ui.kit.button(mut v, "fav_${vis_idx}", star_lbl, fav_btn, .Dark, .ToggleFavorite(ch.url.clone()))

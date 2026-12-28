@@ -1,0 +1,48 @@
+/// Guides that don't look like the common case: the parser has shortcuts for that one.
+namespace bloodtv.core
+
+priv fn listing(epg: Epg) -> str {
+    let out = ""
+    for p in epg.all_programs() { out.push("${p.channel_id}|${p.start}|${p.stop}|${p.title}|${p.desc}\n") }
+    out
+}
+
+test "guide programmes keep their channel, times, and text however the file is written" {
+    let doc = """
+<?xml version="1.0"?>
+<!DOCTYPE tv SYSTEM "xmltv.dtd">
+<tv>
+<programme start="20261227160000 +0000" stop="20261227170000 +0000" channel="One.tv"><title>First</title><desc>D1</desc></programme>
+<programme channel='TWO &amp; Co' stop='20261227180000 +0100' start='20261227160000 +0100'><title> Padded </title></programme>
+<programme start="20261227170000 +0000" stop="20261227180000 +0000" channel="one.TV"><title>Back &amp; again</title><title>Second title</title><desc>a<!-- cut --> b &lt;c&gt;</desc><desc>ignored</desc></programme>
+<programme start="20261227180000" stop="20261227190000" channel=" one.tv "><title><![CDATA[<programme> & co]]></title></programme>
+<programme start="20261227190000 -0230" stop="20261227200000 -0230" x:channel="alt" channel="One.tv"><title>Prefixed</title></programme>
+<programme start="bad" stop="20261227200000 +0000" channel="One.tv"><title>No start</title></programme>
+<programme start="20261227200000 +0000" channel="One.tv"><title>No stop</title></programme>
+<programme start="20261227200000 +0000" stop="20261227210000 +0000" channel=""><title>No channel</title></programme>
+<programme start="20261227210000 +0000" stop="20261227200000 +0000" channel="One.tv"><title>Backwards</title></programme>
+<programme start="20261227200000 +0000" stop="20261227210000 +0000" channel="One.tv"><title>  </title></programme>
+<programme start="  20261227210000 +0000  " stop="2026122722&#48;000 +0000" channel="One.tv"><title>Odd times</title><desc>
+ wrapped
+</desc></programme>
+</tv>
+"""
+    let epg = parse_xmltv(std.bytes.of_str(doc))
+    let expected = """
+one.tv|1798387200|1798390800|First|D1
+one.tv|1798390800|1798394400|Back & again|a b <c>
+one.tv|1798394400|1798398000|<programme> & co|
+one.tv|1798405200|1798408800|Odd times|wrapped
+two & co|1798383600|1798390800|Padded|
+alt|1798407000|1798410600|Prefixed|
+"""
+    assert listing(epg) == "${expected}\n"
+    assert epg.total_programs == 6
+}
+
+test "a guide cut short keeps the programmes before the break" {
+    let whole = "<tv><programme start=\"20261227160000 +0000\" stop=\"20261227170000 +0000\" channel=\"a\"><title>Kept</title></programme>"
+    let epg = parse_xmltv(std.bytes.of_str("${whole}<programme start=\"20261227170000 +0000\" stop=\"2026"))
+    assert listing(epg) == "a|1798387200|1798390800|Kept|\n"
+    assert parse_xmltv(std.bytes.of_str("${whole}<programme start=x>")).total_programs == 1
+}

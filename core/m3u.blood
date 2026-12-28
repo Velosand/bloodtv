@@ -39,9 +39,9 @@ pub fn stream_kind_of_url(url: str) -> StreamKind {
 
 /// Extracts an XMLTV EPG URL from an `#EXTM3U` header (`url-tvg="..."` or `x-tvg-url="..."`), if present.
 pub fn parse_m3u_epg_url(raw: str) -> Option<str> {
-    let text = strip_utf8_bom(raw)
-    for raw_line in text.lines() {
-        let line = raw_line.trim()
+    let lines = Lines { pos: utf8_bom_len(raw) }
+    while lines.next(raw) is .Some((from, to)) {
+        let line = std.text.trim_view(raw[from..to])
         if line.is_empty() { continue }
         if !line.starts_with("#EXTM3U") { return .None }
         let rest = line[7..].trim()
@@ -87,15 +87,15 @@ pub fn parse_m3u_epg_url(raw: str) -> Option<str> {
 /// Supports #EXTINF attributes (tvg-id, tvg-name, tvg-logo, group-title), #EXTGRP,
 /// #EXTVLCOPT:http-user-agent / http-referrer, and Kodi-style `url|Header=Val` suffixes.
 pub fn parse_m3u(raw: str) -> Vec<Channel> {
-    let text = strip_utf8_bom(raw)
+    let lines = Lines { pos: utf8_bom_len(raw) }
     let channels: Vec<Channel> = []
     let pending: Option<Channel> = .None
     let pending_group = ""
     let pending_ua = ""
     let pending_ref = ""
 
-    for raw_line in text.lines() {
-        let line = raw_line.trim()
+    while lines.next(raw) is .Some((from, to)) {
+        let line = std.text.trim_view(raw[from..to])
         if line.is_empty() { continue }
         if line.starts_with("#EXTM3U") { continue }
 
@@ -194,13 +194,14 @@ pub fn parse_m3u(raw: str) -> Vec<Channel> {
 /// `-1 tvg-id="bbc1.uk" tvg-logo="https://..." group-title="UK, News",BBC One HD`
 priv fn parse_extinf(rest: str) -> Channel {
     let comma = find_unquoted_comma(rest)
-    let (meta, title) = match comma {
-        .Some(idx) => (rest[0..idx].trim(), rest[(idx + 1)..].trim().clone())
-        .None => (rest.trim(), "")
+    let meta = std.text.trim_view(rest[0..(comma ?? rest.len())])
+    let title = match comma {
+        .Some(idx) => rest[(idx + 1)..].trim().clone()
+        .None => ""
     }
 
     let ch = Channel { name: title, url: "" }
-    let bytes = std.bytes.of_str(meta)
+    let bytes: [u8] = meta
     let n = bytes.len()
     let i: u64 = 0
 
@@ -258,13 +259,17 @@ priv fn parse_extinf(rest: str) -> Channel {
 }
 
 priv fn find_unquoted_comma(s: str) -> Option<u64> {
-    let b = std.bytes.of_str(s)
-    let in_quotes = false
-    for i in 0..b.len() {
-        if b[i] == '"' { in_quotes = !in_quotes }
-        else if b[i] == ',' && !in_quotes { return .Some(i) }
+    let b: [u8] = s
+    let n = b.len()
+    let i: u64 = 0
+    loop {
+        i = std.bytes.find_byte2(b, i, n, '"', ',')
+        if i >= n { return .None }
+        if b[i] == ',' { return .Some(i) }
+        i = std.bytes.find_byte(b, i + 1, n, '"')
+        if i >= n { return .None }
+        i += 1
     }
-    .None
 }
 
 priv fn split_pipe_options(line: str) -> (str, str, str) {
@@ -285,12 +290,21 @@ priv fn split_pipe_options(line: str) -> (str, str, str) {
     (url, ua, rf)
 }
 
-priv fn strip_utf8_bom(s: str) -> str {
-    let b = std.bytes.of_str(s)
-    if b.len() >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF {
-        return s[3..].clone()
-    }
-    s.clone()
+priv fn utf8_bom_len(s: str) -> u64 {
+    let b: [u8] = s
+    if b.len() >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF { 3 } else { 0 }
+}
+
+/// Walks the lines of a text as `(from, to)` offsets, so nothing is copied.
+priv struct Lines { pos: u64 }
+
+priv fn Lines.next(mut l: Lines, text: str) -> Option<(u64, u64)> {
+    let b: [u8] = text
+    if l.pos >= b.len() { return .None }
+    let from = l.pos
+    let to = std.bytes.find_byte(b, from, b.len(), '\n')
+    l.pos = to + 1
+    .Some((from, to))
 }
 
 priv fn strip_query_and_frag(url: str) -> str {
@@ -318,7 +332,8 @@ priv fn is_space(b: u8) -> bool {
 
 pub fn ascii_lower(s: str) -> str {
     let out = std.bytes.Bytes.with_capacity(s.len())
-    for b in std.bytes.of_str(s) {
+    let bytes: [u8] = s
+    for b in bytes {
         if b >= 'A' && b <= 'Z' { out.push_byte(b + 32) } else { out.push_byte(b) }
     }
     out.to_str() ?? s.clone()

@@ -1,0 +1,32 @@
+#!/bin/sh
+# Builds the speed benchmark (tools/bench), runs it 3 times and writes every run to a TSV:
+#   scripts/bench tools/bench/results/NAME.tsv
+# Columns: run, scenario, milliseconds, digest of the scenario's result.
+set -eu
+
+out=${1:?usage: scripts/bench RESULTS.tsv}
+root=$(cd "$(dirname "$0")/.." && pwd)
+export PATH="$HOME/.blood/bin:$PATH"
+
+tmp=$(mktemp -d "${TMPDIR:-/tmp}/bloodtv-bench.XXXXXX")
+trap 'rm -rf "$tmp"' EXIT
+
+blood build bloodtv.bench.main --release -o "$tmp/bloodtv_bench"
+mkdir -p "$(dirname "$out")"
+: > "$out"
+for run in 1 2 3; do
+  mkdir "$tmp/$run"
+  "$tmp/bloodtv_bench" "$tmp/$run" | sed "s/^/$run	/" >> "$out"
+done
+
+python3 - "$out" <<'PY'
+import statistics, sys
+times, digests = {}, {}
+for line in open(sys.argv[1]):
+    _, name, ms, digest = line.rstrip("\n").split("\t")
+    times.setdefault(name, []).append(float(ms))
+    digests.setdefault(name, set()).add(digest)
+for name, ms in times.items():
+    print(f"{name:<18}{statistics.median(ms):>10.1f} ms   {' '.join(f'{m:.1f}' for m in ms)}   {'/'.join(sorted(digests[name]))}")
+print(f"{'TOTAL':<18}{sum(statistics.median(m) for m in times.values()):>10.1f} ms")
+PY

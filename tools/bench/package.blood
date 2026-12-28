@@ -1,0 +1,11 @@
+/// Speed benchmark for the work BloodTV users wait on. See `tools/bench/main.blood`.
+Package {
+    name: "bloodtv.bench"
+    entry: "bloodtv.bench.main"
+    deps: [
+        Dep { name: "bloodtv", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio], allow_ffi: true }
+        Dep { name: "bloodtv.core" }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+    ]
+    ffi: Ffi {}
+}
