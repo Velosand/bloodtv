@@ -31,7 +31,7 @@ runs:
 
     - name: Cache Blood toolchain
       id: blood-cache
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ~/.blood
         key: blood-toolchain-${{ runner.os }}-${{ runner.arch }}-v${{ steps.toolchain.outputs.version }}
@@ -97,7 +97,7 @@ runs:
         "$HOME/.blood/bin/blood" --version
 
     - name: Cache Blood build & package cache
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ~/.cache/blood
         key: blood-cache-${{ runner.os }}-${{ runner.arch }}-v${{ steps.toolchain.outputs.version }}-${{ hashFiles('package.lock') }}
