@@ -13,7 +13,7 @@ Built in [Blood](https://github.com/anomalyco/blood) with native `AVFoundation` 
 <p><strong>Website: <a href="https://bloodtv.isbkch.me">bloodtv.isbkch.me</a></strong></p>
 
 <p>
-  <a href="https://github.com/isbkch/bloodtv/releases/latest"><img src="docs/images/badges/release.svg" alt="release: v0.5.0"></a>
+  <a href="https://github.com/isbkch/bloodtv/releases/latest"><img src="docs/images/badges/release.svg" alt="release: v0.6.0"></a>
   <img src="docs/images/badges/platform.svg" alt="macOS: 15+ Apple Silicon">
   <img src="docs/images/badges/size.svg" alt="bundle: 3.4 MB">
   <img src="docs/images/badges/dylibs.svg" alt="external dylibs: 0">
@@ -100,11 +100,11 @@ Later versions install from inside the app: choose **Check for Updates** in the 
 
 Compatible with **Nvidia Shield TV Pro**, **Google TV Streamer**, 64-bit Android TV boxes, and Android tablets/phones (includes `LEANBACK_LAUNCHER` banner, full D-Pad remote navigation, Media3 ExoPlayer native MPEG-TS/HLS/MKV playback, and the 621 KB Blood `libbloodtv_core.so` engine):
 
-1. **[Download `BloodTV-0.5.0-android-tv-arm64.apk` from GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest)** (4.4 MB).
+1. **[Download `BloodTV-0.6.0-android-tv-arm64.apk` from GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest)** (4.4 MB).
 2. Sideload over ADB (or install via a TV file manager):
 
 ```sh
-adb install -r BloodTV-0.5.0-android-tv-arm64.apk
+adb install -r BloodTV-0.6.0-android-tv-arm64.apk
 ```
 
 To build the Android TV APK from source (requires Android SDK, NDK 27+, and JDK 21):
