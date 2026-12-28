@@ -378,6 +378,20 @@ test "v0.3.0 state transitions: Xtream dialog, playlist refresh/remove, TV Guide
     assert !a.pending.is_empty() && a.pending[0] is .PlayChannel(ep_c, _) && ep_c.is_vod
     a.hear(.CloseSeries)
     assert a.active_series is .None
+
+    // Sync dialog & Backup effects
+    a.pending = []
+    a.hear(.OpenSyncDialog)
+    assert a.sync_dialog_open && a.pending[0] is .StartLanSync
+    a.pending = []
+    a.hear(.ExportBackup)
+    assert a.pending[0] is .ExportBackupPanel
+    a.pending = []
+    a.hear(.ImportBackup)
+    assert a.pending[0] is .ImportBackupPanel
+    a.pending = []
+    a.hear(.CloseSyncDialog)
+    assert !a.sync_dialog_open && a.pending[0] is .StopLanSync
 }
 
 test "SQLite channel & EPG cache persists playlists, paged queries, group counts, EPG windows, and instant startup" {

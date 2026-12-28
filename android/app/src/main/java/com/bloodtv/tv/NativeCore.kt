@@ -107,6 +107,14 @@ data class SeriesInfo(
     val episodes: List<Episode> = emptyList(),
 )
 
+data class BackupBundle(
+    val version: Int = 1,
+    val playlists: List<SavedSource> = emptyList(),
+    val favorites: List<String> = emptyList(),
+    val resumePositionsMs: Map<String, Long> = emptyMap(),
+    val epgUrl: String = "",
+)
+
 /**
  * JNI bridge to BloodTV's native `libbloodtv_core.so` compiled from Blood (`core_ffi/`).
  * All M3U, Xtream Codes, XMLTV/gzip EPG, and fuzzy search logic executes in Blood.
@@ -145,6 +153,9 @@ object NativeCore {
 
     @JvmStatic
     private external fun nativeParseXtreamSeriesInfoJson(reqJson: ByteArray): String
+
+    @JvmStatic
+    private external fun nativeParseBackupJson(rawBytes: ByteArray): String
 
     fun version(): String = nativeVersion()
 
@@ -304,6 +315,54 @@ object NativeCore {
             cover = obj.optString("cover", ""),
             seasons = seasons,
             episodes = episodes,
+        )
+    }
+
+    fun parseBackup(rawBytes: ByteArray): BackupBundle? {
+        val raw = nativeParseBackupJson(rawBytes)
+        if (raw.isBlank()) return null
+        val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return null
+        val pArr = obj.optJSONArray("playlists") ?: JSONArray()
+        val playlists = buildList(pArr.length()) {
+            for (i in 0 until pArr.length()) {
+                val p = pArr.optJSONObject(i) ?: continue
+                val loc = p.optString("location", "").trim()
+                val isFile = p.optBoolean("is_file", false)
+                if (loc.isEmpty() || isFile) continue
+                add(
+                    SavedSource(
+                        name = p.optString("name", "Playlist"),
+                        location = loc,
+                        isXtream = p.optBoolean("is_xtream", false),
+                        username = p.optString("username", ""),
+                        password = p.optString("password", ""),
+                    )
+                )
+            }
+        }
+        val fArr = obj.optJSONArray("favorites") ?: JSONArray()
+        val favs = buildList(fArr.length()) {
+            for (i in 0 until fArr.length()) {
+                val f = fArr.optString(i, "")
+                if (f.isNotEmpty()) add(f)
+            }
+        }
+        val rArr = obj.optJSONArray("resume_positions") ?: JSONArray()
+        val resumes = LinkedHashMap<String, Long>()
+        for (i in 0 until rArr.length()) {
+            val r = rArr.optJSONObject(i) ?: continue
+            val u = r.optString("url", "")
+            val posSec = r.optDouble("position_secs", 0.0)
+            if (u.isNotEmpty() && posSec >= 5.0) {
+                resumes[u] = (posSec * 1000.0).toLong()
+            }
+        }
+        return BackupBundle(
+            version = obj.optInt("version", 1),
+            playlists = playlists,
+            favorites = favs,
+            resumePositionsMs = resumes,
+            epgUrl = obj.optString("epg_url", ""),
         )
     }
 

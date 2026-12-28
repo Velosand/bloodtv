@@ -49,6 +49,7 @@ data class BloodTvUiState(
     val status: String = "Ready",
     val showAddDialog: Boolean = false,
     val showEpgDialog: Boolean = false,
+    val showSyncDialog: Boolean = false,
 )
 
 class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
@@ -176,6 +177,122 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
 
     fun openEpgDialog(open: Boolean) {
         _state.update { it.copy(showEpgDialog = open) }
+    }
+
+    fun openSyncDialog(open: Boolean) {
+        _state.update { it.copy(showSyncDialog = open) }
+    }
+
+    fun syncFromLanUrl(rawInput: String) {
+        val trimmed = rawInput.trim()
+        if (trimmed.isEmpty()) return
+        val fullUrl = if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+            trimmed
+        } else {
+            "http://$trimmed"
+        }
+        _state.update { it.copy(showSyncDialog = false, loading = true, status = "Syncing from Mac ($fullUrl)...") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val res = runCatching {
+                val bytes = httpGetBytes(fullUrl)
+                NativeCore.parseBackup(bytes) ?: throw IllegalArgumentException("Invalid BloodTV sync payload")
+            }
+            res.onSuccess { bundle ->
+                applyBackupBundle(bundle, "Synced from Mac")
+            }.onFailure { err ->
+                _state.update {
+                    it.copy(
+                        loading = false,
+                        status = "LAN Sync failed: ${err.message ?: "check Wi-Fi & URL"}",
+                    )
+                }
+            }
+        }
+    }
+
+    fun importBackupJson(rawJson: String) {
+        val clean = rawJson.trim()
+        if (clean.isEmpty()) return
+        _state.update { it.copy(showSyncDialog = false, loading = true, status = "Importing JSON backup...") }
+        viewModelScope.launch(Dispatchers.IO) {
+            val bundle = NativeCore.parseBackup(clean.toByteArray(Charsets.UTF_8))
+            if (bundle == null) {
+                _state.update { it.copy(loading = false, status = "Invalid BloodTV JSON backup") }
+            } else {
+                applyBackupBundle(bundle, "Imported backup")
+            }
+        }
+    }
+
+    fun exportBackupToFile(): String {
+        val s = _state.value
+        val plArr = JSONArray()
+        for (src in s.sources) {
+            plArr.put(JSONObject().apply {
+                put("name", src.name)
+                put("location", src.location)
+                put("is_file", false)
+                put("is_xtream", src.isXtream)
+                put("username", src.username)
+                put("password", src.password)
+            })
+        }
+        val favArr = JSONArray()
+        for (f in s.favorites) favArr.put(f)
+        val resArr = JSONArray()
+        for ((u, ms) in s.resumePositionsMs) {
+            resArr.put(JSONObject().apply {
+                put("url", u)
+                put("position_secs", ms.toDouble() / 1000.0)
+                put("duration_secs", 0.0)
+            })
+        }
+        val root = JSONObject().apply {
+            put("version", 1)
+            put("exported_unix", System.currentTimeMillis() / 1000L)
+            put("playlists", plArr)
+            put("favorites", favArr)
+            put("recents", JSONArray())
+            put("resume_positions", resArr)
+            put("epg_url", s.epgUrl)
+        }
+        val outFile = java.io.File(getApplication<Application>().filesDir, "bloodtv-backup.json")
+        outFile.writeText(root.toString(2))
+        _state.update { it.copy(status = "Exported backup: ${outFile.absolutePath}") }
+        return outFile.absolutePath
+    }
+
+    private fun applyBackupBundle(bundle: BackupBundle, verb: String) {
+        var lastIdx = _state.value.activeSourceIndex
+        for (src in bundle.playlists) {
+            lastIdx = upsertSource(src)
+        }
+        val mergedFavs = (_state.value.favorites + bundle.favorites).toSet()
+        prefs.edit().putStringSet("favorites", mergedFavs).apply()
+
+        val mergedResumes = _state.value.resumePositionsMs.toMutableMap()
+        mergedResumes.putAll(bundle.resumePositionsMs)
+        persistResumePositions(mergedResumes)
+
+        val nextEpg = bundle.epgUrl.ifBlank { _state.value.epgUrl }
+        if (nextEpg.isNotBlank()) {
+            prefs.edit().putString("epg_url", nextEpg).apply()
+        }
+
+        _state.update {
+            it.copy(
+                favorites = mergedFavs,
+                resumePositionsMs = mergedResumes,
+                epgUrl = nextEpg,
+                loading = false,
+                status = "$verb · ${bundle.playlists.size} playlists, ${bundle.favorites.size} favorites",
+            )
+        }
+        if (lastIdx in _state.value.sources.indices) {
+            loadSource(lastIdx)
+        } else if (nextEpg.isNotBlank()) {
+            loadEpg(nextEpg)
+        }
     }
 
     fun shiftGuideHours(delta: Int) {

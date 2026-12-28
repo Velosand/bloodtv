@@ -38,6 +38,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.media3.common.C
@@ -138,6 +139,15 @@ private fun BloodTvApp(vm: BloodTvViewModel = viewModel()) {
                 onSubmit = { vm.loadEpg(it) },
             )
         }
+
+        if (state.showSyncDialog) {
+            SyncBackupDialog(
+                onDismiss = { vm.openSyncDialog(false) },
+                onSyncLan = { vm.syncFromLanUrl(it) },
+                onImportJson = { vm.importBackupJson(it) },
+                onExportBackup = { vm.exportBackupToFile() },
+            )
+        }
     }
 }
 
@@ -179,7 +189,7 @@ private fun BrowseScreen(state: BloodTvUiState, vm: BloodTvViewModel) {
 
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.fillMaxWidth().padding(bottom = 14.dp)
+                modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
             ) {
                 TvActionButton(
                     label = "+ Source",
@@ -194,6 +204,12 @@ private fun BrowseScreen(state: BloodTvUiState, vm: BloodTvViewModel) {
                     onClick = { vm.openEpgDialog(true) },
                 )
             }
+            TvActionButton(
+                label = "Sync from Mac / Backup",
+                accent = false,
+                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
+                onClick = { vm.openSyncDialog(true) },
+            )
 
             LazyColumn(
                 verticalArrangement = Arrangement.spacedBy(4.dp),
@@ -1228,6 +1244,108 @@ private fun AddSourceDialog(
             TvActionButton("Cancel", false, onClick = onDismiss)
         }
     )
+}
+
+@Composable
+private fun SyncBackupDialog(
+    onDismiss: () -> Unit,
+    onSyncLan: (String) -> Unit,
+    onImportJson: (String) -> Unit,
+    onExportBackup: () -> String,
+) {
+    var modeLan by remember { mutableStateOf(true) }
+    var lanUrl by remember { mutableStateOf("") }
+    var jsonText by remember { mutableStateOf("") }
+    var exportMsg by remember { mutableStateOf("") }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .width(560.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .background(BgPanel)
+                .border(1.dp, BorderSubtle, RoundedCornerShape(16.dp))
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Sync from Mac & JSON Backup",
+                color = TextPrimary,
+                fontSize = 20.sp,
+                fontWeight = FontWeight.Bold,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TvActionButton("LAN Sync (Mac)", modeLan, onClick = { modeLan = true })
+                TvActionButton("JSON Backup", !modeLan, onClick = { modeLan = false })
+            }
+            if (modeLan) {
+                Text(
+                    text = "Open 'Sync to TV / Backup' in BloodTV on your Mac (same Wi-Fi) and enter the short LAN address below:",
+                    color = TextMuted,
+                    fontSize = 12.sp,
+                )
+                OutlinedTextField(
+                    value = lanUrl,
+                    onValueChange = { lanUrl = it },
+                    placeholder = { Text("192.168.1.42:54321/A7K9M2", color = TextMuted) },
+                    singleLine = true,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Crimson,
+                        unfocusedBorderColor = BorderSubtle,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        focusedContainerColor = BgCard,
+                        unfocusedContainerColor = BgCard,
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    horizontalArrangement = Arrangement.End,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    TvActionButton("Cancel", false, onClick = onDismiss)
+                    Spacer(Modifier.width(10.dp))
+                    TvActionButton("Pull from Mac", true, onClick = { onSyncLan(lanUrl) })
+                }
+            } else {
+                Text(
+                    text = "Paste a BloodTV JSON backup to import, or export your current library to local storage:",
+                    color = TextMuted,
+                    fontSize = 12.sp,
+                )
+                OutlinedTextField(
+                    value = jsonText,
+                    onValueChange = { jsonText = it },
+                    placeholder = { Text("{\"version\":1,\"playlists\":[...]}", color = TextMuted) },
+                    maxLines = 4,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = Crimson,
+                        unfocusedBorderColor = BorderSubtle,
+                        focusedTextColor = TextPrimary,
+                        unfocusedTextColor = TextPrimary,
+                        focusedContainerColor = BgCard,
+                        unfocusedContainerColor = BgCard,
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (exportMsg.isNotEmpty()) {
+                    Text(exportMsg, color = Color(0xFF10B981), fontSize = 11.sp)
+                }
+                Row(
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    TvActionButton("Export JSON", false, onClick = {
+                        exportMsg = "Saved: ${onExportBackup()}"
+                    })
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        TvActionButton("Cancel", false, onClick = onDismiss)
+                        TvActionButton("Import JSON", true, onClick = { onImportJson(jsonText) })
+                    }
+                }
+            }
+        }
+    }
 }
 
 @Composable
