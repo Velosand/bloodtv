@@ -3,6 +3,10 @@ namespace bloodtv
 
 pub const RELEASE_API_URL: str = "https://api.github.com/repos/isbkch/bloodtv/releases/latest"
 pub const RELEASE_PAGE_URL: str = "https://github.com/isbkch/bloodtv/releases/latest"
+pub const WEBSITE_URL: str = "https://bloodtv.isbkch.me"
+pub const WEBSITE_LABEL: str = "bloodtv.isbkch.me"
+pub const AUTHOR_URL: str = "https://github.com/isbkch"
+pub const AUTHOR_HANDLE: str = "@isbkch"
 priv const ASSET_URL_PREFIX: str = "https://github.com/isbkch/bloodtv/releases/download/"
 
 /// Only a BloodTV build signed with our Developer ID team may replace the running app.
@@ -15,6 +19,7 @@ priv const CANT_WRITE: str = "BloodTV can't update itself from its current folde
 pub struct RunningApp {
     pub path: str = ""
     pub version: str = ""
+    pub build: str = ""
 }
 
 /// What a downloaded app must satisfy before it is installed.
@@ -56,11 +61,18 @@ priv fn bundle_version(app_path: str) -> str needs { std.sys.Fs } {
     plist_string(plist, "CFBundleShortVersionString") ?? ""
 }
 
+priv fn bundle_build(app_path: str) -> str needs { std.sys.Fs } {
+    let raw: Option<str> = try std.sys.Fs.read_text(std.path.join(app_path, "Contents/Info.plist"))
+    let .Some(plist) = raw else { return "" }
+    plist_string(plist, "CFBundleVersion") ?? ""
+}
+
 pub fn running_app() -> RunningApp needs { std.sys.Fs, std.sys.Process } {
     let .Ok(exe) = (try std.sys.Process.self_path()) else { return RunningApp {} }
     let .Some(path) = bundle_of_exe(exe) else { return RunningApp {} }
     let version = bundle_version(path)
-    RunningApp { path, version }
+    let build = bundle_build(path)
+    RunningApp { path, version, build }
 }
 
 /// Asks `api_url` for the latest release and compares it with `current`.
