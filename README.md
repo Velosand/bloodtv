@@ -110,6 +110,8 @@ Later versions install from inside the app: choose **Check for Updates** in the 
 
 Download `bloodtv_0.7.0_amd64.deb` or `BloodTV-0.7.0-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest).
 
+Needs a processor with AVX2, which most PCs since 2013 have.
+
 Debian / Ubuntu (pulls in `mpv`, libcurl and the Vulkan/font libraries):
 
 ```sh
