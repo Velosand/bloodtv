@@ -200,7 +200,7 @@ test "relay serves live.m3u8, seg-1.ts, HEAD, 404, 405 over loopback HTTP" {
 }
 
 test "relay full serve + run_pump + HLS proxy end-to-end over loopback" {
-    provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+    provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
         let up_listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move up_listener)
         let up_port = std.sys.Net.local_port(up_listener)?
@@ -566,7 +566,7 @@ priv fn wait_logged(log: Shared<Mutex<Vec<str>>>, line: str) -> bool needs { std
 }
 
 test "switching or stopping a channel hangs up its upstream connection and never reconnects it" {
-    provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+    provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
         let up_listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move up_listener)
         let up = "http://127.0.0.1:${std.sys.Net.local_port(up_listener)?}"

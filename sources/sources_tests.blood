@@ -11,7 +11,7 @@ priv fn serve_once(listener: std.os.Fd, response: str) needs { std.sys.Net } {
 }
 
 test "fetch_url handles 200 OK with custom headers, 404 HttpStatus, BadUrl, TooLarge, and Cancelled" {
-    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Net, mackit.base.Cf, mackit.base.Runtime } {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Net, Curl, mackit.base.Cf, mackit.base.Runtime } {
         let bad = try fetch_url("ftp://bad.example/file", RequestOpts {}, { => true })
         assert bad is .Err(.BadUrl)
 
@@ -64,7 +64,7 @@ test "fetch_url handles 200 OK with custom headers, 404 HttpStatus, BadUrl, TooL
 }
 
 test "stream_url streams live bytes, handles early stop, HTTP errors, and BadUrl" {
-    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Net, mackit.base.Cf, mackit.base.Runtime } {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Net, Curl, mackit.base.Cf, mackit.base.Runtime } {
         let bad = try stream_url("not-a-url", "", "", { => true }, { _ => true })
         assert bad is .Err(.BadUrl)
 
@@ -128,4 +128,13 @@ test "map_os_error and NetError.describe map NSURLError codes accurately" {
     assert NetError.Transport(1200).describe().contains("-1200")
     assert NetError.Transport(1202).describe().contains("-1202")
     assert NetError.Transport(9999).describe().contains("-9999")
+}
+
+test "map_curl_error maps libcurl codes onto NetError" {
+    assert map_curl_error(28) == NetError.TimedOut   // CURLE_OPERATION_TIMEDOUT
+    assert map_curl_error(6) == NetError.Offline     // CURLE_COULDNT_RESOLVE_HOST
+    assert map_curl_error(7) == NetError.Offline     // CURLE_COULDNT_CONNECT
+    assert map_curl_error(63) == NetError.TooLarge   // CURLE_FILESIZE_EXCEEDED
+    assert map_curl_error(42) == NetError.Cancelled  // CURLE_ABORTED_BY_CALLBACK
+    assert map_curl_error(35) == NetError.Transport(35)
 }

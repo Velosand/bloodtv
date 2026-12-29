@@ -2,7 +2,7 @@
 /// macOS media keys, Floating PiP, stall auto-recovery, and headless `look` renderer.
 namespace bloodtv
 
-pub bundle Runtime = { std.sys.Host, std.tasks.Tasks, ui.WindowHost, bloodtv.sources.Net, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime }
+pub bundle Runtime = { std.sys.Host, std.tasks.Tasks, ui.WindowHost, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime }
 
 priv enum FetchJob {
     M3uUrl(str, str, str)
@@ -290,7 +290,7 @@ priv fn run_playlist_fetcher(
     inbox: Shared<Mutex<Vec<FetchResult>>>,
     cache_path: str,
     stop: Shared<Atomic<bool>>,
-) needs { bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock, std.sys.Fs } {
+) needs { bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock, std.sys.Fs } {
     loop {
         if stop.with({ c => c.load(.Acquire) }) { break }
         let next: Option<FetchJob> = jobs.with_mutex { mut q =>
@@ -340,7 +340,7 @@ priv fn fetch_xtream_source(
     title: str,
     cfg: bloodtv.core.XtreamConfig,
     stop: Shared<Atomic<bool>>,
-) -> FetchResult needs { bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } {
+) -> FetchResult needs { bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } {
     let opts = bloodtv.sources.RequestOpts { max_bytes: 67_108_864, timeout_secs: 30.0 }
     let live_cats: Map<str, str> = match (try bloodtv.sources.fetch_url(cfg.api_url("get_live_categories"), opts, { => !stop.with({ c => c.load(.Acquire) }) })) {
         .Ok(r) => match (try std.text.from_utf8_slice(r.body.view_of())) {
@@ -403,7 +403,7 @@ priv fn fetch_xtream_series_info(
     cfg: bloodtv.core.XtreamConfig,
     series_id: str,
     stop: Shared<Atomic<bool>>,
-) -> FetchResult needs { bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } {
+) -> FetchResult needs { bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } {
     let opts = bloodtv.sources.RequestOpts { max_bytes: 33_554_432, timeout_secs: 30.0 }
     match (try bloodtv.sources.fetch_url(cfg.series_info_url(series_id), opts, { => !stop.with({ c => c.load(.Acquire) }) })) {
         .Ok(r) => match (try std.text.from_utf8_slice(r.body.view_of())) {
@@ -425,7 +425,7 @@ priv fn run_epg_fetcher(
     inbox: Shared<Mutex<Vec<EpgResult>>>,
     cache_path: str,
     stop: Shared<Atomic<bool>>,
-) needs { bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock, std.sys.Fs } {
+) needs { bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock, std.sys.Fs } {
     loop {
         if stop.with({ c => c.load(.Acquire) }) { break }
         let next: Option<str> = jobs.with_mutex { mut q =>
@@ -467,7 +467,7 @@ priv fn run_logo_fetcher(
     inbox: Shared<Mutex<Vec<DecodedLogo>>>,
     cache_dir: str,
     stop: Shared<Atomic<bool>>,
-) needs { bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock, std.sys.Fs } {
+) needs { bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock, std.sys.Fs } {
     loop {
         if stop.with({ c => c.load(.Acquire) }) { break }
         let next: Option<str> = jobs.with_mutex { mut q =>

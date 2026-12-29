@@ -1,4 +1,4 @@
-/// Playlist and stream networking via macOS NSURLSession (one-shot HTTP GET and live byte streaming).
+/// Playlist and stream networking via macOS NSURLSession or Linux libcurl (one-shot HTTP GET and live byte streaming).
 Package {
     name: "bloodtv.sources"
     caps: [.Clock]
@@ -17,8 +17,9 @@ Package {
             "setDelegate:", "setHTTPAdditionalHeaders:", "setHTTPCookieAcceptPolicy:"
             "setHTTPShouldSetCookies:", "setLength:", "setTimeoutIntervalForRequest:"
             "setTimeoutIntervalForResource:", "setURLCache:", "setValue:forHTTPHeaderField:"
-            "statusCode", "MIMEType", "unlock"
+            "statusCode", "MIMEType", "unlock", "bloodtv_curl_*"
         ]
         macos: Link { frameworks: ["CFNetwork", "Foundation"] }
+        linux: Link { c_sources: ["curl_shim.c"], libs: ["curl"] }
     }
 }

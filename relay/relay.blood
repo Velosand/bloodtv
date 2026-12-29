@@ -175,7 +175,7 @@ pub fn Relay.status(r: Relay) -> RelayStatus {
 /// Runs the background MPEG-TS upstream pump loop until `r.is_stopping()`.
 /// Whenever `prepare` activates a new MPEG-TS channel, this loop connects via macOS `NSURLSession`,
 /// streams bytes into `TsSegmenter`, and immediately cancels when the user switches channels.
-pub fn Relay.run_pump(r: Relay) needs { bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } {
+pub fn Relay.run_pump(r: Relay) needs { bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } {
     loop {
         if r.is_stopping() { break }
 
@@ -244,7 +244,7 @@ priv fn send_relay_worker(ch: std.sync.Channel<Relay>, move r: Relay) {
 
 /// Runs the localhost HTTP server with a 4-worker concurrent pool on `listener` until `r.is_stopping()`.
 /// Concurrent workers prevent `live.m3u8` waits or slow upstream HLS proxy fetches from blocking parallel AVPlayer requests.
-pub fn Relay.serve(r: Relay, listener: std.os.Fd) needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+pub fn Relay.serve(r: Relay, listener: std.os.Fd) needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
     let client_ch = std.sync.Channel.new<i32>(32)
     let worker_relays = std.sync.Channel.new<Relay>(4)
     send_relay_worker(worker_relays, r.share())
@@ -297,7 +297,7 @@ pub fn Relay.serve(r: Relay, listener: std.os.Fd) needs { std.sys.Net, std.sys.C
 priv fn relay_http_worker(
     move clients: std.sync.Receiver<i32>,
     move relays: std.sync.Receiver<Relay>,
-) needs { std.sys.Net, std.sys.Clock, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+) needs { std.sys.Net, std.sys.Clock, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
     defer std.sync.Receiver.release(move clients)
     defer std.sync.Receiver.release(move relays)
     let got: Option<Relay> = (try relays.recv()).ok()
@@ -332,7 +332,7 @@ pub fn Relay.serve_local_only(r: Relay, listener: std.os.Fd) needs { std.sys.Net
     }
 }
 
-priv fn Relay.handle_client(r: Relay, client: std.os.Fd) needs { std.sys.Net, std.sys.Clock, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+priv fn Relay.handle_client(r: Relay, client: std.os.Fd) needs { std.sys.Net, std.sys.Clock, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
     let .Some((method, target)) = read_request_line(client) else { return }
     if method != "GET" && method != "HEAD" {
         send_http(client, 405, "text/plain", [], method == "HEAD")
@@ -411,7 +411,7 @@ priv fn Relay.answer_ts_route(r: Relay, client: std.os.Fd, gen: u64, tail: str, 
     send_http(client, 404, "text/plain", [], head_only)
 }
 
-priv fn Relay.answer_hls_proxy(r: Relay, client: std.os.Fd, gen: u64, query: str, head_only: bool) needs { std.sys.Net, std.sys.Clock, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+priv fn Relay.answer_hls_proxy(r: Relay, client: std.os.Fd, gen: u64, query: str, head_only: bool) needs { std.sys.Net, std.sys.Clock, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
     let .Some(hex_url) = query_param(query, "u") else {
         send_http(client, 400, "text/plain", [], head_only)
         return

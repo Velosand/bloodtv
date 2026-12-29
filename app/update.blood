@@ -76,7 +76,7 @@ pub fn running_app() -> RunningApp needs { std.sys.Fs, std.sys.Process } {
 }
 
 /// Asks `api_url` for the latest release and compares it with `current`.
-pub fn check_for_update(api_url: str, current: str, keep_going: () -> bool) -> UpdateStage needs { bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } {
+pub fn check_for_update(api_url: str, current: str, keep_going: () -> bool) -> UpdateStage needs { bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } {
     let opts = bloodtv.sources.RequestOpts { user_agent: "BloodTV", max_bytes: 4_194_304, timeout_secs: 20.0 }
     let body = match (try bloodtv.sources.fetch_url(api_url, opts, keep_going)) {
         .Ok(reply) => reply.body.clone()
@@ -146,7 +146,7 @@ pub fn install_update(app: RunningApp, info: bloodtv.core.UpdateInfo, zip: [u8],
     .Ready(found)
 }
 
-priv fn download_and_install(app: RunningApp, info: bloodtv.core.UpdateInfo, keep_going: () -> bool) -> UpdateStage needs { bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+priv fn download_and_install(app: RunningApp, info: bloodtv.core.UpdateInfo, keep_going: () -> bool) -> UpdateStage needs { bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock, std.sys.Fs, std.sys.Process } {
     if !info.zip_url.starts_with(ASSET_URL_PREFIX) { return .Failed("This release has no Mac download yet.") }
     let opts = bloodtv.sources.RequestOpts { user_agent: "BloodTV", max_bytes: 134_217_728, timeout_secs: 300.0 }
     match (try bloodtv.sources.fetch_url(info.zip_url, opts, keep_going)) {
@@ -160,7 +160,7 @@ priv fn run_updater(
     jobs: Shared<Mutex<Vec<UpdateJob>>>,
     inbox: Shared<Mutex<Vec<UpdateStage>>>,
     stop: Shared<Atomic<bool>>,
-) needs { bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock, std.sys.Fs, std.sys.Process } {
+) needs { bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock, std.sys.Fs, std.sys.Process } {
     loop {
         if stop.with({ c => c.load(.Acquire) }) { break }
         let next: Option<UpdateJob> = jobs.with_mutex { mut q =>

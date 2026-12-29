@@ -5,7 +5,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
     provide {
         std.tasks.PoolTasks,
         ui.WindowHost,
-        bloodtv.sources.Net,
+        bloodtv.sources.Net, bloodtv.sources.Curl,
         bloodtv.player.Av,
         bloodtv.window.AppKit,
         bloodtv.window.AppMenuHost,
@@ -201,8 +201,9 @@ priv fn serve_once(fd: std.os.Fd, resp: str) needs { std.sys.Net } {
     }
 }
 
-priv fn run_sources_suite() needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+priv fn run_sources_suite() needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
     let _ = try bloodtv.sources.fetch_url("ftp://bad", bloodtv.sources.RequestOpts {}, { => true })
+    for code in [5u32, 6, 7, 28, 35, 42, 63] { let _ = bloodtv.sources.map_curl_error(code) }
     let _ = try bloodtv.sources.stream_url("ftp://bad", "", "", { => true }, { _ => true })
 
     let .Ok(listener) = (try std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})) else { return }
@@ -263,7 +264,7 @@ priv fn send_rel(ch: std.sync.Channel<bloodtv.relay.Relay>, move r: bloodtv.rela
     match ch.send(move r) { .Ok(_) => {}, .Err(.Full { item }) => item.release(), .Err(.Closed { item }) => item.release() }
 }
 
-priv fn run_relay_suite() needs { std.sys.Net, std.sys.Random, std.sys.Clock, std.tasks.Tasks, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+priv fn run_relay_suite() needs { std.sys.Net, std.sys.Random, std.sys.Clock, std.tasks.Tasks, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
     let _ = bloodtv.relay.hex_decode("4142")
     let _ = bloodtv.relay.hex_decode("a")
     let _ = bloodtv.relay.hex_decode("zz")
