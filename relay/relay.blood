@@ -95,11 +95,23 @@ pub fn Relay.remote_allowed(r: Relay) -> bool {
 }
 
 /// Whether to serve the client on `fd`: this Mac always, other devices only while remote is on.
-pub fn Relay.admits(r: Relay, fd: std.os.Fd) -> bool needs { Sock, std.sys.Net } {
+/// The window loop turns remote on a tick after AirPlay starts, but the TV fetches at once,
+/// so a refused peer gets `REMOTE_GRACE_MS` for remote to come on before it is closed.
+pub fn Relay.admits(r: Relay, fd: std.os.Fd) -> bool needs { Sock, std.sys.Net, std.sys.Clock } {
     let .Some(peer) = peer_ipv4(fd) else { return false }
     let own = (try std.sys.Net.local_addrs()).ok() ?? []
-    peer_allowed(peer, own, r.remote_allowed())
+    if peer_allowed(peer, own, r.remote_allowed()) { return true }
+    let waited = 0
+    while waited < REMOTE_GRACE_MS {
+        std.time.sleep(std.time.millis(REMOTE_POLL_MS))
+        waited += REMOTE_POLL_MS
+        if r.remote_allowed() { return true }
+    }
+    false
 }
+
+const REMOTE_GRACE_MS: i64 = 500
+const REMOTE_POLL_MS: i64 = 20
 
 pub fn Relay.is_stopping(r: Relay) -> bool {
     r.stopping.with { s => s.load(.Acquire) }
@@ -290,10 +302,6 @@ pub fn Relay.serve(r: Relay, listener: std.os.Fd) needs { std.sys.Net, std.sys.C
                     if r.is_stopping() { break }
                     match (try std.sys.Net.accept_nonblocking(listener)) {
                         .Ok(client) => {
-                            if !r.admits(client) {
-                                std.sys.Net.close_quiet(move client)
-                                continue
-                            }
                             let _ = try std.sys.Net.set_nonblocking(client, false)
                             let raw = std.os.into_raw(move client)
                             match client_ch.try_send(raw) {
@@ -327,7 +335,7 @@ pub fn Relay.serve(r: Relay, listener: std.os.Fd) needs { std.sys.Net, std.sys.C
 priv fn relay_http_worker(
     move clients: std.sync.Receiver<i32>,
     move relays: std.sync.Receiver<Relay>,
-) needs { std.sys.Net, std.sys.Clock, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+) needs { std.sys.Net, std.sys.Clock, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime, Sock } {
     defer std.sync.Receiver.release(move clients)
     defer std.sync.Receiver.release(move relays)
     let got: Option<Relay> = (try relays.recv()).ok()
@@ -337,7 +345,7 @@ priv fn relay_http_worker(
         match (try clients.recv()) {
             .Ok(raw) => {
                 let fd = std.os.from_raw(raw)
-                r.handle_client(fd)
+                if r.admits(fd) { r.handle_client(fd) }
                 std.sys.Net.close_quiet(move fd)
             }
             .Err(_) => break
