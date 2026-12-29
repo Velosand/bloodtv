@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Side menu and channel list -->
+    <string name="add_source">+ Kaynak</string>
+    <string name="epg">EPG</string>
+    <string name="sync_from_mac">Mac\'ten Eşitle / Yedek</string>
+    <string name="all_channels">Tüm Kanallar</string>
+    <string name="favorites">Favoriler</string>
+    <string name="movies">Filmler (VOD)</string>
+    <string name="series">Diziler</string>
+    <string name="movies_in">Filmler · %1$s</string>
+    <string name="series_in">Diziler · %1$s</string>
+    <string name="tv_guide">TV Rehberi</string>
+    <string name="language">Dil</string>
+    <string name="system_language">Sistem (%1$s)</string>
+    <string name="playlists">OYNATMA LİSTELERİ</string>
+    <string name="groups">GRUPLAR</string>
+    <string name="group">Grup</string>
+    <string name="remove_playlist">Oynatma listesini kaldır</string>
+    <string name="channels_shown">%1$s kanal · Blood Native Core ile çalışır</string>
+    <string name="hours_back">-2 sa</string>
+    <string name="hours_ahead">+2 sa</string>
+    <string name="now">Şimdi</string>
+    <string name="search_channels">Kanal ara...</string>
+    <string name="no_match">Bu filtreyle eşleşen kanal yok.</string>
+    <string name="resume_at">DEVAM %1$s</string>
+    <string name="now_playing">Şimdi: %1$s</string>
+    <string name="now_and_next">Şimdi: %1$s \u0020· \u0020Sırada: %2$s</string>
+    <string name="favorite">Favori</string>
+    <string name="back">&lt;- Geri</string>
+    <string name="season">S%1$s</string>
+    <string name="no_series">Dizi yok.</string>
+    <string name="no_schedule">Yayın akışı yok · İzlemek için Seç tuşuna basın</string>
+
+    <!-- Player -->
+    <string name="back_to_guide">← Rehber</string>
+    <string name="live_now">CANLI · %1$s</string>
+    <string name="favorited">★ Favorilerde</string>
+    <string name="add_favorite">☆ Favorilere Ekle</string>
+    <string name="stream_error">Yayın Hatası</string>
+    <string name="retry_stream">Yayını Yeniden Dene</string>
+    <string name="play">Oynat</string>
+    <string name="pause">Duraklat</string>
+    <string name="previous_channel">Önceki Kanal</string>
+    <string name="next_channel">Sonraki Kanal</string>
+    <string name="retry">Yeniden Dene</string>
+    <string name="audio">Ses</string>
+    <string name="audio_is">Ses: %1$s</string>
+    <string name="audio_track">Ses %1$s</string>
+    <string name="subtitles_are">Altyazı: %1$s</string>
+    <string name="subtitle_track">Altyazı %1$s</string>
+    <string name="off">Kapalı</string>
+
+    <!-- Dialogs -->
+    <string name="add_source_title">IPTV Kaynağı Ekle</string>
+    <string name="playlist_name">Oynatma Listesi Adı (isteğe bağlı)</string>
+    <string name="m3u_url">M3U / M3U8 adresi</string>
+    <string name="epg_url">XMLTV EPG adresi (isteğe bağlı)</string>
+    <string name="server_url">Sunucu adresi (http://host:port)</string>
+    <string name="username">Kullanıcı adı</string>
+    <string name="password">Parola</string>
+    <string name="add_and_load">Ekle ve Yükle</string>
+    <string name="cancel">Vazgeç</string>
+    <string name="sync_title">Mac\'ten Eşitleme ve JSON Yedeği</string>
+    <string name="lan_sync">Yerel Ağ Eşitlemesi (Mac)</string>
+    <string name="json_backup">JSON Yedeği</string>
+    <string name="sync_help">Mac\'inizdeki BloodTV\'de \'TV ile Eşitle / Yedekle\' seçeneğini açın (aynı Wi-Fi) ve kısa yerel ağ adresini aşağıya girin:</string>
+    <string name="pull_from_mac">Mac\'ten Al</string>
+    <string name="backup_help">İçe aktarmak için bir BloodTV JSON yedeği yapıştırın veya geçerli kitaplığınızı yerel depolamaya aktarın:</string>
+    <string name="saved_to">Kaydedildi: %1$s</string>
+    <string name="export_json">JSON Dışa Aktar</string>
+    <string name="import_json">JSON İçe Aktar</string>
+    <string name="epg_title">XMLTV EPG Kaynağı</string>
+    <string name="epg_feed_url">XMLTV adresi (.xml veya .xml.gz)</string>
+    <string name="load_epg">EPG Yükle</string>
+
+    <!-- Status line -->
+    <string name="ready">Hazır</string>
+    <string name="sample_streams">Blood Core v%1$s · %2$s örnek yayın</string>
+    <string name="switched_to_samples">Örnek yayınlara geçildi</string>
+    <string name="loading">%1$s yükleniyor...</string>
+    <string name="episode_count">%1$s · %2$s bölüm</string>
+    <string name="series_failed">Dizi hatası: %1$s</string>
+    <string name="enter_sync_address">Mac\'inizde görünen tam adresi girin, örneğin %1$s</string>
+    <string name="syncing">Mac\'ten eşitleniyor (%1$s)...</string>
+    <string name="sync_failed">Yerel ağ eşitlemesi başarısız: %1$s</string>
+    <string name="sync_update_mac">Mac\'inizdeki BloodTV\'yi güncelleyin</string>
+    <string name="sync_wrong_code">eşleştirme kodu yanlış</string>
+    <string name="sync_unverified">Mac\'in yanıtı doğrulanamadı</string>
+    <string name="sync_counts">Mac\'ten eşitlendi · %1$s oynatma listesi, %2$s favori</string>
+    <string name="importing">JSON yedeği içe aktarılıyor...</string>
+    <string name="import_counts">Yedek içe aktarıldı · %1$s oynatma listesi, %2$s favori</string>
+    <string name="bad_backup">Geçersiz BloodTV JSON yedeği</string>
+    <string name="exported_to">Yedek dışa aktarıldı: %1$s</string>
+    <string name="default_m3u_name">M3U Oynatma Listesi</string>
+    <string name="default_xtream_name">Xtream Sağlayıcısı</string>
+    <string name="source_loaded">%1$s · %2$s kanal</string>
+    <string name="source_loaded_series">%1$s · %2$s kanal · %3$s dizi</string>
+    <string name="source_failed">%1$s yüklenemedi: %2$s</string>
+    <string name="fetching_epg">EPG alınıyor...</string>
+    <string name="epg_loaded">EPG yüklendi · %1$s program</string>
+    <string name="epg_failed">EPG hatası: %1$s</string>
+    <string name="error_host">sunucu bulunamadı</string>
+    <string name="error_connect">sunucuya bağlanılamadı</string>
+    <string name="error_timeout">istek zaman aşımına uğradı</string>
+    <string name="error_tls">güvenli bağlantı kurulamadı</string>
+    <string name="error_network">ağ hatası</string>
+</resources>

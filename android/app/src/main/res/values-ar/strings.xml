@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- A line takes its direction from its first letter, so one that opens with a symbol or a Latin term starts with a
+         right-to-left mark (\u200F). \u2068 … \u2069 keeps an address or number inside it in order. -->
+    <!-- Side menu and channel list -->
+    <string name="add_source">\u200F+ مصدر</string>
+    <string name="epg">\u200FEPG</string>
+    <string name="sync_from_mac">المزامنة من Mac / نسخ احتياطي</string>
+    <string name="all_channels">كل القنوات</string>
+    <string name="favorites">المفضلة</string>
+    <string name="movies">الأفلام (VOD)</string>
+    <string name="series">المسلسلات</string>
+    <string name="movies_in">الأفلام · %1$s</string>
+    <string name="series_in">المسلسلات · %1$s</string>
+    <string name="tv_guide">دليل التلفاز</string>
+    <string name="language">اللغة</string>
+    <string name="system_language">لغة النظام (%1$s)</string>
+    <string name="playlists">قوائم التشغيل</string>
+    <string name="groups">المجموعات</string>
+    <string name="group">المجموعة</string>
+    <string name="remove_playlist">إزالة قائمة التشغيل</string>
+    <string name="channels_shown">عدد القنوات: %1$s · يعمل بنواة Blood Native Core</string>
+    <string name="hours_back">\u200F\u2068-2\u2069 س</string>
+    <string name="hours_ahead">\u200F\u2068+2\u2069 س</string>
+    <string name="now">الآن</string>
+    <string name="search_channels">ابحث في القنوات...</string>
+    <string name="no_match">لا توجد قنوات تطابق عامل التصفية هذا.</string>
+    <string name="resume_at">متابعة %1$s</string>
+    <string name="now_playing">الآن: %1$s</string>
+    <string name="now_and_next">الآن: %1$s \u0020· \u0020التالي: %2$s</string>
+    <string name="favorite">المفضلة</string>
+    <string name="back">\u200F→ رجوع</string>
+    <string name="season">الموسم %1$s</string>
+    <string name="no_series">لا توجد مسلسلات.</string>
+    <string name="no_schedule">لا يوجد جدول برامج · اضغط زر الاختيار للمشاهدة</string>
+
+    <!-- Player -->
+    <string name="back_to_guide">\u200F→ الدليل</string>
+    <string name="live_now">مباشر · %1$s</string>
+    <string name="favorited">\u200F★ في المفضلة</string>
+    <string name="add_favorite">\u200F☆ إضافة إلى المفضلة</string>
+    <string name="stream_error">خطأ في البث</string>
+    <string name="retry_stream">إعادة محاولة البث</string>
+    <string name="play">تشغيل</string>
+    <string name="pause">إيقاف مؤقت</string>
+    <string name="previous_channel">القناة السابقة</string>
+    <string name="next_channel">القناة التالية</string>
+    <string name="retry">إعادة المحاولة</string>
+    <string name="audio">الصوت</string>
+    <string name="audio_is">الصوت: %1$s</string>
+    <string name="audio_track">مسار صوتي %1$s</string>
+    <string name="subtitles_are">الترجمة: %1$s</string>
+    <string name="subtitle_track">ترجمة %1$s</string>
+    <string name="off">إيقاف</string>
+
+    <!-- Dialogs -->
+    <string name="add_source_title">إضافة مصدر IPTV</string>
+    <string name="playlist_name">اسم قائمة التشغيل (اختياري)</string>
+    <string name="m3u_url">رابط M3U / M3U8</string>
+    <string name="epg_url">رابط XMLTV EPG (اختياري)</string>
+    <string name="server_url">رابط الخادم (\u2068http://host:port\u2069)</string>
+    <string name="username">اسم المستخدم</string>
+    <string name="password">كلمة المرور</string>
+    <string name="add_and_load">إضافة وتحميل</string>
+    <string name="cancel">إلغاء</string>
+    <string name="sync_title">المزامنة من Mac ونسخة JSON احتياطية</string>
+    <string name="lan_sync">مزامنة الشبكة المحلية (Mac)</string>
+    <string name="json_backup">نسخة JSON</string>
+    <string name="sync_help">افتح «المزامنة مع التلفاز / نسخ احتياطي» في BloodTV على جهاز Mac (على شبكة Wi-Fi نفسها) وأدخل العنوان القصير أدناه:</string>
+    <string name="pull_from_mac">جلب من Mac</string>
+    <string name="backup_help">الصق نسخة JSON احتياطية من BloodTV لاستيرادها، أو صدّر مكتبتك الحالية إلى التخزين المحلي:</string>
+    <string name="saved_to">تم الحفظ: %1$s</string>
+    <string name="export_json">تصدير JSON</string>
+    <string name="import_json">استيراد JSON</string>
+    <string name="epg_title">مصدر XMLTV EPG</string>
+    <string name="epg_feed_url">رابط XMLTV (\u2068.xml\u2069 أو \u2068.xml.gz\u2069)</string>
+    <string name="load_epg">تحميل EPG</string>
+
+    <!-- Status line -->
+    <string name="ready">جاهز</string>
+    <string name="sample_streams">\u200F\u2068Blood Core v%1$s\u2069 · القنوات التجريبية: %2$s</string>
+    <string name="switched_to_samples">تم الانتقال إلى القنوات التجريبية</string>
+    <string name="loading">جارٍ تحميل %1$s...</string>
+    <string name="episode_count">\u200F%1$s · الحلقات: %2$s</string>
+    <string name="series_failed">خطأ في المسلسل: %1$s</string>
+    <string name="enter_sync_address">أدخل العنوان الكامل الظاهر على جهاز Mac، مثل %1$s</string>
+    <string name="syncing">جارٍ المزامنة من Mac (%1$s)...</string>
+    <string name="sync_failed">فشلت المزامنة: %1$s</string>
+    <string name="sync_update_mac">حدّث BloodTV على جهاز Mac</string>
+    <string name="sync_wrong_code">رمز الاقتران غير صحيح</string>
+    <string name="sync_unverified">تعذّر التحقق من رد جهاز Mac</string>
+    <string name="sync_counts">تمت المزامنة من Mac · قوائم التشغيل: %1$s، المفضلة: %2$s</string>
+    <string name="importing">جارٍ استيراد نسخة JSON...</string>
+    <string name="import_counts">تم استيراد النسخة · قوائم التشغيل: %1$s، المفضلة: %2$s</string>
+    <string name="bad_backup">نسخة JSON احتياطية غير صالحة من BloodTV</string>
+    <string name="exported_to">تم تصدير النسخة الاحتياطية: %1$s</string>
+    <string name="default_m3u_name">قائمة M3U</string>
+    <string name="default_xtream_name">مزوّد Xtream</string>
+    <string name="source_loaded">\u200F%1$s · القنوات: %2$s</string>
+    <string name="source_loaded_series">\u200F%1$s · القنوات: %2$s · المسلسلات: %3$s</string>
+    <string name="source_failed">تعذّر تحميل %1$s: %2$s</string>
+    <string name="fetching_epg">جارٍ جلب EPG...</string>
+    <string name="epg_loaded">تم تحميل EPG · عدد البرامج: %1$s</string>
+    <string name="epg_failed">خطأ في EPG: %1$s</string>
+    <string name="error_host">لم يُعثر على الخادم</string>
+    <string name="error_connect">تعذّر الاتصال بالخادم</string>
+    <string name="error_timeout">انتهت مهلة الطلب</string>
+    <string name="error_tls">فشل الاتصال الآمن</string>
+    <string name="error_network">خطأ في الشبكة</string>
+</resources>

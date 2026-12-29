@@ -58,6 +58,11 @@ android {
         }
     }
 
+    lint {
+        // Release builds stop on these, so no language can fall behind
+        fatal += setOf("MissingTranslation", "ExtraTranslation", "StringFormatMatches", "StringFormatCount")
+    }
+
     packaging {
         jniLibs {
             useLegacyPackaging = false
