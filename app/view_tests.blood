@@ -73,3 +73,17 @@ test "cached guide rows and sidebar items never go stale" {
     a.hear(.ShiftEpgWindow(2))
     assert matches_fresh_view(a, mut v)
 }
+
+test "platform copy names the right player, modifier key and updater" {
+    if std.os.target() is .MacOs {
+        assert playback_note() == "AVFoundation + local MPEG-TS -> HLS relay"
+        assert shortcut_hint().starts_with("Cmd+O File")
+        assert about_platform_lines() == ("Native macOS IPTV player built in Blood.", "with hardware AVFoundation playback.")
+        assert shows_update_button()
+    } else {
+        assert playback_note() == "mpv playback"
+        assert shortcut_hint() == "Ctrl+O File  ·  Ctrl+L M3U/Xtream  ·  Ctrl+E EPG  ·  G TV Guide  ·  P On Top  ·  A Audio  ·  C Subtitles  ·  Up/Down Zap"
+        assert about_platform_lines() == ("Native Linux IPTV player built in Blood.", "with hardware-decoded mpv playback.")
+        assert !shows_update_button()
+    }
+}

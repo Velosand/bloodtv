@@ -36,13 +36,23 @@ pub shareable extern service AppKit {
     @objc("toggleFullScreen:") fn toggle_fullscreen(window: mackit.base.Ref, sender: Option<mackit.base.Ref>)
 }
 
+/// Blood's Linux window host (`pkg/ui/linux`), already linked into every Linux build.
+@target(os: "linux")
+pub shareable extern service LinuxShell {
+    priv fn toggle_fullscreen(host: u64) -> u64 = "blood_linux_toggle_fullscreen"
+}
+
 pub fn is_fullscreen(host: u64) -> bool needs { AppKit } {
     if !(std.os.target() is .MacOs) { return false }
     let .Some(win) = AppKit.window_of(host) else { return false }
     (AppKit.style_mask(win) & FULLSCREEN_MASK) != 0
 }
 
-pub fn toggle_fullscreen(host: u64) needs { AppKit } {
+pub fn toggle_fullscreen(host: u64) needs { AppKit, LinuxShell } {
+    if std.os.target() is .Linux {
+        if host != 0 { let _ = LinuxShell.toggle_fullscreen(host) }
+        return
+    }
     if !(std.os.target() is .MacOs) { return }
     if AppKit.window_of(host) is .Some(win) {
         AppKit.toggle_fullscreen(win, .None)

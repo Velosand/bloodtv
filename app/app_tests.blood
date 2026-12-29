@@ -187,6 +187,7 @@ test "headless render_look renders guide, player, dialog, empty, and notice UI s
 test "run_playlist_fetcher fetches M3U over loopback and handles errors, plus support_dir and declare_shell" {
     provide { std.sys.Host, std.tasks.PoolTasks, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
         assert support_dir().contains("BloodTV")
+        if std.os.target() is .Linux { assert !support_dir().contains("Library/Application Support") }
 
         let a = App.with_samples()
         let sh = ui.app.Shell.new<Win, Msg>()
@@ -257,7 +258,7 @@ test "run_playlist_fetcher fetches M3U over loopback and handles errors, plus su
 }
 
 test "run_gui_with executes full headless window loop with relay, player, EPG, PiP, and persistence" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
         let dir = std.r#test.TempDir.with_prefix("bloodtv-e2e-")?
         defer { let _ = try dir.close() }
         let epg_file = dir.join("epg.xml")?
@@ -407,7 +408,7 @@ test "v0.3.0 state transitions: Xtream dialog, playlist refresh/remove, TV Guide
 }
 
 test "SQLite channel & EPG cache persists playlists, paged queries, group counts, EPG windows, and instant startup" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
         let dir = std.r#test.TempDir.with_prefix("bloodtv-sqlite-cache-")?
         defer { let _ = try dir.close() }
         let db_path = dir.join("cache.db")?

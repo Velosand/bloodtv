@@ -2,7 +2,7 @@
 /// macOS media keys, Floating PiP, stall auto-recovery, and headless `look` renderer.
 namespace bloodtv
 
-pub bundle Runtime = { std.sys.Host, std.tasks.Tasks, ui.WindowHost, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime }
+pub bundle Runtime = { std.sys.Host, std.tasks.Tasks, ui.WindowHost, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime }
 
 priv enum FetchJob {
     M3uUrl(str, str, str)
@@ -1099,7 +1099,7 @@ priv fn attach_plane(
     mut r: ui.app.Runner<Win, Msg>,
     win: Win,
     player_ref: mackit.base.Ref,
-) needs { bloodtv.window.AppKit, bloodtv.window.Layers, mackit.base.Cf, mackit.base.Runtime } {
+) needs { bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.Layers, mackit.base.Cf, mackit.base.Runtime } {
     if screen.plane is .Some(old) {
         old.close()
         screen.plane = .None
@@ -1174,7 +1174,8 @@ priv fn close_screen(mut screen: Screen, relay: bloodtv.relay.Relay) needs { blo
 
 priv fn support_dir() -> str needs { std.sys.Env } {
     let home = std.sys.Env.var("HOME") ?? "."
-    std.path.join(home, "Library/Application Support/BloodTV")
+    if std.os.target() is .MacOs { return std.path.join(home, "Library/Application Support/BloodTV") }
+    bloodtv.window.support_dir_for(std.sys.Env.var("XDG_DATA_HOME") ?? "", home)
 }
 
 /// Renders a deterministic headless PNG screenshot of a BloodTV screen (`guide`, `player`, `dialog`, `epg`, `float`).

@@ -1,7 +1,7 @@
 /// macOS AppKit & MediaPlayer helpers: AVPlayerLayer video plane, NSOpenPanel, fullscreen, and media keys.
 Package {
     name: "bloodtv.window"
-    caps: []
+    caps: [.Env, .Fs, .Process]
     deps: [
         Dep { name: "mackit.base", source: .Git { url: "https://github.com/erik-kroon/mackit.git", tag: "v0.1.0", path: "base" }, allow_ffi: true }
         Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
@@ -20,7 +20,7 @@ Package {
             "setLayer:", "setMainMenu:", "setMessage:", "setNameFieldStringValue:", "setNowPlayingInfo:"
             "setPlaybackState:", "setPlayer:", "setPrompt:", "setStyleMask:", "setSubmenu:", "setTarget:", "setTitle:"
             "setWantsLayer:", "sharedApplication", "sharedCommandCenter", "styleMask", "submenu", "subviews", "title"
-            "toggleFullScreen:", "togglePlayPauseCommand"
+            "toggleFullScreen:", "togglePlayPauseCommand", "blood_linux_toggle_fullscreen"
         ]
         macos: Link { frameworks: ["AppKit", "AVFoundation", "MediaPlayer", "QuartzCore"] }
     }

@@ -154,9 +154,10 @@ pub fn draw_about(a: App, mut v: ui.View<Msg>) {
         // Short description
         v.col("about_desc", ui.Box { w: .Hug, align: .Center, gap: 3.0 }) { mut v =>
             let body_st = v.style(ui.Style { font: f_body(), color: .Some(c_text()) })
-            v.text("about_d1", "Native macOS IPTV player built in Blood.", body_st)
+            let (line1, line3) = about_platform_lines()
+            v.text("about_d1", line1, body_st)
             v.text("about_d2", "Stream Live TV, Movies, Series, and EPG guides", body_st)
-            v.text("about_d3", "with hardware AVFoundation playback.", body_st)
+            v.text("about_d3", line3, body_st)
         }
 
         // Website link
@@ -270,7 +271,9 @@ priv fn draw_sidebar(a: App, mut v: ui.View<Msg>) {
             .Ready(_) => ("Relaunch to Update", .Primary)
             _ => ("Check for Updates", .Ghost)
         }
-        ui.kit.button(mut v, "update", upd_label, ui.kit.ButtonStyle { kind: upd_kind, size: .Sm, fill: true }, .Dark, .OpenUpdateDialog)
+        if shows_update_button() {
+            ui.kit.button(mut v, "update", upd_label, ui.kit.ButtonStyle { kind: upd_kind, size: .Sm, fill: true }, .Dark, .OpenUpdateDialog)
+        }
 
         // Saved playlists section with Reload & Delete controls
         let sec_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
@@ -384,7 +387,7 @@ priv fn draw_channel_browser(a: App, mut v: ui.View<Msg>) {
                 let sub = if a.loading_playlist {
                     "Loading playlist..."
                 } else {
-                    "${a.visible.len()} channels · AVFoundation + local MPEG-TS -> HLS relay${epg_note}"
+                    "${a.visible.len()} channels · ${playback_note()}${epg_note}"
                 }
                 let s_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
                 v.text("sub", sub, s_st)
@@ -469,7 +472,7 @@ priv fn draw_channel_browser(a: App, mut v: ui.View<Msg>) {
 
         // Footer shortcut hint line
         let foot_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-        v.text("foot", "Cmd+O File  ·  Cmd+L M3U/Xtream  ·  Cmd+E EPG  ·  G TV Guide  ·  P PiP  ·  A Audio  ·  C Subtitles  ·  Up/Down Zap", foot_st)
+        v.text("foot", shortcut_hint(), foot_st)
     }
 }
 
@@ -1292,4 +1295,33 @@ pub fn format_duration_mmss(secs: f64) -> str {
     let ms = if m < 10 { "0${m}" } else { "${m}" }
     let ss = if s < 10 { "0${s}" } else { "${s}" }
     if h > 0 { "${h}:${ms}:${ss}" } else { "${ms}:${ss}" }
+}
+
+/// How this build plays video, for the guide's subtitle line.
+pub fn playback_note() -> str {
+    if std.os.target() is .MacOs { "AVFoundation + local MPEG-TS -> HLS relay" } else { "mpv playback" }
+}
+
+/// The guide's footer of shortcuts; Linux uses Ctrl where macOS uses Cmd, and P keeps mpv on top.
+pub fn shortcut_hint() -> str {
+    if std.os.target() is .MacOs {
+        "Cmd+O File  ·  Cmd+L M3U/Xtream  ·  Cmd+E EPG  ·  G TV Guide  ·  P PiP  ·  A Audio  ·  C Subtitles  ·  Up/Down Zap"
+    } else {
+        "Ctrl+O File  ·  Ctrl+L M3U/Xtream  ·  Ctrl+E EPG  ·  G TV Guide  ·  P On Top  ·  A Audio  ·  C Subtitles  ·  Up/Down Zap"
+    }
+}
+
+/// The About dialog's first and last description lines.
+pub fn about_platform_lines() -> (str, str) {
+    if std.os.target() is .MacOs {
+        ("Native macOS IPTV player built in Blood.", "with hardware AVFoundation playback.")
+    } else {
+        ("Native Linux IPTV player built in Blood.", "with hardware-decoded mpv playback.")
+    }
+}
+
+/// The in-app updater verifies Apple signatures, so only macOS builds offer it; Linux updates
+/// through its package.
+pub fn shows_update_button() -> bool {
+    std.os.target() is .MacOs
 }

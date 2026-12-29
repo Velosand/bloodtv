@@ -2,7 +2,7 @@
 namespace bloodtv.window
 
 test "is_fullscreen, toggle_fullscreen, configure_about_window, and Plane.open handle invalid host safely" {
-    provide { AppKit, Layers, mackit.base.Cf, mackit.base.Runtime } {
+    provide { AppKit, LinuxShell, Layers, mackit.base.Cf, mackit.base.Runtime } {
         assert !is_fullscreen(0)
         toggle_fullscreen(0)
         configure_about_window(0)

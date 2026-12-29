@@ -1,0 +1,63 @@
+/// Linux desktop helpers: file pickers through `zenity` or `kdialog`, and the XDG data directory.
+namespace bloodtv.window
+
+@derive(Copy, Eq, Show)
+pub enum PickKind {
+    Playlist
+    Epg
+    ImportBackup
+    ExportBackup
+}
+
+/// The picker command for `kind`: zenity when present, else kdialog, else `.None` (the dialog's
+/// URL/path field is then the way to pick a file).
+pub fn picker_argv(kind: PickKind, has_zenity: bool, has_kdialog: bool) -> Option<Vec<str>> {
+    if has_zenity {
+        let argv: Vec<str> = match kind {
+            .Playlist => ["zenity", "--file-selection", "--title=Open Playlist", "--file-filter=Playlists | *.m3u *.m3u8"]
+            .Epg => ["zenity", "--file-selection", "--title=Open EPG Guide", "--file-filter=XMLTV | *.xml *.xml.gz"]
+            .ImportBackup => ["zenity", "--file-selection", "--title=Import Backup", "--file-filter=BloodTV backup | *.json"]
+            .ExportBackup => ["zenity", "--file-selection", "--save", "--confirm-overwrite", "--title=Export Backup", "--filename=bloodtv-backup.json"]
+        }
+        return .Some(argv)
+    }
+    if has_kdialog {
+        let argv: Vec<str> = match kind {
+            .Playlist => ["kdialog", "--getopenfilename", ".", "*.m3u *.m3u8"]
+            .Epg => ["kdialog", "--getopenfilename", ".", "*.xml *.xml.gz"]
+            .ImportBackup => ["kdialog", "--getopenfilename", ".", "*.json"]
+            .ExportBackup => ["kdialog", "--getsavefilename", ".", "*.json"]
+        }
+        return .Some(argv)
+    }
+    .None
+}
+
+/// Where BloodTV keeps `library.json`, `cache.db` and `logos/` on Linux.
+pub fn support_dir_for(xdg_data_home: str, home: str) -> str {
+    let base = if xdg_data_home.is_empty() { std.path.join(home, ".local/share") } else { xdg_data_home.clone() }
+    std.path.join(base, "BloodTV")
+}
+
+/// Runs the picker for `kind` and answers the chosen path; `.None` on cancel or with no picker.
+pub fn linux_pick(kind: PickKind) -> Option<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let argv = picker_argv(kind, on_path("zenity"), on_path("kdialog"))?
+    let cmd = std.sys.command(argv[0])
+    let rest: Vec<str> = []
+    for i in 1..argv.len() { rest.push(argv[i].clone()) }
+    cmd.args = move rest
+    let done: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    let out = done?
+    let path = out.stdout.trim()
+    if path.is_empty() { .None } else { .Some(path.clone()) }
+}
+
+priv fn on_path(program: str) -> bool needs { std.sys.Env, std.sys.Fs } {
+    let path = std.sys.Env.var("PATH") ?? "/usr/local/bin:/usr/bin:/bin"
+    for dir in path.split(":") {
+        if dir.is_empty() { continue }
+        let here: Option<bool> = try std.sys.Fs.exists(std.path.join(dir, program))
+        if here == .Some(true) { return true }
+    }
+    false
+}

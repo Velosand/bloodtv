@@ -1,0 +1,13 @@
+/// Unit tests for the Linux file-picker command lines and the XDG support directory.
+namespace bloodtv.window
+
+test "picker_argv prefers zenity, falls back to kdialog, else none" {
+    assert picker_argv(.Playlist, true, true) == .Some(["zenity", "--file-selection", "--title=Open Playlist", "--file-filter=Playlists | *.m3u *.m3u8"])
+    assert picker_argv(.ExportBackup, false, true) == .Some(["kdialog", "--getsavefilename", ".", "*.json"])
+    assert picker_argv(.Epg, false, false) == .None
+}
+
+test "support_dir_for follows XDG" {
+    assert support_dir_for("/x/data", "/home/u") == "/x/data/BloodTV"
+    assert support_dir_for("", "/home/u") == "/home/u/.local/share/BloodTV"
+}
