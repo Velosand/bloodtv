@@ -1,5 +1,6 @@
 package com.bloodtv.tv
 
+import android.content.Context
 import android.os.Bundle
 import android.view.KeyEvent
 import android.view.ViewGroup
@@ -33,9 +34,14 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
@@ -69,12 +75,16 @@ private val TextMuted = Color(0xFF94A3B8)
 private val BorderSubtle = Color(0xFF232838)
 
 class MainActivity : ComponentActivity() {
+    override fun attachBaseContext(newBase: Context) {
+        super.attachBaseContext(AppLanguage.wrap(newBase))
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         setContent {
             BloodTvTheme {
-                BloodTvApp()
+                BloodTvApp(onLanguageChanged = ::recreate)
             }
         }
     }
@@ -90,11 +100,23 @@ private fun BloodTvTheme(content: @Composable () -> Unit) {
         onBackground = TextPrimary,
         onSurface = TextPrimary,
     )
-    MaterialTheme(colorScheme = scheme, content = content)
+    MaterialTheme(colorScheme = scheme) {
+        if (LocalLayoutDirection.current == LayoutDirection.Rtl) {
+            // Otherwise a Latin channel name would sit at the left of its mirrored row
+            ProvideTextStyle(TextStyle(textAlign = TextAlign.Right), content)
+        } else {
+            content()
+        }
+    }
 }
 
+/** Addresses, logins and JSON read left to right in every language. */
 @Composable
-private fun BloodTvApp(vm: BloodTvViewModel = viewModel()) {
+private fun codeStyle(): TextStyle =
+    LocalTextStyle.current.copy(textDirection = TextDirection.Ltr, textAlign = TextAlign.Left)
+
+@Composable
+private fun BloodTvApp(onLanguageChanged: () -> Unit, vm: BloodTvViewModel = viewModel()) {
     val state by vm.state.collectAsState()
 
     Box(
@@ -148,6 +170,10 @@ private fun BloodTvApp(vm: BloodTvViewModel = viewModel()) {
                 onExportBackup = { vm.exportBackupToFile() },
             )
         }
+
+        if (state.showLanguageDialog) {
+            LanguageDialog(onDismiss = { vm.openLanguageDialog(false) }, onChanged = onLanguageChanged)
+        }
     }
 }
 
@@ -192,20 +218,20 @@ private fun BrowseScreen(state: BloodTvUiState, vm: BloodTvViewModel) {
                 modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
             ) {
                 TvActionButton(
-                    label = "+ Source",
+                    label = words(R.string.add_source),
                     accent = true,
                     modifier = Modifier.weight(1f),
                     onClick = { vm.openAddDialog(true) },
                 )
                 TvActionButton(
-                    label = "EPG",
+                    label = words(R.string.epg),
                     accent = false,
                     modifier = Modifier.weight(0.75f),
                     onClick = { vm.openEpgDialog(true) },
                 )
             }
             TvActionButton(
-                label = "Sync from Mac / Backup",
+                label = words(R.string.sync_from_mac),
                 accent = false,
                 modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp),
                 onClick = { vm.openSyncDialog(true) },
@@ -217,7 +243,7 @@ private fun BrowseScreen(state: BloodTvUiState, vm: BloodTvViewModel) {
             ) {
                 item {
                     SidebarItem(
-                        label = "All Channels",
+                        label = words(R.string.all_channels),
                         badge = "${state.channels.size}",
                         selected = state.section == NavSection.ALL,
                         onClick = { vm.selectSection(NavSection.ALL) },
@@ -225,7 +251,7 @@ private fun BrowseScreen(state: BloodTvUiState, vm: BloodTvViewModel) {
                 }
                 item {
                     SidebarItem(
-                        label = "Favorites",
+                        label = words(R.string.favorites),
                         badge = "${state.favorites.size}",
                         selected = state.section == NavSection.FAVORITES,
                         onClick = { vm.selectSection(NavSection.FAVORITES) },
@@ -235,7 +261,7 @@ private fun BrowseScreen(state: BloodTvUiState, vm: BloodTvViewModel) {
                 if (vodCount > 0) {
                     item {
                         SidebarItem(
-                            label = "Movies (VOD)",
+                            label = words(R.string.movies),
                             badge = "$vodCount",
                             selected = state.section == NavSection.VOD,
                             onClick = { vm.selectSection(NavSection.VOD) },
@@ -245,7 +271,7 @@ private fun BrowseScreen(state: BloodTvUiState, vm: BloodTvViewModel) {
                 if (state.series.isNotEmpty()) {
                     item {
                         SidebarItem(
-                            label = "Series",
+                            label = words(R.string.series),
                             badge = "${state.series.size}",
                             selected = state.section == NavSection.SERIES,
                             onClick = { vm.selectSection(NavSection.SERIES) },
@@ -254,16 +280,25 @@ private fun BrowseScreen(state: BloodTvUiState, vm: BloodTvViewModel) {
                 }
                 item {
                     SidebarItem(
-                        label = "TV Guide",
+                        label = words(R.string.tv_guide),
                         badge = if (state.epg.totalPrograms > 0) "${state.epg.totalPrograms}" else "",
                         selected = state.section == NavSection.TV_GUIDE,
                         onClick = { vm.selectSection(NavSection.TV_GUIDE) },
                     )
                 }
 
+                item {
+                    SidebarItem(
+                        label = words(R.string.language),
+                        badge = AppLanguage.current(LocalContext.current).label,
+                        selected = false,
+                        onClick = { vm.openLanguageDialog(true) },
+                    )
+                }
+
                 if (state.sources.isNotEmpty()) {
                     item {
-                        SectionHeading("PLAYLISTS")
+                        SectionHeading(words(R.string.playlists))
                     }
                     itemsIndexed(state.sources) { idx, src ->
                         Row(
@@ -283,7 +318,7 @@ private fun BrowseScreen(state: BloodTvUiState, vm: BloodTvViewModel) {
                             ) {
                                 Icon(
                                     Icons.Default.Close,
-                                    contentDescription = "Remove playlist",
+                                    contentDescription = words(R.string.remove_playlist),
                                     tint = TextMuted,
                                     modifier = Modifier.size(16.dp),
                                 )
@@ -294,11 +329,11 @@ private fun BrowseScreen(state: BloodTvUiState, vm: BloodTvViewModel) {
 
                 if (state.groups.isNotEmpty()) {
                     item {
-                        SectionHeading("GROUPS")
+                        SectionHeading(words(R.string.groups))
                     }
                     items(state.groups) { g ->
                         SidebarItem(
-                            label = g.name,
+                            label = groupLabel(g.name),
                             badge = "${g.count}",
                             selected = state.section == NavSection.GROUP && state.selectedGroup == g.name,
                             onClick = { vm.selectSection(NavSection.GROUP, g.name) },
@@ -308,7 +343,7 @@ private fun BrowseScreen(state: BloodTvUiState, vm: BloodTvViewModel) {
             }
 
             Text(
-                text = state.status,
+                text = state.status.say(LocalContext.current),
                 color = TextMuted,
                 fontSize = 11.sp,
                 maxLines = 2,
@@ -330,12 +365,12 @@ private fun BrowseScreen(state: BloodTvUiState, vm: BloodTvViewModel) {
                 modifier = Modifier.fillMaxWidth().padding(bottom = 16.dp)
             ) {
                 val heading = when (state.section) {
-                    NavSection.ALL -> "All Channels"
-                    NavSection.FAVORITES -> "Favorites"
-                    NavSection.VOD -> "Movies (VOD)"
-                    NavSection.SERIES -> state.activeSeries?.name?.ifBlank { "Series" } ?: "Series"
-                    NavSection.TV_GUIDE -> "TV Guide"
-                    NavSection.GROUP -> state.selectedGroup.ifEmpty { "Group" }
+                    NavSection.ALL -> words(R.string.all_channels)
+                    NavSection.FAVORITES -> words(R.string.favorites)
+                    NavSection.VOD -> words(R.string.movies)
+                    NavSection.SERIES -> state.activeSeries?.name?.ifBlank { null } ?: words(R.string.series)
+                    NavSection.TV_GUIDE -> words(R.string.tv_guide)
+                    NavSection.GROUP -> if (state.selectedGroup.isEmpty()) words(R.string.group) else groupLabel(state.selectedGroup)
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -345,7 +380,7 @@ private fun BrowseScreen(state: BloodTvUiState, vm: BloodTvViewModel) {
                         fontWeight = FontWeight.Bold,
                     )
                     Text(
-                        text = "${state.visibleIndices.size} channels · Powered by Blood Native Core",
+                        text = words(R.string.channels_shown, state.visibleIndices.size),
                         color = TextMuted,
                         fontSize = 12.sp,
                     )
@@ -353,15 +388,15 @@ private fun BrowseScreen(state: BloodTvUiState, vm: BloodTvViewModel) {
 
                 if (state.section == NavSection.TV_GUIDE) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TvActionButton("-2h", false, onClick = { vm.shiftGuideHours(-2) })
-                        TvActionButton("Now", true, onClick = { vm.shiftGuideHours(0) })
-                        TvActionButton("+2h", false, onClick = { vm.shiftGuideHours(2) })
+                        TvActionButton(words(R.string.hours_back), false, onClick = { vm.shiftGuideHours(-2) })
+                        TvActionButton(words(R.string.now), true, onClick = { vm.shiftGuideHours(0) })
+                        TvActionButton(words(R.string.hours_ahead), false, onClick = { vm.shiftGuideHours(2) })
                     }
                 } else {
                     OutlinedTextField(
                         value = state.query,
                         onValueChange = { vm.updateQuery(it) },
-                        placeholder = { Text("Fuzzy search channels...", color = TextMuted) },
+                        placeholder = { Text(words(R.string.search_channels), color = TextMuted) },
                         singleLine = true,
                         leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = TextMuted) },
                         colors = OutlinedTextFieldDefaults.colors(
@@ -409,7 +444,7 @@ private fun ChannelList(
 ) {
     if (state.visibleIndices.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("No channels match this filter.", color = TextMuted, fontSize = 16.sp)
+            Text(words(R.string.no_match), color = TextMuted, fontSize = 16.sp)
         }
         return
     }
@@ -498,7 +533,7 @@ private fun ChannelRow(
                 )
                 if (channel.isVod) {
                     Spacer(Modifier.width(8.dp))
-                    val vodLabel = if (resumeMs >= 5_000L) "RESUME ${formatMmSs(resumeMs)}" else "VOD"
+                    val vodLabel = if (resumeMs >= 5_000L) words(R.string.resume_at, formatMmSs(resumeMs)) else "VOD"
                     val vodBg = if (resumeMs >= 5_000L) Color(0xFF10B981) else Crimson
                     Text(
                         text = vodLabel,
@@ -515,7 +550,8 @@ private fun ChannelRow(
             val nowProg = nowNext?.now
             if (nowProg != null) {
                 Text(
-                    text = "Now: ${nowProg.title}" + (nowNext.next?.let { "  ·  Next: ${it.title}" } ?: ""),
+                    text = nowNext.next?.let { words(R.string.now_and_next, nowProg.title, it.title) }
+                        ?: words(R.string.now_playing, nowProg.title),
                     color = TextMuted,
                     fontSize = 12.sp,
                     maxLines = 1,
@@ -534,7 +570,7 @@ private fun ChannelRow(
                 )
             } else {
                 Text(
-                    text = channel.group,
+                    text = groupLabel(channel.group),
                     color = TextMuted,
                     fontSize = 12.sp,
                     maxLines = 1,
@@ -546,7 +582,7 @@ private fun ChannelRow(
         IconButton(onClick = onToggleFav) {
             Icon(
                 imageVector = if (isFavorite) Icons.Default.Star else Icons.Default.StarBorder,
-                contentDescription = "Favorite",
+                contentDescription = words(R.string.favorite),
                 tint = if (isFavorite) Color(0xFFFBBF24) else TextMuted,
             )
         }
@@ -563,11 +599,11 @@ private fun SeriesBrowser(state: BloodTvUiState, vm: BloodTvViewModel) {
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
             ) {
-                TvActionButton("<- Back", false, onClick = { vm.closeSeries() })
+                TvActionButton(words(R.string.back), false, onClick = { vm.closeSeries() })
                 if (active.seasons.isNotEmpty()) {
                     for (sNum in active.seasons.take(12)) {
                         TvActionButton(
-                            label = "S$sNum",
+                            label = words(R.string.season, sNum),
                             accent = state.activeSeason == sNum,
                             onClick = { vm.selectSeason(sNum) },
                         )
@@ -603,7 +639,7 @@ private fun SeriesBrowser(state: BloodTvUiState, vm: BloodTvViewModel) {
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "E${ep.episodeNum} · ${ep.title}",
+                                text = words(R.string.episode, ep.episodeNum, ep.title),
                                 color = TextPrimary,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -622,7 +658,7 @@ private fun SeriesBrowser(state: BloodTvUiState, vm: BloodTvViewModel) {
                         }
                         if (resumeMs >= 5_000L) {
                             Text(
-                                text = "RESUME ${formatMmSs(resumeMs)}",
+                                text = words(R.string.resume_at, formatMmSs(resumeMs)),
                                 color = Color.White,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
@@ -645,7 +681,7 @@ private fun SeriesBrowser(state: BloodTvUiState, vm: BloodTvViewModel) {
     }
     if (filtered.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            Text("No series available.", color = TextMuted, fontSize = 16.sp)
+            Text(words(R.string.no_series), color = TextMuted, fontSize = 16.sp)
         }
         return
     }
@@ -677,7 +713,7 @@ private fun SeriesBrowser(state: BloodTvUiState, vm: BloodTvViewModel) {
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = s.group + (if (s.rating.isNotBlank()) " · ★ ${s.rating}" else ""),
+                        text = groupLabel(s.group) + (if (s.rating.isNotBlank()) " · ★ ${s.rating}" else ""),
                         color = TextMuted,
                         fontSize = 12.sp,
                         maxLines = 1,
@@ -705,7 +741,7 @@ private fun TvGuideTimeline(state: BloodTvUiState, onPlay: (Channel) -> Unit) {
     val baseStart = (nowSec - (nowSec % 1800L)) + state.guideOffsetHours * 3600L
     val windowSecs = 3 * 3600L
     val baseEnd = baseStart + windowSecs
-    val fmt = remember { SimpleDateFormat("HH:mm", Locale.getDefault()) }
+    val fmt = remember { SimpleDateFormat("HH:mm", Locale.ROOT) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         // Time Ruler
@@ -768,7 +804,7 @@ private fun TvGuideTimeline(state: BloodTvUiState, onPlay: (Channel) -> Unit) {
                                     .background(Color(0xFF141824))
                                     .padding(horizontal = 10.dp)
                             ) {
-                                Text("No EPG schedule · Press Select to watch", color = TextMuted, fontSize = 12.sp)
+                                Text(words(R.string.no_schedule), color = TextMuted, fontSize = 12.sp)
                             }
                         } else {
                             for (p in progs) {
@@ -862,18 +898,18 @@ private fun PlayerScreen(
 
             override fun onTracksChanged(tracks: Tracks) {
                 val audios = mutableListOf<Pair<String, TrackSelectionOverride>>()
-                val subs = mutableListOf<Pair<String, TrackSelectionOverride?>>("Off" to null)
+                val subs = mutableListOf<Pair<String, TrackSelectionOverride?>>(context.words(R.string.off) to null)
                 for (group in tracks.groups) {
                     if (group.type == C.TRACK_TYPE_AUDIO) {
                         for (i in 0 until group.length) {
                             val fmt = group.getTrackFormat(i)
-                            val label = fmt.label ?: fmt.language?.uppercase() ?: "Audio ${audios.size + 1}"
+                            val label = fmt.label ?: fmt.language?.uppercase() ?: context.words(R.string.audio_track, audios.size + 1)
                             audios += label to TrackSelectionOverride(group.mediaTrackGroup, i)
                         }
                     } else if (group.type == C.TRACK_TYPE_TEXT) {
                         for (i in 0 until group.length) {
                             val fmt = group.getTrackFormat(i)
-                            val label = fmt.label ?: fmt.language?.uppercase() ?: "CC ${subs.size}"
+                            val label = fmt.label ?: fmt.language?.uppercase() ?: context.words(R.string.subtitle_track, subs.size)
                             subs += label to TrackSelectionOverride(group.mediaTrackGroup, i)
                         }
                     }
@@ -965,7 +1001,7 @@ private fun PlayerScreen(
                     )
                     .padding(horizontal = 28.dp, vertical = 22.dp)
             ) {
-                TvActionButton("← Guide", false, onClick = onBack)
+                TvActionButton(words(R.string.back_to_guide), false, onClick = onBack)
                 Spacer(Modifier.width(16.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -976,13 +1012,13 @@ private fun PlayerScreen(
                     )
                     val now = epgEntry?.nowNext?.now
                     Text(
-                        text = if (now != null) "LIVE · ${now.title}" else channel.group,
+                        text = if (now != null) words(R.string.live_now, now.title) else groupLabel(channel.group),
                         color = TextMuted,
                         fontSize = 13.sp,
                     )
                 }
                 TvActionButton(
-                    label = if (isFavorite) "★ Favorited" else "☆ Favorite",
+                    label = words(if (isFavorite) R.string.favorited else R.string.add_favorite),
                     accent = isFavorite,
                     onClick = onToggleFavorite,
                 )
@@ -998,11 +1034,11 @@ private fun PlayerScreen(
                         .border(1.dp, Crimson, RoundedCornerShape(14.dp))
                         .padding(24.dp)
                 ) {
-                    Text("Stream Error", color = Crimson, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text(words(R.string.stream_error), color = Crimson, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(6.dp))
                     Text(playbackError ?: "", color = TextMuted, fontSize = 13.sp)
                     Spacer(Modifier.height(14.dp))
-                    TvActionButton("Retry Stream", true, onClick = {
+                    TvActionButton(words(R.string.retry_stream), true, onClick = {
                         playbackError = null
                         reloadNonce++
                     })
@@ -1022,16 +1058,16 @@ private fun PlayerScreen(
                     .padding(horizontal = 28.dp, vertical = 22.dp)
             ) {
                 TvActionButton(
-                    label = if (isPlaying) "Pause" else "Play",
+                    label = words(if (isPlaying) R.string.pause else R.string.play),
                     accent = true,
                     onClick = {
                         if (exoPlayer.isPlaying) exoPlayer.pause() else exoPlayer.play()
                         osdNonce++
                     },
                 )
-                TvActionButton("Prev Ch", false, onClick = onZapPrev)
-                TvActionButton("Next Ch", false, onClick = onZapNext)
-                TvActionButton("Retry", false, onClick = {
+                TvActionButton(words(R.string.previous_channel), false, onClick = onZapPrev)
+                TvActionButton(words(R.string.next_channel), false, onClick = onZapNext)
+                TvActionButton(words(R.string.retry), false, onClick = {
                     playbackError = null
                     reloadNonce++
                 })
@@ -1039,8 +1075,8 @@ private fun PlayerScreen(
                 Spacer(Modifier.weight(1f))
 
                 if (audioTracks.size > 1) {
-                    val label = audioTracks.getOrNull(audioIndex)?.first ?: "Audio"
-                    TvActionButton("Audio: $label", false, onClick = {
+                    val label = audioTracks.getOrNull(audioIndex)?.first ?: words(R.string.audio)
+                    TvActionButton(words(R.string.audio_is, label), false, onClick = {
                         audioIndex = (audioIndex + 1) % audioTracks.size
                         val ov = audioTracks[audioIndex].second
                         exoPlayer.trackSelectionParameters = exoPlayer.trackSelectionParameters
@@ -1051,8 +1087,8 @@ private fun PlayerScreen(
                     })
                 }
                 if (subtitleTracks.size > 1) {
-                    val label = subtitleTracks.getOrNull(subIndex)?.first ?: "Off"
-                    TvActionButton("CC: $label", false, onClick = {
+                    val label = subtitleTracks.getOrNull(subIndex)?.first ?: words(R.string.off)
+                    TvActionButton(words(R.string.subtitles_are, label), false, onClick = {
                         subIndex = (subIndex + 1) % subtitleTracks.size
                         val ov = subtitleTracks[subIndex].second
                         val b = exoPlayer.trackSelectionParameters.buildUpon()
@@ -1129,7 +1165,8 @@ private fun SectionHeading(title: String) {
         color = TextMuted,
         fontSize = 10.sp,
         fontWeight = FontWeight.Bold,
-        letterSpacing = 1.sp,
+        // Spacing would pull joined Arabic letters apart
+        letterSpacing = if (LocalLayoutDirection.current == LayoutDirection.Rtl) 0.sp else 1.sp,
         modifier = Modifier.padding(top = 12.dp, bottom = 4.dp, start = 8.dp)
     )
 }
@@ -1176,17 +1213,17 @@ private fun AddSourceDialog(
         containerColor = BgPanel,
         titleContentColor = TextPrimary,
         textContentColor = TextPrimary,
-        title = { Text("Add IPTV Source", fontWeight = FontWeight.Bold) },
+        title = { Text(words(R.string.add_source_title), fontWeight = FontWeight.Bold) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.width(420.dp)) {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TvActionButton("M3U / M3U8 URL", tab == 0, Modifier.weight(1f)) { tab = 0 }
+                    TvActionButton(words(R.string.m3u_url), tab == 0, Modifier.weight(1f)) { tab = 0 }
                     TvActionButton("Xtream Codes", tab == 1, Modifier.weight(1f)) { tab = 1 }
                 }
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it },
-                    label = { Text("Playlist Name (optional)") },
+                    label = { Text(words(R.string.playlist_name)) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -1194,14 +1231,16 @@ private fun AddSourceDialog(
                     OutlinedTextField(
                         value = m3uUrl,
                         onValueChange = { m3uUrl = it },
-                        label = { Text("M3U / M3U8 URL") },
+                        textStyle = codeStyle(),
+                        label = { Text(words(R.string.m3u_url)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = epgUrl,
                         onValueChange = { epgUrl = it },
-                        label = { Text("XMLTV EPG URL (optional)") },
+                        textStyle = codeStyle(),
+                        label = { Text(words(R.string.epg_url)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -1209,21 +1248,24 @@ private fun AddSourceDialog(
                     OutlinedTextField(
                         value = xtServer,
                         onValueChange = { xtServer = it },
-                        label = { Text("Server URL (http://host:port)") },
+                        textStyle = codeStyle(),
+                        label = { Text(words(R.string.server_url)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = xtUser,
                         onValueChange = { xtUser = it },
-                        label = { Text("Username") },
+                        textStyle = codeStyle(),
+                        label = { Text(words(R.string.username)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
                     OutlinedTextField(
                         value = xtPass,
                         onValueChange = { xtPass = it },
-                        label = { Text("Password") },
+                        textStyle = codeStyle(),
+                        label = { Text(words(R.string.password)) },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -1232,16 +1274,16 @@ private fun AddSourceDialog(
             }
         },
         confirmButton = {
-            TvActionButton("Add & Load", true) {
-                if (tab == 0) {
-                    onAddM3u(name, m3uUrl, epgUrl)
-                } else {
-                    onAddXtream(name, xtServer, xtUser, xtPass)
+            DialogButtons {
+                TvActionButton(words(R.string.cancel), false, onClick = onDismiss)
+                TvActionButton(words(R.string.add_and_load), true) {
+                    if (tab == 0) {
+                        onAddM3u(name, m3uUrl, epgUrl)
+                    } else {
+                        onAddXtream(name, xtServer, xtUser, xtPass)
+                    }
                 }
             }
-        },
-        dismissButton = {
-            TvActionButton("Cancel", false, onClick = onDismiss)
         }
     )
 }
@@ -1256,6 +1298,7 @@ private fun SyncBackupDialog(
     var modeLan by remember { mutableStateOf(true) }
     var lanUrl by remember { mutableStateOf("") }
     var jsonText by remember { mutableStateOf("") }
+    val context = LocalContext.current
     var exportMsg by remember { mutableStateOf("") }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -1269,25 +1312,26 @@ private fun SyncBackupDialog(
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Text(
-                text = "Sync from Mac & JSON Backup",
+                text = words(R.string.sync_title),
                 color = TextPrimary,
                 fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
             )
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                TvActionButton("LAN Sync (Mac)", modeLan, onClick = { modeLan = true })
-                TvActionButton("JSON Backup", !modeLan, onClick = { modeLan = false })
+                TvActionButton(words(R.string.lan_sync), modeLan, onClick = { modeLan = true })
+                TvActionButton(words(R.string.json_backup), !modeLan, onClick = { modeLan = false })
             }
             if (modeLan) {
                 Text(
-                    text = "Open 'Sync to TV / Backup' in BloodTV on your Mac (same Wi-Fi) and enter the short LAN address below:",
+                    text = words(R.string.sync_help),
                     color = TextMuted,
                     fontSize = 12.sp,
                 )
                 OutlinedTextField(
                     value = lanUrl,
                     onValueChange = { lanUrl = it },
-                    placeholder = { Text("192.168.1.42:54321/A7K9M2", color = TextMuted) },
+                    textStyle = codeStyle(),
+                    placeholder = { Text(SYNC_ADDRESS_EXAMPLE, color = TextMuted, style = codeStyle()) },
                     singleLine = true,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = Crimson,
@@ -1303,20 +1347,21 @@ private fun SyncBackupDialog(
                     horizontalArrangement = Arrangement.End,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    TvActionButton("Cancel", false, onClick = onDismiss)
+                    TvActionButton(words(R.string.cancel), false, onClick = onDismiss)
                     Spacer(Modifier.width(10.dp))
-                    TvActionButton("Pull from Mac", true, onClick = { onSyncLan(lanUrl) })
+                    TvActionButton(words(R.string.pull_from_mac), true, onClick = { onSyncLan(lanUrl) })
                 }
             } else {
                 Text(
-                    text = "Paste a BloodTV JSON backup to import, or export your current library to local storage:",
+                    text = words(R.string.backup_help),
                     color = TextMuted,
                     fontSize = 12.sp,
                 )
                 OutlinedTextField(
                     value = jsonText,
                     onValueChange = { jsonText = it },
-                    placeholder = { Text("{\"version\":1,\"playlists\":[...]}", color = TextMuted) },
+                    textStyle = codeStyle(),
+                    placeholder = { Text("{\"version\":1,\"playlists\":[...]}", color = TextMuted, style = codeStyle()) },
                     maxLines = 4,
                     colors = OutlinedTextFieldDefaults.colors(
                         focusedBorderColor = Crimson,
@@ -1335,12 +1380,12 @@ private fun SyncBackupDialog(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    TvActionButton("Export JSON", false, onClick = {
-                        exportMsg = "Saved: ${onExportBackup()}"
+                    TvActionButton(words(R.string.export_json), false, onClick = {
+                        exportMsg = context.words(R.string.saved_to, onExportBackup())
                     })
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        TvActionButton("Cancel", false, onClick = onDismiss)
-                        TvActionButton("Import JSON", true, onClick = { onImportJson(jsonText) })
+                        TvActionButton(words(R.string.cancel), false, onClick = onDismiss)
+                        TvActionButton(words(R.string.import_json), true, onClick = { onImportJson(jsonText) })
                     }
                 }
             }
@@ -1360,21 +1405,59 @@ private fun EpgUrlDialog(
         containerColor = BgPanel,
         titleContentColor = TextPrimary,
         textContentColor = TextPrimary,
-        title = { Text("XMLTV EPG Feed", fontWeight = FontWeight.Bold) },
+        title = { Text(words(R.string.epg_title), fontWeight = FontWeight.Bold) },
         text = {
             OutlinedTextField(
                 value = url,
                 onValueChange = { url = it },
-                label = { Text("XMLTV URL (.xml or .xml.gz)") },
+                textStyle = codeStyle(),
+                label = { Text(words(R.string.epg_feed_url)) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth()
             )
         },
         confirmButton = {
-            TvActionButton("Load EPG", true) { onSubmit(url) }
-        },
-        dismissButton = {
-            TvActionButton("Cancel", false, onClick = onDismiss)
+            DialogButtons {
+                TvActionButton(words(R.string.cancel), false, onClick = onDismiss)
+                TvActionButton(words(R.string.load_epg), true) { onSubmit(url) }
+            }
         }
+    )
+}
+
+/** A dialog's buttons in our own row: `dismissButton` loses the gap between them in Arabic. */
+@Composable
+private fun DialogButtons(buttons: @Composable RowScope.() -> Unit) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), content = buttons)
+}
+
+@Composable
+private fun LanguageDialog(onDismiss: () -> Unit, onChanged: () -> Unit) {
+    val context = LocalContext.current
+    val chosen = AppLanguage.chosen(context)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = BgPanel,
+        titleContentColor = TextPrimary,
+        title = { Text(words(R.string.language), fontWeight = FontWeight.Bold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.width(320.dp)) {
+                for (language in listOf(null) + AppLanguage.entries) {
+                    TvActionButton(
+                        label = language?.label ?: words(R.string.system_language, AppLanguage.system().label),
+                        accent = language == chosen,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            AppLanguage.choose(context, language)
+                            onDismiss()
+                            onChanged()
+                        },
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TvActionButton(words(R.string.cancel), false, onClick = onDismiss)
+        },
     )
 }

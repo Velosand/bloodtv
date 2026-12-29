@@ -13,7 +13,7 @@ priv const MIME_BIN: str = "application/octet-stream"
 pub struct RelayStatus {
     pub bytes_received: u64 = 0
     pub segments_ready: u64 = 0
-    pub error: str = ""
+    pub error: Option<bloodtv.sources.NetError> = .None
     pub connected: bool = false
 }
 
@@ -28,7 +28,7 @@ priv struct ActiveChannel {
     host: str = "127.0.0.1"
     bytes_received: u64 = 0
     connected: bool = false
-    error: str = ""
+    error: Option<bloodtv.sources.NetError> = .None
     pump_needed: bool = false
 }
 
@@ -119,7 +119,7 @@ pub fn Relay.stop_stream(r: Relay) {
         st.pump_needed = false
         st.url = ""
         st.connected = false
-        st.error = ""
+        st.error = .None
         st.bytes_received = 0
         st.segmenter = bloodtv.core.TsSegmenter.new(2.0, 6)
     }
@@ -213,7 +213,7 @@ pub fn Relay.run_pump(r: Relay) needs { bloodtv.sources.Net, mackit.base.Cf, mac
                     r.state.with_mutex { mut st =>
                         if st.gen != gen { return false }
                         st.connected = true
-                        st.error = ""
+                        st.error = .None
                         st.bytes_received += chunk.len()
                         let _ = st.segmenter.push(chunk)
                         true
@@ -230,9 +230,8 @@ pub fn Relay.run_pump(r: Relay) needs { bloodtv.sources.Net, mackit.base.Cf, mac
                 .Err(err) => {
                     attempt += 1
                     if attempt >= 3 {
-                        let msg = describe_net_error(err)
                         r.state.with_mutex { mut st =>
-                            if st.gen == gen { st.error = msg.clone() }
+                            if st.gen == gen { st.error = .Some(err.clone()) }
                         }
                     } else {
                         std.time.sleep(std.time.millis(800))
@@ -383,15 +382,15 @@ priv fn Relay.answer_ts_route(r: Relay, client: std.os.Fd, gen: u64, tail: str, 
                 send_http(client, 404, "text/plain", [], head_only)
                 return
             }
-            let (m3u8, err): (str, str) = r.state.with_mutex { st =>
-                if st.gen != gen { ("", "stale") } else { (st.segmenter.playlist(), st.error.clone()) }
+            let (m3u8, failed): (str, bool) = r.state.with_mutex { st =>
+                if st.gen != gen { ("", true) } else { (st.segmenter.playlist(), st.error is .Some(_)) }
             }
             if !m3u8.is_empty() {
                 send_http(client, 200, MIME_HLS, std.bytes.of_str(m3u8), head_only)
                 return
             }
-            if !err.is_empty() || waited_ms >= 10_000 {
-                send_http(client, 503, "text/plain", std.bytes.of_str(err), head_only)
+            if failed || waited_ms >= 10_000 {
+                send_http(client, 503, "text/plain", std.bytes.of_str("Stream unavailable"), head_only)
                 return
             }
             std.time.sleep(std.time.millis(40))
@@ -477,16 +476,4 @@ priv fn query_param(query: str, key: str) -> Option<str> {
         if part.starts_with(prefix) { return .Some(part[prefix.len()..].clone()) }
     }
     .None
-}
-
-priv fn describe_net_error(e: bloodtv.sources.NetError) -> str {
-    match e {
-        .BadUrl => "Invalid stream URL"
-        .Offline => "Could not connect to stream"
-        .TimedOut => "Stream timed out"
-        .HttpStatus(code) => "Stream returned HTTP ${code}"
-        .TooLarge => "Response too large"
-        .Cancelled => "Cancelled"
-        .Transport(code) => "Stream connection failed (NSURLError -${code})"
-    }
 }

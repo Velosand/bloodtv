@@ -70,16 +70,6 @@ priv fn send_relay_ch(ch: std.sync.Channel<Relay>, move r: Relay) {
     }
 }
 
-test "relay error descriptions" {
-    assert describe_net_error(.BadUrl).contains("Invalid")
-    assert describe_net_error(.Offline).contains("connect")
-    assert describe_net_error(.TimedOut).contains("timed out")
-    assert describe_net_error(.HttpStatus(403)).contains("403")
-    assert describe_net_error(.TooLarge).contains("large")
-    assert describe_net_error(.Cancelled).contains("Cancelled")
-    assert describe_net_error(.Transport(1022)).contains("-1022")
-}
-
 test "resolve_url and rewrite_hls_playlist cover all URI forms" {
     let base = "https://cdn.example/live/hd/master.m3u8?token=xyz"
     assert resolve_url(base, "chunk_01.ts") == "https://cdn.example/live/hd/chunk_01.ts"
@@ -723,7 +713,7 @@ test "switching or stopping a channel hangs up its upstream connection and never
                 assert hang_closed && hang_resp.starts_with("HTTP/1.1 502")
                 assert stale_resp.starts_with("HTTP/1.1 404")
                 assert down_opens == 1 && a_opens == 1 && b_opens == 1 && hang_opens == 1
-                assert !end.connected && end.error.is_empty() && end.bytes_received == 0
+                assert !end.connected && end.error is .None && end.bytes_received == 0
             }
         }
     }

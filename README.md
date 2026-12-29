@@ -51,6 +51,7 @@ Most desktop IPTV apps either wrap a browser in Electron (150–300 MB, sluggish
 - **Floating Picture-in-Picture (`P`) & macOS Media Keys:** Pop any live channel into a floating window over all macOS Spaces while browsing the guide, control playback with hardware media keys / AirPods (`MPRemoteCommandCenter`), and enjoy auto-hiding OSD + stall auto-recovery.
 - **Zero-copy hardware video compositing:** An `AVPlayerLayer`-backed `NSView` sits directly underneath Blood's transparent Metal `UiMetalView` (`window/plane.blood`). macOS composites video frames natively at 60fps with minimal CPU and battery draw while Blood renders translucent OSD controls and the quick-zap mini-guide on top.
 - **AirPlay on macOS:** In the main player’s top bar, click the AirPlay button and choose an Apple TV on the same network. Switch channels without reselecting the TV. Choose your Mac in the same picker to bring playback back.
+- **English, Arabic, and Turkish:** The Mac and Android TV apps follow your system language, with a picker in the side menu to choose another. Arabic mirrors the whole layout. Channel, group, and programme names stay as your provider sends them.
 - **Smart stream routing:**
   - Clean `https://` HLS (`.m3u8`) and MP4 streams go **straight to `AVPlayer`** (`HLS Direct` / `MP4 Direct`).
   - HLS feeds needing custom `User-Agent` / `Referer` headers or plain `http://` route through the **Mac’s HLS proxy** (`HLS Relay`), rewriting nested variant and segment URLs transparently.
@@ -175,6 +176,8 @@ To regenerate headless Metal GPU screenshots of the UI without opening a window:
 ./build/BloodTV.app/Contents/MacOS/bloodtv look player docs/images/player.png
 ./build/BloodTV.app/Contents/MacOS/bloodtv look dialog docs/images/dialog.png
 ```
+
+Add `ar` or `tr` at the end to render the page in Arabic or Turkish.
 
 ---
 

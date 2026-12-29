@@ -2,6 +2,7 @@
 namespace bloodtv
 
 pub const PAGE_SIZE: u64 = 100
+priv const SAMPLES_NAME: str = "Built-in Test Streams"
 
 @derive(Copy, Eq, Show)
 pub enum Win { Main, Float, About }
@@ -15,14 +16,28 @@ pub enum NavFilter {
     Group(str)
 }
 
+/// What the player is doing. `Live` also covers a film that is playing.
+@derive(Copy, Eq, Show)
+pub enum Stage { Connecting, Live, Buffering, Paused, Failed }
+
+pub fn Stage.text(s: Stage) -> Text {
+    match s {
+        .Connecting => .Connecting
+        .Live => .Live
+        .Buffering => .Buffering
+        .Paused => .Paused
+        .Failed => .Failed
+    }
+}
+
 @derive(Eq, Show)
 pub struct Watching {
     pub channel: bloodtv.core.Channel
     pub visible_index: u64
     pub play_url: str
     pub route_badge: str
-    pub stage: str = "Connecting..."
-    pub error: str = ""
+    pub stage: Stage = .Connecting
+    pub error: Option<Text> = .None
     pub paused: bool = false
     pub bytes_received: u64 = 0
     pub segments_ready: u64 = 0
@@ -52,7 +67,7 @@ pub enum UpdateStage {
     Installing(bloodtv.core.UpdateInfo)
     /// The new version is on disk; it takes over at the next launch.
     Ready(str)
-    Failed(str)
+    Failed(Text)
 }
 
 @derive(Eq, Show)
@@ -145,6 +160,10 @@ pub enum Msg {
     OpenExternalUrl(str)
     OpenAbout
     CloseAbout
+    OpenLanguageDialog
+    CloseLanguageDialog
+    /// `en`, `ar`, `tr`, or empty to follow the system.
+    SetLanguage(str)
     RelaunchApp
     ToggleAutoUpdateCheck
     DismissNotice
@@ -166,7 +185,11 @@ pub struct App {
     pub page: u64 = 0
     pub tv_guide_open: bool = false
     pub epg_offset_hours: i64 = 0
-    pub active_playlist_name: str = "Built-in Test Streams"
+    pub active_playlist_name: str = SAMPLES_NAME
+    /// The built-in test streams are showing, not one of the user's playlists.
+    pub samples: bool = true
+    pub system_lang: Lang = .En
+    pub language_dialog_open: bool = false
     pub epg: bloodtv.core.Epg = bloodtv.core.Epg.empty()
     pub loading_epg: bool = false
     pub now_unix: i64 = 0
@@ -205,12 +228,24 @@ pub struct App {
 
 pub fn App.with_samples() -> App {
     let a = App {}
-    a.set_channels("Built-in Test Streams", bloodtv.core.sample_channels())
+    a.load_samples()
     a
 }
 
+pub fn App.load_samples(mut a: App) {
+    a.set_channels(SAMPLES_NAME, bloodtv.core.sample_channels())
+    a.samples = true
+}
+
+/// The language on screen: the user's choice, or the system's.
+pub fn App.lang(a: App) -> Lang { Lang.parse(a.library.language) ?? a.system_lang }
+
+/// `t` in the language on screen.
+pub fn App.t(a: App, t: Text) -> str { t.say(a.lang()) }
+
 pub fn App.set_channels(mut a: App, title: str, move channels: Vec<bloodtv.core.Channel>) {
     a.active_playlist_name = title.clone()
+    a.samples = false
     let vc: u64 = 0
     for ch in channels {
         if ch.is_vod { vc += 1 }
@@ -295,8 +330,8 @@ pub fn App.epg_window_for(a: App, ch: bloodtv.core.Channel, start_unix: i64, end
     a.epg.programs_in_window(ch.name, start_unix, end_unix)
 }
 
-pub fn App.tell(mut a: App, msg: str) {
-    a.notice = msg.clone()
+pub fn App.tell(mut a: App, msg: Text) {
+    a.notice = a.t(msg)
 }
 
 /// Starts a check unless one is running or an update is already on its way.
@@ -318,7 +353,7 @@ pub fn App.set_update_stage(mut a: App, move stage: UpdateStage) {
     a.update_stage = if quiet { .Idle } else { move stage }
     if !a.update_dialog_open {
         match a.update_stage {
-            .Ready(v) => a.tell("BloodTV ${v} is installed. Relaunch to use it.")
+            .Ready(v) => a.tell(.InstalledNotice(v.clone()))
             .Failed(why) => a.tell(why.clone())
             _ => {}
         }
@@ -347,7 +382,7 @@ pub fn App.hear(mut a: App, move msg: Msg) {
             if a.shows_video_in_main() {
                 match move a.watching {
                     .Some(w) => {
-                        if w.show_overlay && !w.show_mini_guide && !w.paused && w.stage == "Live" && w.error.is_empty() {
+                        if w.show_overlay && !w.show_mini_guide && !w.paused && w.stage == .Live && w.error is .None {
                             w.osd_idle_ticks += 1
                             if w.osd_idle_ticks >= 30 {
                                 w.show_overlay = false
@@ -414,7 +449,7 @@ pub fn App.hear(mut a: App, move msg: Msg) {
             }
         }
         .CycleAudio => {
-            let notice_msg = ""
+            let notice_msg: Option<Text> = .None
             match move a.watching {
                 .Some(w) => {
                     if w.audio_tracks.len() > 1 {
@@ -422,23 +457,23 @@ pub fn App.hear(mut a: App, move msg: Msg) {
                         w.audio_selected = next
                         w.show_overlay = true
                         w.osd_idle_ticks = 0
-                        notice_msg = "Audio: ${w.audio_tracks[next]}"
+                        notice_msg = .Some(.AudioIs(w.audio_tracks[next].clone()))
                         a.pending.push(.SelectAudioTrack(next))
                     } else {
-                        notice_msg = "No alternate audio tracks"
+                        notice_msg = .Some(.NoOtherAudio)
                     }
                     a.watching = .Some(w)
                 }
                 .None => a.watching = .None
             }
-            if !notice_msg.is_empty() { a.tell(notice_msg) }
+            if notice_msg is .Some(said) { a.tell(said) }
         }
         .CycleSubtitle => {
-            let notice_msg = ""
+            let notice_msg: Option<Text> = .None
             match move a.watching {
                 .Some(w) => {
                     if w.sub_tracks.is_empty() {
-                        notice_msg = "No subtitle tracks available"
+                        notice_msg = .Some(.NoSubtitles)
                     } else {
                         let next_sub: Option<u64> = match w.sub_selected {
                             .None => .Some(0)
@@ -448,8 +483,8 @@ pub fn App.hear(mut a: App, move msg: Msg) {
                         w.show_overlay = true
                         w.osd_idle_ticks = 0
                         notice_msg = match next_sub {
-                            .Some(i) => "Subtitles: ${w.sub_tracks[i]}"
-                            .None => "Subtitles: Off"
+                            .Some(i) => .Some(.SubtitlesAre(w.sub_tracks[i].clone()))
+                            .None => .Some(.SubtitlesOff)
                         }
                         a.pending.push(.SelectSubTrack(next_sub))
                     }
@@ -457,12 +492,12 @@ pub fn App.hear(mut a: App, move msg: Msg) {
                 }
                 .None => a.watching = .None
             }
-            if !notice_msg.is_empty() { a.tell(notice_msg) }
+            if notice_msg is .Some(said) { a.tell(said) }
         }
         .ToggleFavorite(url) => {
             let added = a.library.toggle_favorite(url)
             if a.filter is .Favorites { a.recompute_visible() }
-            a.tell(if added { "Added to Favorites" } else { "Removed from Favorites" })
+            a.tell(if added { .FavoriteAdded } else { .FavoriteRemoved })
             a.pending.push(.SaveLibrary)
         }
         .StopWatching => {
@@ -564,6 +599,7 @@ pub fn App.hear(mut a: App, move msg: Msg) {
             a.epg_dialog_open = false
             a.sync_dialog_open = false
             a.update_dialog_open = false
+            a.language_dialog_open = false
             a.url_input = ""
             a.name_input = ""
             a.xtream_user = ""
@@ -594,7 +630,7 @@ pub fn App.hear(mut a: App, move msg: Msg) {
                 let user = a.xtream_user.trim().clone()
                 let pass = a.xtream_pass.trim().clone()
                 if loc.is_empty() || user.is_empty() || pass.is_empty() {
-                    a.tell("Enter Xtream Server URL, Username, and Password")
+                    a.tell(.NeedXtreamDetails)
                     return
                 }
                 let label = if title.is_empty() { "${user}@${short_label(loc)}" } else { title }
@@ -614,7 +650,7 @@ pub fn App.hear(mut a: App, move msg: Msg) {
             }
 
             if loc.is_empty() {
-                a.tell("Enter an M3U / M3U8 URL or local file path")
+                a.tell(.NeedPlaylistUrl)
                 return
             }
             let label = if title.is_empty() { short_label(loc) } else { title }
@@ -630,6 +666,7 @@ pub fn App.hear(mut a: App, move msg: Msg) {
             a.url_dialog_open = false
             a.sync_dialog_open = false
             a.update_dialog_open = false
+            a.language_dialog_open = false
             a.epg_input = a.library.epg_url.clone()
         }
         .CloseEpgDialog => {
@@ -641,7 +678,7 @@ pub fn App.hear(mut a: App, move msg: Msg) {
         .SubmitEpgDialog => {
             let loc = a.epg_input.trim().clone()
             if loc.is_empty() {
-                a.tell("Enter an XMLTV (.xml or .xml.gz) URL or file path")
+                a.tell(.NeedEpgUrl)
                 return
             }
             a.epg_dialog_open = false
@@ -663,7 +700,7 @@ pub fn App.hear(mut a: App, move msg: Msg) {
                 let p = a.library.playlists[idx].clone()
                 a.library.active_playlist = idx
                 queue_playlist_load(mut a, p)
-                a.tell("Refreshing ${p.name}...")
+                a.tell(.Refreshing(p.name.clone()))
             }
         }
         .RemovePlaylist(idx) => {
@@ -673,38 +710,38 @@ pub fn App.hear(mut a: App, move msg: Msg) {
                 if a.library.remove_playlist(idx) {
                     a.pending.push(.DeletePlaylistCache(removed_key))
                     a.pending.push(.SaveLibrary)
-                    if a.active_playlist_name == removed_name {
+                    if !a.samples && a.active_playlist_name == removed_name {
                         if !a.library.playlists.is_empty() {
                             let next_p = a.library.playlists[a.library.active_playlist].clone()
                             a.pending.push(.LoadPlaylistCached(next_p))
                         } else {
-                            a.set_channels("Built-in Test Streams", bloodtv.core.sample_channels())
+                            a.load_samples()
                         }
                     }
-                    a.tell("Removed playlist \"${removed_name}\"")
+                    a.tell(.RemovedPlaylist(removed_name))
                 }
             }
         }
         .RefreshActive => {
-            if !a.library.playlists.is_empty() && a.library.active_playlist < a.library.playlists.len() && a.active_playlist_name != "Built-in Test Streams" {
+            if !a.library.playlists.is_empty() && a.library.active_playlist < a.library.playlists.len() && !a.samples {
                 let p = a.library.playlists[a.library.active_playlist].clone()
                 queue_playlist_load(mut a, p)
                 if !a.library.epg_url.is_empty() {
                     a.loading_epg = true
                     a.pending.push(.LoadEpg(a.library.epg_url.clone()))
                 }
-                a.tell("Refreshing ${p.name}...")
+                a.tell(.Refreshing(p.name.clone()))
             } else {
-                a.set_channels("Built-in Test Streams", bloodtv.core.sample_channels())
-                a.tell("Reloaded built-in test streams")
+                a.load_samples()
+                a.tell(.ReloadedSamples)
             }
         }
         .LoadSamplePlaylist => {
             a.series = []
             a.visible_series = []
             a.active_series = .None
-            a.set_channels("Built-in Test Streams", bloodtv.core.sample_channels())
-            a.tell("Loaded built-in test HLS streams")
+            a.load_samples()
+            a.tell(.LoadedSamples)
         }
         .OpenSeries(vis_idx) => {
             if vis_idx < a.visible_series.len() {
@@ -727,7 +764,7 @@ pub fn App.hear(mut a: App, move msg: Msg) {
                         })
                         a.pending.push(.LoadSeriesInfo(cfg, s.series_id))
                     } else {
-                        a.tell("No active Xtream source for series details")
+                        a.tell(.NoXtreamForSeries)
                     }
                 }
             }
@@ -756,6 +793,7 @@ pub fn App.hear(mut a: App, move msg: Msg) {
             a.url_dialog_open = false
             a.epg_dialog_open = false
             a.update_dialog_open = false
+            a.language_dialog_open = false
             a.pending.push(.StartLanSync)
         }
         .CloseSyncDialog => {
@@ -776,11 +814,13 @@ pub fn App.hear(mut a: App, move msg: Msg) {
             if a.sync_dialog_open { a.hear(.CloseSyncDialog) }
             a.url_dialog_open = false
             a.epg_dialog_open = false
+            a.language_dialog_open = false
             a.update_dialog_open = true
             if !(a.update_stage is .Available(_)) { a.start_update_check() }
         }
         .CloseUpdateDialog => {
             a.update_dialog_open = false
+            a.language_dialog_open = false
         }
         .CheckUpdate => {
             a.start_update_check()
@@ -804,6 +844,21 @@ pub fn App.hear(mut a: App, move msg: Msg) {
         .CloseAbout => {
             a.about_open = false
             a.about_icon = .None
+        }
+        .OpenLanguageDialog => {
+            if a.sync_dialog_open { a.hear(.CloseSyncDialog) }
+            a.url_dialog_open = false
+            a.epg_dialog_open = false
+            a.update_dialog_open = false
+            a.language_dialog_open = true
+        }
+        .CloseLanguageDialog => {
+            a.language_dialog_open = false
+        }
+        .SetLanguage(code) => {
+            a.library.language = move code
+            a.notice = ""
+            a.pending.push(.SaveLibrary)
         }
         .RelaunchApp => {
             if a.update_stage is .Ready(_) { a.pending.push(.Relaunch) }

@@ -3,13 +3,14 @@
 /// Usage:
 ///   bloodtv                       Open the macOS IPTV app
 ///   bloodtv <file.m3u | url>      Open and immediately load a playlist
-///   bloodtv look <page> <out.png> Render a headless screenshot (`guide`, `player`, `dialog`)
+///   bloodtv look <page> <out.png> [en|ar|tr]  Render a headless screenshot (`guide`, `player`, `dialog`)
 namespace bloodtv
 
 pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
     if args.len() >= 3 && args[0] == "look" {
-        let ok = provide { ui.WindowHost } { render_look(args[1], args[2]) }
+        let lang = if args.len() >= 4 { Lang.parse(args[3]) ?? Lang.En } else { Lang.En }
+        let ok = provide { ui.WindowHost } { render_look(args[1], args[2], lang) }
         return if ok { 0 } else { 1 }
     }
     let initial: Option<str> = if args.len() >= 1 && !args[0].is_empty() {

@@ -2,6 +2,7 @@ package com.bloodtv.tv
 
 import android.app.Application
 import android.content.Context
+import androidx.annotation.StringRes
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Dispatchers
@@ -13,10 +14,30 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.MalformedURLException
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
+import javax.net.ssl.SSLException
 
 private class HttpStatusException(val code: Int) : Exception("HTTP $code")
+
+const val SYNC_ADDRESS_EXAMPLE = "192.168.1.42:54321/A7K9M2"
+
+private fun explain(err: Throwable): UiText = when (err) {
+    is UiException -> err.text
+    is UnknownHostException -> UiText.of(R.string.error_host)
+    is ConnectException -> UiText.of(R.string.error_connect)
+    is SocketTimeoutException -> UiText.of(R.string.error_timeout)
+    is SSLException -> UiText.of(R.string.error_tls)
+    is MalformedURLException -> UiText.of(R.string.error_address)
+    is HttpStatusException -> UiText.Raw("HTTP ${err.code}")
+    is IOException -> UiText.of(R.string.error_network)
+    else -> UiText.of(R.string.error_reply)
+}
 
 enum class NavSection {
     ALL,
@@ -48,10 +69,11 @@ data class BloodTvUiState(
     val guideOffsetHours: Int = 0,
     val activeChannel: Channel? = null,
     val loading: Boolean = false,
-    val status: String = "Ready",
+    val status: UiText = UiText.of(R.string.ready),
     val showAddDialog: Boolean = false,
     val showEpgDialog: Boolean = false,
     val showSyncDialog: Boolean = false,
+    val showLanguageDialog: Boolean = false,
 )
 
 class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
@@ -79,7 +101,7 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
                 sources = savedSources,
                 activeSourceIndex = activeIdx,
                 epgUrl = savedEpgUrl,
-                status = "Blood Core v$ver · ${sample.channels.size} sample streams",
+                status = UiText.of(R.string.sample_streams, ver, sample.channels.size),
             )
         }
 
@@ -111,7 +133,7 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
                     cover = item.cover,
                 ),
                 loadingSeriesInfo = true,
-                status = "Loading ${item.name}...",
+                status = UiText.of(R.string.loading, item.name),
             )
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -128,14 +150,14 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
                         activeSeries = info,
                         activeSeason = info.seasons.firstOrNull() ?: 1,
                         loadingSeriesInfo = false,
-                        status = "${info.name.ifBlank { item.name }} · ${info.episodes.size} episodes",
+                        status = UiText.of(R.string.episode_count, info.name.ifBlank { item.name }, info.episodes.size),
                     )
                 }
             }.onFailure { err ->
                 _state.update {
                     it.copy(
                         loadingSeriesInfo = false,
-                        status = "Series error: ${err.message ?: "failed"}",
+                        status = UiText.of(R.string.series_failed, explain(err)),
                     )
                 }
             }
@@ -185,41 +207,45 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
         _state.update { it.copy(showSyncDialog = open) }
     }
 
+    fun openLanguageDialog(open: Boolean) {
+        _state.update { it.copy(showLanguageDialog = open) }
+    }
+
     fun syncFromLanUrl(rawInput: String) {
         val trimmed = rawInput.trim()
         if (trimmed.isEmpty()) return
         val address = NativeCore.syncAddress(trimmed)
         if (address == null) {
-            _state.update { it.copy(status = "Enter the full address shown on your Mac, like 192.168.1.42:54321/A7K9M2") }
+            _state.update { it.copy(status = UiText.of(R.string.enter_sync_address, SYNC_ADDRESS_EXAMPLE)) }
             return
         }
         val (base, code) = address
-        _state.update { it.copy(showSyncDialog = false, loading = true, status = "Syncing from Mac ($base)...") }
+        _state.update { it.copy(showSyncDialog = false, loading = true, status = UiText.of(R.string.syncing, base)) }
         viewModelScope.launch(Dispatchers.IO) {
             val res = runCatching {
                 val serverKey = try {
                     httpGetBytes("$base/key").toString(Charsets.UTF_8)
                 } catch (e: HttpStatusException) {
-                    throw IllegalStateException("update BloodTV on your Mac", e)
+                    throw UiException(UiText.of(R.string.sync_update_mac), e)
                 }
                 val request = NativeCore.newSyncRequest(serverKey, code)
                 val path = NativeCore.syncRequestPath(request)
-                    ?: throw IllegalStateException("update BloodTV on your Mac")
+                    ?: throw UiException(UiText.of(R.string.sync_update_mac))
                 val sealed = try {
                     httpGetBytes("$base$path")
                 } catch (e: HttpStatusException) {
-                    throw IllegalStateException(if (e.code == 403) "wrong pairing code" else "HTTP ${e.code}", e)
+                    throw if (e.code == 403) UiException(UiText.of(R.string.sync_wrong_code), e) else e
                 }
                 NativeCore.openSyncReply(sealed, request)
-                    ?: throw IllegalArgumentException("couldn't verify the Mac's reply")
+                    ?: throw UiException(UiText.of(R.string.sync_unverified))
             }
             res.onSuccess { bundle ->
-                applyBackupBundle(bundle, "Synced from Mac")
+                applyBackupBundle(bundle, R.string.sync_counts)
             }.onFailure { err ->
                 _state.update {
                     it.copy(
                         loading = false,
-                        status = "LAN Sync failed: ${err.message ?: "check Wi-Fi & URL"}",
+                        status = UiText.of(R.string.sync_failed, explain(err)),
                     )
                 }
             }
@@ -229,13 +255,13 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
     fun importBackupJson(rawJson: String) {
         val clean = rawJson.trim()
         if (clean.isEmpty()) return
-        _state.update { it.copy(showSyncDialog = false, loading = true, status = "Importing JSON backup...") }
+        _state.update { it.copy(showSyncDialog = false, loading = true, status = UiText.of(R.string.importing)) }
         viewModelScope.launch(Dispatchers.IO) {
             val bundle = NativeCore.parseBackup(clean.toByteArray(Charsets.UTF_8))
             if (bundle == null) {
-                _state.update { it.copy(loading = false, status = "Invalid BloodTV JSON backup") }
+                _state.update { it.copy(loading = false, status = UiText.of(R.string.bad_backup)) }
             } else {
-                applyBackupBundle(bundle, "Imported backup")
+                applyBackupBundle(bundle, R.string.import_counts)
             }
         }
     }
@@ -274,11 +300,11 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
         }
         val outFile = java.io.File(getApplication<Application>().filesDir, "bloodtv-backup.json")
         outFile.writeText(root.toString(2))
-        _state.update { it.copy(status = "Exported backup: ${outFile.absolutePath}") }
+        _state.update { it.copy(status = UiText.of(R.string.exported_to, outFile.absolutePath)) }
         return outFile.absolutePath
     }
 
-    private fun applyBackupBundle(bundle: BackupBundle, verb: String) {
+    private fun applyBackupBundle(bundle: BackupBundle, @StringRes counts: Int) {
         var lastIdx = _state.value.activeSourceIndex
         for (src in bundle.playlists) {
             lastIdx = upsertSource(src)
@@ -301,7 +327,7 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
                 resumePositionsMs = mergedResumes,
                 epgUrl = nextEpg,
                 loading = false,
-                status = "$verb · ${bundle.playlists.size} playlists, ${bundle.favorites.size} favorites",
+                status = UiText.of(counts, bundle.playlists.size, bundle.favorites.size),
             )
         }
         if (lastIdx in _state.value.sources.indices) {
@@ -353,7 +379,7 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
     fun addM3uSource(name: String, url: String, epgUrl: String) {
         val cleanUrl = url.trim()
         if (cleanUrl.isEmpty()) return
-        val label = name.trim().ifEmpty { cleanUrl.substringAfterLast('/').ifEmpty { "M3U Playlist" } }
+        val label = name.trim().ifEmpty { cleanUrl.substringAfterLast('/').ifEmpty { defaultName(R.string.default_m3u_name) } }
         val src = SavedSource(name = label, location = cleanUrl, isXtream = false)
         val idx = upsertSource(src)
         if (epgUrl.trim().isNotEmpty()) {
@@ -368,7 +394,7 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
         val cleanServer = server.trim().trimEnd('/')
         if (cleanServer.isEmpty() || username.trim().isEmpty()) return
         val label = name.trim().ifEmpty {
-            runCatching { URL(cleanServer).host }.getOrDefault("Xtream Provider")
+            runCatching { URL(cleanServer).host }.getOrDefault(defaultName(R.string.default_xtream_name))
         }
         val src = SavedSource(
             name = label,
@@ -404,7 +430,7 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
                     channels = sample.channels,
                     groups = sample.groups,
                     visibleIndices = sample.channels.indices.toList(),
-                    status = "Switched to sample streams",
+                    status = UiText.of(R.string.switched_to_samples),
                 )
             }
         }
@@ -417,7 +443,7 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
             it.copy(
                 activeSourceIndex = index,
                 loading = true,
-                status = "Loading ${src.name}...",
+                status = UiText.of(R.string.loading, src.name),
             )
         }
         viewModelScope.launch(Dispatchers.IO) {
@@ -468,9 +494,9 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
                         epgUrl = resolvedEpg,
                         loading = false,
                         status = if (seriesList.isNotEmpty()) {
-                            "${src.name} · ${payload.channels.size} channels · ${seriesList.size} series"
+                            UiText.of(R.string.source_loaded_series, src.name, payload.channels.size, seriesList.size)
                         } else {
-                            "${src.name} · ${payload.channels.size} channels"
+                            UiText.of(R.string.source_loaded, src.name, payload.channels.size)
                         },
                     )
                 }
@@ -482,7 +508,7 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update {
                     it.copy(
                         loading = false,
-                        status = "Failed to load ${src.name}: ${err.message ?: "network error"}",
+                        status = UiText.of(R.string.source_failed, src.name, explain(err)),
                     )
                 }
             }
@@ -493,7 +519,7 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
         val clean = url.trim()
         if (clean.isEmpty()) return
         prefs.edit().putString("epg_url", clean).apply()
-        _state.update { it.copy(epgUrl = clean, showEpgDialog = false, status = "Fetching EPG...") }
+        _state.update { it.copy(epgUrl = clean, showEpgDialog = false, status = UiText.of(R.string.fetching_epg)) }
         viewModelScope.launch(Dispatchers.IO) {
             val res = runCatching {
                 val bytes = httpGetBytes(clean)
@@ -505,11 +531,11 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
                 _state.update {
                     it.copy(
                         epg = epg,
-                        status = "EPG loaded · ${epg.totalPrograms} programs",
+                        status = UiText.of(R.string.epg_loaded, epg.totalPrograms),
                     )
                 }
             }.onFailure { err ->
-                _state.update { it.copy(status = "EPG error: ${err.message ?: "failed"}") }
+                _state.update { it.copy(status = UiText.of(R.string.epg_failed, explain(err))) }
             }
         }
     }
@@ -540,6 +566,9 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
             _state.update { it.copy(visibleIndices = idxs) }
         }
     }
+
+    /** A saved playlist keeps the name it was given, whatever the language is later. */
+    private fun defaultName(@StringRes id: Int): String = AppLanguage.wrap(getApplication()).getString(id)
 
     private fun upsertSource(src: SavedSource): Int {
         val list = _state.value.sources.toMutableList()
@@ -611,7 +640,8 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun httpGetBytes(urlStr: String): ByteArray {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+        val opened = URL(urlStr).openConnection() as? HttpURLConnection ?: throw MalformedURLException(urlStr)
+        val conn = opened.apply {
             connectTimeout = 15_000
             readTimeout = 30_000
             instanceFollowRedirects = true

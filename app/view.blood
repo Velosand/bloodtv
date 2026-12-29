@@ -24,6 +24,8 @@ priv fn f_title() -> ui.Font { ui.Font { size_pt: 20.0, face: ui.FACE_BOLD, expl
 priv fn f_heading() -> ui.Font { ui.Font { size_pt: 14.0, face: ui.FACE_SEMIBOLD, explicit_face: true } }
 priv fn f_body() -> ui.Font { ui.Font { size_pt: 13.0, face: ui.FACE_REGULAR, explicit_face: true } }
 priv fn f_small() -> ui.Font { ui.Font { size_pt: 11.5, face: ui.FACE_MEDIUM, explicit_face: true } }
+/// Badge type: monospaced, except for Arabic words, whose joined letters it would stretch.
+priv fn f_badge(l: Lang) -> ui.Font { if l == .Ar { f_small() } else { f_mono() } }
 priv fn f_mono() -> ui.Font { ui.Font { size_pt: 11.0, face: ui.FACE_MONO, explicit_face: true } }
 
 /// Hashes everything a row shows. A row is rebuilt only when its stamp changes, so every input it
@@ -32,6 +34,7 @@ priv struct Stamp { h: u64 = 0 }
 
 priv fn Stamp.text(mut s: Stamp, t: str) { s.h = std.hash.wyhash(t, std.hash.mix64(s.h) ^ t.len()) }
 priv fn Stamp.num(mut s: Stamp, n: u64) { s.h = std.hash.mix64(s.h) ^ n }
+priv fn Stamp.lang(mut s: Stamp, l: Lang) { s.num(match l { .En => 0, .Ar => 1, .Tr => 2 }) }
 
 priv fn Stamp.channel(mut s: Stamp, vis_idx: u64, ch: bloodtv.core.Channel, logo: Option<ui.ImageId>) {
     s.num(vis_idx)
@@ -54,7 +57,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
     } else {
         .Some(c_bg())
     }
-    let root = v.style(ui.Style { bg: root_bg, color: .Some(c_text()), font: f_body() })
+    let root = v.style(ui.Style { bg: root_bg, color: .Some(c_text()), font: f_body(), direction: a.lang().direction() })
     v.stack("root", ui.Box { h: .Fill, style: root }) { mut v =>
         if a.shows_video_in_main() {
             if a.watching is .Some(w) { draw_player(a, w, mut v) }
@@ -66,6 +69,7 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
         if a.epg_dialog_open { draw_epg_dialog(a, mut v) }
         if a.sync_dialog_open { draw_sync_dialog(a, mut v) }
         if a.update_dialog_open { draw_update_dialog(a, mut v) }
+        if a.language_dialog_open { draw_language_dialog(a, mut v) }
         if !a.notice.is_empty() { draw_notice(a, mut v) }
     }
 
@@ -79,7 +83,7 @@ pub fn draw_float(a: App, mut v: ui.View<Msg>) {
     } else {
         .Some(ui.Color.from_rgb(0x07070A, 1.0))
     }
-    let root = v.style(ui.Style { bg: root_bg, color: .Some(c_text()), font: f_body() })
+    let root = v.style(ui.Style { bg: root_bg, color: .Some(c_text()), font: f_body(), direction: a.lang().direction() })
     v.stack("float_root", ui.Box { h: .Fill, style: root }) { mut v =>
         if a.watching is .Some(w) {
             v.col("float_bar_wrap", ui.Box { h: .Fill, justify: .End, pad: ui.Insets.xy(10.0, 10.0) }) { mut v =>
@@ -95,12 +99,12 @@ pub fn draw_float(a: App, mut v: ui.View<Msg>) {
                         let dot = v.style(ui.Style { bg: .Some(c_live()), radius: 4.0 })
                         v.row("fl_dot", ui.Box { w: .Fixed { pt: 7.0 }, h: .Fixed { pt: 7.0 }, style: dot }) { mut _v => {} }
                         let nm_st = v.style(ui.Style { font: f_small(), color: .Some(c_text()) })
-                        v.text_box("fl_nm", w.channel.name, .Fill, .Hug, nm_st)
+                        v.text_box("fl_nm", paragraph(w.channel.name, a.lang()), .Fill, .Hug, nm_st)
                     }
                     v.row("fl_r", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
-                        let pp = if w.paused { "Play" } else { "Pause" }
+                        let pp = a.t(if w.paused { .Play } else { .Pause })
                         ui.kit.button(mut v, "fl_pp", pp, ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, .TogglePause)
-                        ui.kit.button(mut v, "fl_back", "Expand", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .ToggleFloat)
+                        ui.kit.button(mut v, "fl_back", a.t(.Expand), ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .ToggleFloat)
                         ui.kit.button(mut v, "fl_close", "X", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .StopWatching)
                     }
                 }
@@ -114,19 +118,14 @@ pub fn draw_float(a: App, mut v: ui.View<Msg>) {
 }
 
 /// Formats the About dialog version subtitle (e.g. `Version 0.6.0 (1)`).
-pub fn about_version_label(version: str, build: str) -> str {
-    if !version.is_empty() && !build.is_empty() {
-        "Version ${version} (${build})"
-    } else if !version.is_empty() {
-        "Version ${version}"
-    } else {
-        "Version 0.6.97 (beta)"
-    }
+pub fn about_version_label(version: str, build: str, l: Lang) -> str {
+    if version.is_empty() { return Text.Version("0.6.97", "beta").say(l) }
+    Text.Version(version.clone(), build.clone()).say(l)
 }
 
 /// Draws the standalone macOS About BloodTV dialog window.
 pub fn draw_about(a: App, mut v: ui.View<Msg>) {
-    let root_st = v.style(ui.Style { bg: .Some(c_sidebar()), color: .Some(c_text()), font: f_body() })
+    let root_st = v.style(ui.Style { bg: .Some(c_sidebar()), color: .Some(c_text()), font: f_body(), direction: a.lang().direction() })
     v.col("about_root", ui.Box {
         h: .Fill
         align: .Center
@@ -148,15 +147,15 @@ pub fn draw_about(a: App, mut v: ui.View<Msg>) {
             let title_st = v.style(ui.Style { font: f_title(), color: .Some(c_text()) })
             v.text("about_name", "BloodTV", title_st)
             let ver_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-            v.text("about_ver", about_version_label(a.app_version, a.app_build), ver_st)
+            v.text("about_ver", about_version_label(a.app_version, a.app_build, a.lang()), ver_st)
         }
 
         // Short description
         v.col("about_desc", ui.Box { w: .Hug, align: .Center, gap: 3.0 }) { mut v =>
             let body_st = v.style(ui.Style { font: f_body(), color: .Some(c_text()) })
-            v.text("about_d1", "Native macOS IPTV player built in Blood.", body_st)
-            v.text("about_d2", "Stream Live TV, Movies, Series, and EPG guides", body_st)
-            v.text("about_d3", "with hardware AVFoundation playback.", body_st)
+            v.text("about_d1", a.t(.AboutLine1), body_st)
+            v.text("about_d2", a.t(.AboutLine2), body_st)
+            v.text("about_d3", a.t(.AboutLine3), body_st)
         }
 
         // Website link
@@ -179,7 +178,7 @@ pub fn draw_about(a: App, mut v: ui.View<Msg>) {
         })
         v.row("about_credit", ui.Box { w: .Hug, align: .Center, gap: 0.0 }) { mut v =>
             let body_st = v.style(ui.Style { font: f_body(), color: .Some(c_text()) })
-            v.text("about_by", "Developed and maintained by", body_st)
+            v.text("about_by", a.t(.MaintainedBy), body_st)
             v.row("about_author", ui.Box { w: .Hug, align: .Center, style: inline_link_st }) { mut v =>
                 v.on_click(.OpenExternalUrl(AUTHOR_URL.clone()))
                 v.text("about_author_lbl", AUTHOR_HANDLE, link_txt_st)
@@ -188,7 +187,7 @@ pub fn draw_about(a: App, mut v: ui.View<Msg>) {
 
         // Copyright notice
         let copy_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-        v.text("about_copy", "Copyright © 2026 iLyas Bakouch", copy_st)
+        v.text("about_copy", a.t(.Copyright), copy_st)
     }
 
     let plain = ui.Mods {}
@@ -208,7 +207,9 @@ priv fn bind_keys(a: App, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'r' }, cmd, .RefreshActive)
     v.key(.Char { ch: 'f' }, cmd, .ToggleFullscreen)
 
-    if a.update_dialog_open {
+    if a.language_dialog_open {
+        v.key(.Escape, plain, .CloseLanguageDialog)
+    } else if a.update_dialog_open {
         v.key(.Escape, plain, .CloseUpdateDialog)
     } else if a.shows_video_in_main() {
         v.key(.Escape, plain, .StopWatching)
@@ -259,32 +260,31 @@ priv fn draw_sidebar(a: App, mut v: ui.View<Msg>) {
         v.row("actions", ui.Box { gap: 6.0 }) { mut v =>
             let btn_primary = ui.kit.ButtonStyle { kind: .Primary, size: .Sm, fill: true }
             let btn_sec = ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, fill: true }
-            ui.kit.button(mut v, "open_file", "+ File", btn_primary, .Dark, .OpenFile)
-            ui.kit.button(mut v, "add_url", "+ Source", btn_sec, .Dark, .OpenUrlDialog)
+            ui.kit.button(mut v, "open_file", a.t(.AddFile), btn_primary, .Dark, .OpenFile)
+            ui.kit.button(mut v, "add_url", a.t(.AddSource), btn_sec, .Dark, .OpenUrlDialog)
             ui.kit.button(mut v, "add_epg", "EPG", btn_sec, .Dark, .OpenEpgDialog)
         }
-        ui.kit.button(mut v, "sync_tv", "Sync to TV / Backup", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, fill: true }, .Dark, .OpenSyncDialog)
+        ui.kit.button(mut v, "sync_tv", a.t(.SyncToTv), ui.kit.ButtonStyle { kind: .Secondary, size: .Sm, fill: true }, .Dark, .OpenSyncDialog)
         let (upd_label, upd_kind): (str, ui.kit.ButtonKind) = match a.update_stage {
-            .Available(info) => ("Update to ${info.version}", .Primary)
-            .Installing(info) => ("Installing ${info.version}...", .Secondary)
-            .Ready(_) => ("Relaunch to Update", .Primary)
-            _ => ("Check for Updates", .Ghost)
+            .Available(info) => (a.t(.UpdateTo(info.version.clone())), .Primary)
+            .Installing(info) => (a.t(.InstallingShort(info.version.clone())), .Secondary)
+            .Ready(_) => (a.t(.RelaunchToUpdate), .Primary)
+            _ => (a.t(.CheckForUpdates), .Ghost)
         }
         ui.kit.button(mut v, "update", upd_label, ui.kit.ButtonStyle { kind: upd_kind, size: .Sm, fill: true }, .Dark, .OpenUpdateDialog)
 
         // Saved playlists section with Reload & Delete controls
         let sec_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-        v.text("pl_hdr", "PLAYLISTS", sec_st)
+        v.text("pl_hdr", a.t(.Playlists), sec_st)
         v.col("pl_list", ui.Box { gap: 3.0 }) { mut v =>
-            let is_sample = a.active_playlist_name == "Built-in Test Streams"
-            sidebar_item(mut v, "pl_sample", "Built-in Test Streams", "", is_sample, .LoadSamplePlaylist)
+            sidebar_item(mut v, a.lang(), "pl_sample", a.t(.TestStreams), "", a.samples, .LoadSamplePlaylist)
             for i in 0..a.library.playlists.len() {
                 let p = a.library.playlists[i]
-                let active = a.active_playlist_name == p.name
-                let tag = if p.is_xtream { "XTR" } else if p.is_file { "FILE" } else { "URL" }
+                let active = !a.samples && a.active_playlist_name == p.name
+                let tag = if p.is_xtream { "XTR" } else if p.is_file { a.t(.FileTag) } else { "URL" }
                 v.row("pl_row_${i}", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
                     v.col("pl_hit_${i}", ui.Box { w: .Fill }) { mut v =>
-                        sidebar_item(mut v, "pl_${i}", p.name, tag, active, .SelectPlaylist(i))
+                        sidebar_item(mut v, a.lang(), "pl_${i}", p.name, tag, active, .SelectPlaylist(i))
                     }
                     ui.kit.button(mut v, "pl_ref_${i}", "↻", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .RefreshPlaylist(i))
                     ui.kit.button(mut v, "pl_del_${i}", "×", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .RemovePlaylist(i))
@@ -295,14 +295,14 @@ priv fn draw_sidebar(a: App, mut v: ui.View<Msg>) {
         ui.kit.divider_oriented(mut v, "div1", .Horizontal, .Dark)
 
         // Library filters + Groups
-        v.text("grp_hdr", "CHANNELS", sec_st)
-        sidebar_item(mut v, "f_all", "All Channels", "${a.channels.len()}", a.filter is .All, .SelectFilter(.All))
-        sidebar_item(mut v, "f_fav", "Favorites", "${a.library.favorites.len()}", a.filter is .Favorites, .SelectFilter(.Favorites))
+        v.text("grp_hdr", a.t(.Channels), sec_st)
+        sidebar_item(mut v, a.lang(), "f_all", a.t(.AllChannels), "${a.channels.len()}", a.filter is .All, .SelectFilter(.All))
+        sidebar_item(mut v, a.lang(), "f_fav", a.t(.Favorites), "${a.library.favorites.len()}", a.filter is .Favorites, .SelectFilter(.Favorites))
         if a.vod_count > 0 {
-            sidebar_item(mut v, "f_vod", "Movies (VOD)", "${a.vod_count}", a.filter is .Vod, .SelectFilter(.Vod))
+            sidebar_item(mut v, a.lang(), "f_vod", a.t(.Movies), "${a.vod_count}", a.filter is .Vod, .SelectFilter(.Vod))
         }
         if !a.series.is_empty() {
-            sidebar_item(mut v, "f_ser", "Series", "${a.series.len()}", a.filter is .Series, .SelectFilter(.Series))
+            sidebar_item(mut v, a.lang(), "f_ser", a.t(.Series), "${a.series.len()}", a.filter is .Series, .SelectFilter(.Series))
         }
 
         v.scroll("groups_scroll", ui.Box { h: .Fill }) { mut v =>
@@ -314,29 +314,31 @@ priv fn draw_sidebar(a: App, mut v: ui.View<Msg>) {
                         .Group(name) => name == g.name
                         _ => false
                     }
-                    sidebar_item(mut v, "g_${i}", g.name, "${g.count}", active, .SelectFilter(.Group(g.name.clone())))
+                    sidebar_item(mut v, a.lang(), "g_${i}", group_text(g.name, a.lang()), "${g.count}", active, .SelectFilter(.Group(g.name.clone())))
                 }
             }
         }
 
         ui.kit.divider_oriented(mut v, "div_about", .Horizontal, .Dark)
-        ui.kit.button(mut v, "about_btn", "About BloodTV", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, .Dark, .OpenAbout)
+        ui.kit.button(mut v, "lang_btn", a.t(.LanguageIs(a.lang())), ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, .Dark, .OpenLanguageDialog)
+        ui.kit.button(mut v, "about_btn", a.t(.AboutApp), ui.kit.ButtonStyle { kind: .Ghost, size: .Sm, fill: true }, .Dark, .OpenAbout)
     }
 }
 
 /// `msg` must depend only on `key` and `label`.
-priv fn sidebar_item(mut v: ui.View<Msg>, key: str, label: str, badge: str, active: bool, move msg: Msg) {
+priv fn sidebar_item(mut v: ui.View<Msg>, l: Lang, key: str, label: str, badge: str, active: bool, move msg: Msg) {
     let stamp = Stamp {}
+    stamp.lang(l)
     stamp.text(label)
     stamp.text(badge)
     stamp.num(if active { 1 } else { 0 })
     if v.begin_memo(key, stamp.h) is .Some(m) {
-        build_sidebar_item(mut v, key, label, badge, active, move msg)
+        build_sidebar_item(mut v, l, key, label, badge, active, move msg)
         v.end_memo(move m)
     }
 }
 
-priv fn build_sidebar_item(mut v: ui.View<Msg>, key: str, label: str, badge: str, active: bool, move msg: Msg) {
+priv fn build_sidebar_item(mut v: ui.View<Msg>, l: Lang, key: str, label: str, badge: str, active: bool, move msg: Msg) {
     let st = v.style(ui.Style {
         bg: if active { .Some(c_accent_soft()) } else { .None }
         hover_bg: .Some(if active { c_accent_soft() } else { c_card() })
@@ -349,53 +351,56 @@ priv fn build_sidebar_item(mut v: ui.View<Msg>, key: str, label: str, badge: str
             font: if active { f_heading() } else { f_body() }
             color: .Some(if active { c_text() } else { c_muted() })
         })
-        v.text_box("lbl", label, .Fill, .Hug, lbl_st)
+        v.text_box("lbl", paragraph(label, l), .Fill, .Hug, lbl_st)
         if !badge.is_empty() {
-            let b_st = v.style(ui.Style { font: f_mono(), color: .Some(c_muted()) })
+            let b_st = v.style(ui.Style { font: f_badge(l), color: .Some(c_muted()) })
             v.text("cnt", badge, b_st)
         }
     }
 }
 
 priv fn draw_channel_browser(a: App, mut v: ui.View<Msg>) {
-    v.col("browser", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 22.0, top: 22.0, right: 22.0, bottom: 16.0 }, gap: 14.0 }) { mut v =>
+    // The close, minimise and zoom buttons follow the system's direction and the sidebar follows ours,
+    // so in Arabic they can sit above this column instead.
+    let top: f32 = if a.lang() == .Ar || a.system_lang == .Ar { 44.0 } else { 22.0 }
+    v.col("browser", ui.Box { w: .Fill, h: .Fill, pad: ui.Insets { left: 22.0, top, right: 22.0, bottom: 16.0 }, gap: 14.0 }) { mut v =>
         // Top header bar
         v.row("top", ui.Box { align: .Center, justify: .SpaceBetween, gap: 12.0 }) { mut v =>
             v.col("heading", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
                 let h_title = match a.filter {
-                    .All => a.active_playlist_name.clone()
-                    .Favorites => "Favorites"
-                    .Vod => "Movies (VOD)"
+                    .All => if a.samples { a.t(.TestStreams) } else { a.active_playlist_name.clone() }
+                    .Favorites => a.t(.Favorites)
+                    .Vod => a.t(.Movies)
                     .Series => match a.active_series {
                         .Some(info) if !info.name.is_empty() => info.name.clone()
-                        _ => "Series"
+                        _ => a.t(.Series)
                     }
-                    .Group(g) => g.clone()
+                    .Group(g) => group_text(g, a.lang())
                 }
                 let t_st = v.style(ui.Style { font: f_title(), color: .Some(c_text()) })
-                v.text("h", h_title, t_st)
+                v.text("h", paragraph(h_title, a.lang()), t_st)
                 let epg_note = if a.loading_epg {
-                    " · Loading EPG..."
+                    " · ${a.t(.LoadingEpg)}"
                 } else if a.epg.total_programs > 0 {
-                    " · EPG (${a.epg.total_programs} shows)"
+                    " · ${a.t(.EpgShows(a.epg.total_programs))}"
                 } else {
                     ""
                 }
                 let sub = if a.loading_playlist {
-                    "Loading playlist..."
+                    a.t(.LoadingPlaylist)
                 } else {
-                    "${a.visible.len()} channels · AVFoundation + local MPEG-TS -> HLS relay${epg_note}"
+                    "${a.t(.ChannelCount(a.visible.len()))} · ${a.t(.Engine)}${epg_note}"
                 }
                 let s_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-                v.text("sub", sub, s_st)
+                v.text("sub", paragraph(sub, a.lang()), s_st)
             }
 
             // View toggle (TV Guide / List), Refresh, and Search box
             v.row("top_tools", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
-                let guide_lbl = if a.tv_guide_open { "List View" } else { "TV Guide (G)" }
+                let guide_lbl = a.t(if a.tv_guide_open { .ListView } else { .TvGuideKey })
                 let guide_kind: ui.kit.ButtonKind = if a.tv_guide_open { .Primary } else { .Secondary }
                 ui.kit.button(mut v, "tvg_btn", guide_lbl, ui.kit.ButtonStyle { kind: guide_kind, size: .Sm }, .Dark, .ToggleTvGuide)
-                ui.kit.button(mut v, "ref_btn", "Refresh", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .RefreshActive)
+                ui.kit.button(mut v, "ref_btn", a.t(.Refresh), ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .RefreshActive)
 
                 v.row("search_wrap", ui.Box { w: .Fixed { pt: 240.0 }, align: .Center, gap: 6.0 }) { mut v =>
                     let field_st = v.style(ui.Style {
@@ -406,9 +411,9 @@ priv fn draw_channel_browser(a: App, mut v: ui.View<Msg>) {
                         color: .Some(c_text())
                         pad: ui.Insets.xy(10.0, 6.0)
                     })
-                    v.field("search", "Search channels...", a.search, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 34.0 }, style: field_st }, { move s => .SetSearch(move s) })
+                    v.field("search", a.t(.SearchChannels), a.search, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 34.0 }, style: field_st }, { move s => .SetSearch(move s) })
                     if !a.search.is_empty() {
-                        ui.kit.button(mut v, "clr", "Clear", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .ClearSearch)
+                        ui.kit.button(mut v, "clr", a.t(.Clear), ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .ClearSearch)
                     }
                 }
             }
@@ -426,8 +431,8 @@ priv fn draw_channel_browser(a: App, mut v: ui.View<Msg>) {
                 })
                 v.row("pip_banner", ui.Box { align: .Center, justify: .SpaceBetween, style: pip_st }) { mut v =>
                     let txt = v.style(ui.Style { font: f_small(), color: .Some(c_text()) })
-                    v.text("pb_t", "Playing in Picture-in-Picture: ${w.channel.name}", txt)
-                    ui.kit.button(mut v, "pb_ret", "Return to Window", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, .ToggleFloat)
+                    v.text("pb_t", paragraph(a.t(.PlayingInPip(w.channel.name.clone())), a.lang()), txt)
+                    ui.kit.button(mut v, "pb_ret", a.t(.ReturnToWindow), ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, .ToggleFloat)
                 }
             }
         }
@@ -438,14 +443,14 @@ priv fn draw_channel_browser(a: App, mut v: ui.View<Msg>) {
         } else if a.visible.is_empty() {
             v.col("empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 10.0 }) { mut v =>
                 let msg = if a.loading_playlist {
-                    "Fetching playlist..."
+                    a.t(.FetchingPlaylist)
                 } else if !a.search.is_empty() {
-                    "No channels match \"${a.search}\""
+                    a.t(.NoMatch(a.search.clone()))
                 } else {
-                    "No channels here yet. Open an .m3u file or add an M3U / Xtream source."
+                    a.t(.NoChannels)
                 }
                 let m_st = v.style(ui.Style { font: f_heading(), color: .Some(c_muted()) })
-                v.text("empty_lbl", msg, m_st)
+                v.text("empty_lbl", paragraph(msg, a.lang()), m_st)
             }
         } else if a.tv_guide_open {
             draw_tv_guide(a, mut v)
@@ -469,7 +474,7 @@ priv fn draw_channel_browser(a: App, mut v: ui.View<Msg>) {
 
         // Footer shortcut hint line
         let foot_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-        v.text("foot", "Cmd+O File  ·  Cmd+L M3U/Xtream  ·  Cmd+E EPG  ·  G TV Guide  ·  P PiP  ·  A Audio  ·  C Subtitles  ·  Up/Down Zap", foot_st)
+        v.text("foot", paragraph(a.t(.KeyHints), a.lang()), foot_st)
     }
 }
 
@@ -486,13 +491,13 @@ priv fn draw_pagination(a: App, mut v: ui.View<Msg>) {
         let start = a.page * PAGE_SIZE + 1
         let end = std.num.min((a.page + 1) * PAGE_SIZE, a.visible.len())
         let info_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-        v.text("pg_info", "Showing ${start}-${end} of ${a.visible.len()} (Page ${a.page + 1} / ${pages})", info_st)
+        v.text("pg_info", paragraph(a.t(.Showing(start, end, a.visible.len(), a.page + 1, pages)), a.lang()), info_st)
         v.row("pg_btns", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
             if a.page > 0 {
-                ui.kit.button(mut v, "pg_prev", "<- Prev", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .SetPage(a.page - 1))
+                ui.kit.button(mut v, "pg_prev", a.t(.Previous), ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .SetPage(a.page - 1))
             }
             if a.page + 1 < pages {
-                ui.kit.button(mut v, "pg_next", "Next ->", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .SetPage(a.page + 1))
+                ui.kit.button(mut v, "pg_next", a.t(.Next), ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .SetPage(a.page + 1))
             }
         }
     }
@@ -517,9 +522,9 @@ priv fn draw_tv_guide(a: App, mut v: ui.View<Msg>) {
         })
         v.row("tvg_hdr", ui.Box { align: .Center, gap: 10.0, style: hdr_st }) { mut v =>
             v.row("tvg_nav", ui.Box { w: .Fixed { pt: 196.0 }, align: .Center, gap: 4.0 }) { mut v =>
-                ui.kit.button(mut v, "epg_prev", "-2h", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .ShiftEpgWindow(-2))
-                ui.kit.button(mut v, "epg_now", "Now", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, .ShiftEpgWindow(0))
-                ui.kit.button(mut v, "epg_next", "+2h", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .ShiftEpgWindow(2))
+                ui.kit.button(mut v, "epg_prev", a.t(.HoursBack), ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .ShiftEpgWindow(-2))
+                ui.kit.button(mut v, "epg_now", a.t(.Now), ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, .ShiftEpgWindow(0))
+                ui.kit.button(mut v, "epg_next", a.t(.HoursAhead), ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .ShiftEpgWindow(2))
             }
             v.row("tvg_ruler", ui.Box { w: .Fixed { pt: track_w }, align: .Center }) { mut v =>
                 let tick_st = v.style(ui.Style { font: f_mono(), color: .Some(c_muted()) })
@@ -565,6 +570,7 @@ priv fn draw_tv_guide_row(
     let logo = logo_of(a, ch)
     let stamp = Stamp {}
     stamp.channel(vis_idx, ch, logo)
+    stamp.lang(a.lang())
     stamp.num(win_start.cast_unsigned())
     stamp.num(win_end.cast_unsigned())
     for p in progs {
@@ -574,7 +580,7 @@ priv fn draw_tv_guide_row(
         stamp.num(if p.start <= now && now < p.stop { 1 } else { 0 })
     }
     if v.begin_memo("tgr_${vis_idx}", stamp.h) is .Some(m) {
-        build_tv_guide_row(vis_idx, ch, logo, progs.view_of(), win_start, win_end, now, track_w, mut v)
+        build_tv_guide_row(vis_idx, ch, logo, progs.view_of(), win_start, win_end, now, track_w, a.lang(), mut v)
         v.end_memo(move m)
     }
 }
@@ -588,6 +594,7 @@ priv fn build_tv_guide_row(
     win_end: i64,
     now: i64,
     track_w: f32,
+    l: Lang,
     mut v: ui.View<Msg>,
 ) {
     let span_f = (win_end - win_start).to_f64()
@@ -609,9 +616,9 @@ priv fn build_tv_guide_row(
             }
             v.col("tgm", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
                 let nm_st = v.style(ui.Style { font: f_heading(), color: .Some(c_text()) })
-                v.text_box("tgn", ch.name, .Fill, .Hug, nm_st)
+                v.text_box("tgn", paragraph(ch.name, l), .Fill, .Hug, nm_st)
                 let gr_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-                v.text_box("tgg", ch.group, .Fill, .Hug, gr_st)
+                v.text_box("tgg", paragraph(group_text(ch.group, l), l), .Fill, .Hug, gr_st)
             }
         }
 
@@ -626,7 +633,7 @@ priv fn build_tv_guide_row(
                 v.row("tg_none", ui.Box { w: .Fill, style: empty_st }) { mut v =>
                     v.on_click(.PlayVisible(vis_idx))
                     let ns = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-                    v.text("tgn_t", "No schedule data for this window", ns)
+                    v.text("tgn_t", Text.NoSchedule.say(l), ns)
                 }
             } else {
                 let cursor = win_start
@@ -655,7 +662,7 @@ priv fn build_tv_guide_row(
                     v.col("tgp_${pi}", ui.Box { w: .Fixed { pt: blk_w }, gap: 2.0, style: blk_st }) { mut v =>
                         v.on_click(.PlayVisible(vis_idx))
                         let pt_st = v.style(ui.Style { font: f_small(), color: .Some(c_text()) })
-                        v.text_box("tgp_t", p.title, .Fill, .Hug, pt_st)
+                        v.text_box("tgp_t", paragraph(p.title, l), .Fill, .Hug, pt_st)
                         let tm_st = v.style(ui.Style { font: f_mono(), color: .Some(if is_live { c_live() } else { c_muted() }) })
                         let tm_lbl = "${bloodtv.core.format_hhmm(p.start)}-${bloodtv.core.format_hhmm(p.stop)}"
                         v.text_box("tgp_m", tm_lbl, .Fill, .Hug, tm_st)
@@ -677,13 +684,14 @@ priv fn draw_channel_row(a: App, vis_idx: u64, ch: bloodtv.core.Channel, mut v: 
 
     let stamp = Stamp {}
     stamp.channel(vis_idx, ch, logo)
+    stamp.lang(a.lang())
     stamp.text(match nn.now { .Some(p) => "=${p.title}", .None => "" })
     stamp.text(match nn.next { .Some(p) => "=${p.title}", .None => "" })
     stamp.num((bar_w * 2.0).to_u64())
     stamp.text(if resume_s >= 5.0 { format_duration_mmss(resume_s) } else { "" })
     stamp.num(if is_fav { 1 } else { 0 })
     if v.begin_memo("ch_${vis_idx}", stamp.h) is .Some(m) {
-        build_channel_row(vis_idx, ch, logo, nn, bar_w, resume_s, is_fav, mut v)
+        build_channel_row(vis_idx, ch, logo, nn, bar_w, resume_s, is_fav, a.lang(), mut v)
         v.end_memo(move m)
     }
 }
@@ -696,6 +704,7 @@ priv fn build_channel_row(
     bar_w: f32,
     resume_s: f64,
     is_fav: bool,
+    l: Lang,
     mut v: ui.View<Msg>,
 ) {
     let row_st = v.style(ui.Style {
@@ -729,18 +738,18 @@ priv fn build_channel_row(
             v.col("meta", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
                 v.row("nm_row", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                     let name_st = v.style(ui.Style { font: f_heading(), color: .Some(c_text()) })
-                    v.text("nm", ch.name, name_st)
+                    v.text("nm", paragraph(ch.name, l), name_st)
                     let grp_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-                    v.text("grp", ch.group, grp_st)
+                    v.text("grp", paragraph(group_text(ch.group, l), l), grp_st)
                 }
                 if nn.now is .Some(now_p) {
                     v.row("epg_row", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                         let now_st = v.style(ui.Style { font: f_small(), color: .Some(c_text()) })
-                        let next_txt = match nn.next {
-                            .Some(np) => "  ·  Next: ${np.title}"
-                            .None => ""
+                        let line: Text = match nn.next {
+                            .Some(np) => .NowAndNext(now_p.title.clone(), np.title.clone())
+                            .None => .NowPlaying(now_p.title.clone())
                         }
-                        v.text_box("epg_t", "Now: ${now_p.title}${next_txt}", .Fill, .Hug, now_st)
+                        v.text_box("epg_t", paragraph(line.say(l), l), .Fill, .Hug, now_st)
                     }
                     // EPG progress bar
                     let track_st = v.style(ui.Style { bg: .Some(c_bar_track()), radius: 2.0 })
@@ -753,7 +762,7 @@ priv fn build_channel_row(
 
             // Stream format badge (VOD / Resume / HLS / TS -> HLS / MP4)
             let (kind_lbl, kind_col) = if ch.is_vod && resume_s >= 5.0 {
-                ("Resume ${format_duration_mmss(resume_s)}", ui.Color.from_rgb(0x10B981, 0.28))
+                (Text.ResumeAt(format_duration_mmss(resume_s)).say(l), ui.Color.from_rgb(0x10B981, 0.28))
             } else if ch.is_vod {
                 ("VOD", ui.Color.from_rgb(0xF59E0B, 0.28))
             } else {
@@ -768,7 +777,7 @@ priv fn build_channel_row(
                 radius: 5.0
                 pad: ui.Insets.xy(8.0, 3.0)
             })
-            let badge_txt = v.style(ui.Style { font: f_mono(), color: .Some(c_text()) })
+            let badge_txt = v.style(ui.Style { font: if ch.is_vod { f_badge(l) } else { f_mono() }, color: .Some(c_text()) })
             v.row("kind_box", ui.Box { w: .Hug, style: badge_pill }) { mut v =>
                 v.text("kind", kind_lbl, badge_txt)
             }
@@ -802,8 +811,8 @@ priv fn draw_player(a: App, w: Watching, mut v: ui.View<Msg>) {
         }
 
         // Center playback status / error / retry card
-        let waiting = w.stage == "Connecting..." || w.stage == "Buffering..."
-        if !w.error.is_empty() || waiting || w.on_airplay || a.headless_preview {
+        let waiting = w.stage == .Connecting || w.stage == .Buffering
+        if w.error is .Some(_) || waiting || w.on_airplay || a.headless_preview {
             v.col("status_center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
                 let card_st = v.style(ui.Style {
                     bg: .Some(c_osd())
@@ -813,34 +822,34 @@ priv fn draw_player(a: App, w: Watching, mut v: ui.View<Msg>) {
                     pad: ui.Insets.xy(22.0, 16.0)
                 })
                 v.col("status_card", ui.Box { w: .Hug, align: .Center, gap: 8.0, style: card_st }) { mut v =>
-                    let headline = if !w.error.is_empty() {
-                        "Stream Error"
+                    let headline = if w.error is .Some(_) {
+                        a.t(.StreamError)
                     } else if w.on_airplay {
-                        if w.paused || w.stage == "Paused" {
-                            "Paused on AirPlay"
+                        if w.paused || w.stage == .Paused {
+                            a.t(.PausedOnAirPlay)
                         } else if waiting {
-                            w.stage.clone()
+                            a.t(w.stage.text())
                         } else {
-                            "Playing on AirPlay"
+                            a.t(.PlayingOnAirPlay)
                         }
                     } else if a.headless_preview {
-                        "Live Video Surface (AVPlayerLayer)"
+                        a.t(.VideoSurface)
                     } else {
-                        w.stage.clone()
+                        a.t(w.stage.text())
                     }
-                    let h_st = v.style(ui.Style { font: f_title(), color: .Some(if !w.error.is_empty() { c_accent() } else { c_text() }) })
+                    let h_st = v.style(ui.Style { font: f_title(), color: .Some(if w.error is .Some(_) { c_accent() } else { c_text() }) })
                     v.text("sh", headline, h_st)
-                    let detail = if !w.error.is_empty() {
-                        w.error.clone()
+                    let detail = if w.error is .Some(why) {
+                        a.t(why)
                     } else if w.bytes_received > 0 {
-                        "${w.route_badge} · ${w.segments_ready} HLS segments buffered (${w.bytes_received / 1024} KB)"
+                        a.t(.Buffered(w.route_badge.clone(), w.segments_ready, w.bytes_received / 1024))
                     } else {
                         "${w.channel.name} · ${w.route_badge}"
                     }
                     let d_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-                    v.text("sd", detail, d_st)
-                    if !w.error.is_empty() {
-                        ui.kit.button(mut v, "retry_btn", "Retry Stream (R)", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, .RetryStream)
+                    v.text("sd", paragraph(detail, a.lang()), d_st)
+                    if w.error is .Some(_) {
+                        ui.kit.button(mut v, "retry_btn", a.t(.RetryStream), ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, .RetryStream)
                     }
                 }
             }
@@ -863,18 +872,18 @@ priv fn draw_player(a: App, w: Watching, mut v: ui.View<Msg>) {
                 })
                 v.row("top_bar", ui.Box { align: .Center, justify: .SpaceBetween, gap: 12.0, style: bar_st }) { mut v =>
                     v.row("left", ui.Box { w: .Hug, align: .Center, gap: 10.0 }) { mut v =>
-                        ui.kit.button(mut v, "back", "<- Guide", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .StopWatching)
+                        ui.kit.button(mut v, "back", a.t(.BackToGuide), ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .StopWatching)
                         let live_dot = v.style(ui.Style { bg: .Some(c_live()), radius: 4.0 })
                         v.row("ldot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: live_dot }) { mut _v => {} }
                         v.col("ch_titles", ui.Box { w: .Hug, gap: 1.0 }) { mut v =>
                             let title_st = v.style(ui.Style { font: f_heading(), color: .Some(c_text()) })
-                            v.text("ch_name", w.channel.name, title_st)
+                            v.text("ch_name", paragraph(w.channel.name, a.lang()), title_st)
                             let sub_line = match nn.now {
-                                .Some(np) => "Now: ${np.title}"
-                                .None => w.channel.group.clone()
+                                .Some(np) => a.t(.NowPlaying(np.title.clone()))
+                                .None => group_text(w.channel.group, a.lang())
                             }
                             let grp_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-                            v.text("ch_grp", sub_line, grp_st)
+                            v.text("ch_grp", paragraph(sub_line, a.lang()), grp_st)
                         }
                     }
 
@@ -895,39 +904,39 @@ priv fn draw_player(a: App, w: Watching, mut v: ui.View<Msg>) {
                         // The native AirPlay button is placed over this slot (see `airplay_slot_id`).
                         v.row(AIRPLAY_SLOT, ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 26.0 } }) { mut _v => {} }
                         ui.kit.button(mut v, "pip", "PiP (P)", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .ToggleFloat)
-                        ui.kit.button(mut v, "mini", "Channels (G)", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .ToggleMiniGuide)
-                        ui.kit.button(mut v, "fs", "Fullscreen", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .ToggleFullscreen)
+                        ui.kit.button(mut v, "mini", a.t(.ChannelsKey), ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .ToggleMiniGuide)
+                        ui.kit.button(mut v, "fs", a.t(.Fullscreen), ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .ToggleFullscreen)
                     }
                 }
 
                 // Bottom playback bar with Audio & Subtitle pickers
                 v.row("bot_bar", ui.Box { align: .Center, justify: .SpaceBetween, gap: 12.0, style: bar_st }) { mut v =>
                     v.row("controls", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
-                        let pp_lbl = if w.paused { "Play" } else { "Pause" }
+                        let pp_lbl = a.t(if w.paused { .Play } else { .Pause })
                         ui.kit.button(mut v, "pp", pp_lbl, ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, .TogglePause)
-                        ui.kit.button(mut v, "prev", "Prev Ch", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .Zap(-1))
-                        ui.kit.button(mut v, "next", "Next Ch", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .Zap(1))
-                        ui.kit.button(mut v, "retry", "Retry", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .RetryStream)
+                        ui.kit.button(mut v, "prev", a.t(.PreviousChannel), ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .Zap(-1))
+                        ui.kit.button(mut v, "next", a.t(.NextChannel), ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .Zap(1))
+                        ui.kit.button(mut v, "retry", a.t(.Retry), ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .RetryStream)
                     }
 
                     v.row("tracks", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
                         let aud_lbl = if !w.audio_tracks.is_empty() && w.audio_selected < w.audio_tracks.len() {
-                            "Audio: ${w.audio_tracks[w.audio_selected]}"
+                            a.t(.AudioIs(w.audio_tracks[w.audio_selected].clone()))
                         } else {
-                            "Audio (A)"
+                            a.t(.AudioKey)
                         }
                         let sub_lbl = match w.sub_selected {
-                            .Some(si) if si < w.sub_tracks.len() => "CC: ${w.sub_tracks[si]}"
-                            _ => "CC: Off"
+                            .Some(si) if si < w.sub_tracks.len() => a.t(.SubtitlesAre(w.sub_tracks[si].clone()))
+                            _ => a.t(.SubtitlesOff)
                         }
                         ui.kit.button(mut v, "aud_btn", aud_lbl, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .CycleAudio)
                         ui.kit.button(mut v, "sub_btn", sub_lbl, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .CycleSubtitle)
                         let st_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-                        v.text("stage", w.stage, st_st)
+                        v.text("stage", a.t(w.stage.text()), st_st)
                     }
 
                     v.row("vol", ui.Box { w: .Hug, align: .Center, gap: 6.0 }) { mut v =>
-                        let mute_lbl = if a.library.muted { "Unmute" } else { "Mute" }
+                        let mute_lbl = a.t(if a.library.muted { .Unmute } else { .Mute })
                         ui.kit.button(mut v, "mute", mute_lbl, ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .ToggleMute)
                         ui.kit.button(mut v, "vdn", "-", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .StepVolume(-1))
                         let pct = (a.library.volume * 100.0 + 0.5).to_u64()
@@ -952,7 +961,7 @@ priv fn draw_mini_guide(a: App, w: Watching, mut v: ui.View<Msg>) {
         })
         v.col("mini_panel", ui.Box { w: .Fixed { pt: 300.0 }, h: .Fill, gap: 8.0, style: panel_st }) { mut v =>
             let hdr_st = v.style(ui.Style { font: f_heading(), color: .Some(c_text()) })
-            v.text("mh", "Quick Channel Zap", hdr_st)
+            v.text("mh", a.t(.QuickZap), hdr_st)
             v.scroll("mini_scroll", ui.Box { h: .Fill }) { mut v =>
                 v.col("mini_list", ui.Box { gap: 4.0 }) { mut v =>
                     let limit = std.num.min(a.visible.len(), 120)
@@ -961,10 +970,50 @@ priv fn draw_mini_guide(a: App, w: Watching, mut v: ui.View<Msg>) {
                         if ch_idx < a.channels.len() {
                             let ch = a.channels[ch_idx]
                             let active = ch.url == w.channel.url
-                            sidebar_item(mut v, "mc_${i}", ch.name, "${i + 1}", active, .PlayVisible(i))
+                            sidebar_item(mut v, a.lang(), "mc_${i}", ch.name, "${i + 1}", active, .PlayVisible(i))
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+/// A field for an address, which reads left to right in every language.
+priv fn address_field() -> ui.Style {
+    ui.Style {
+        bg: .Some(c_card())
+        border: .Some(c_border())
+        border_w: 1.0
+        radius: 8.0
+        color: .Some(c_text())
+        pad: ui.Insets.xy(10.0, 6.0)
+        direction: .LeftToRight
+    }
+}
+
+priv fn draw_language_dialog(a: App, mut v: ui.View<Msg>) {
+    let scrim = v.style(ui.Style { bg: .Some(c_scrim()) })
+    v.col("lang_scrim", ui.Box { h: .Fill, align: .Center, justify: .Center, style: scrim }) { mut v =>
+        let card = v.style(ui.Style {
+            bg: .Some(c_sidebar())
+            border: .Some(c_border())
+            border_w: 1.0
+            radius: 14.0
+            pad: ui.Insets.xy(22.0, 20.0)
+        })
+        v.col("lang_card", ui.Box { w: .Fixed { pt: 320.0 }, gap: 10.0, style: card }) { mut v =>
+            let t_st = v.style(ui.Style { font: f_title(), color: .Some(c_text()) })
+            v.text("lt", a.t(.Language), t_st)
+            let chosen = Lang.parse(a.library.language)
+            for code in ["", "en", "ar", "tr"] {
+                let l = Lang.parse(code)
+                let label = match l { .Some(it) => it.name(), .None => a.t(.SystemLanguage(a.system_lang)) }
+                let kind: ui.kit.ButtonKind = if chosen == l { .Primary } else { .Secondary }
+                ui.kit.button(mut v, "lang_${code}", label, ui.kit.ButtonStyle { kind, size: .Md, fill: true }, .Dark, .SetLanguage(code.clone()))
+            }
+            v.row("l_btns", ui.Box { justify: .End }) { mut v =>
+                ui.kit.button(mut v, "l_done", a.t(.Done), ui.kit.ButtonStyle { kind: .Ghost, size: .Md }, .Dark, .CloseLanguageDialog)
             }
         }
     }
@@ -982,7 +1031,7 @@ priv fn draw_url_dialog(a: App, mut v: ui.View<Msg>) {
         })
         v.col("dialog_card", ui.Box { w: .Fixed { pt: 500.0 }, gap: 12.0, style: card }) { mut v =>
             let t_st = v.style(ui.Style { font: f_title(), color: .Some(c_text()) })
-            v.text("dt", "Add IPTV Source", t_st)
+            v.text("dt", a.t(.AddSourceTitle), t_st)
 
             // Mode switcher: M3U / M3U8 vs Xtream Codes
             v.row("mode_tabs", ui.Box { gap: 8.0 }) { mut v =>
@@ -993,12 +1042,12 @@ priv fn draw_url_dialog(a: App, mut v: ui.View<Msg>) {
             }
 
             let sub_txt = if a.dialog_xtream {
-                "Sign in with your provider's Xtream Codes API server, username, and password (loads Live TV, Movies VOD & XMLTV EPG)."
+                a.t(.XtreamHelp)
             } else {
-                "Paste an IPTV playlist URL (http:// or https://) or local .m3u path."
+                a.t(.PlaylistHelp)
             }
             let sub_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-            v.text_box("ds", sub_txt, .Fill, .Hug, sub_st)
+            v.text_box("ds", paragraph(sub_txt, a.lang()), .Fill, .Hug, sub_st)
 
             let f_st = v.style(ui.Style {
                 bg: .Some(c_card())
@@ -1008,17 +1057,18 @@ priv fn draw_url_dialog(a: App, mut v: ui.View<Msg>) {
                 color: .Some(c_text())
                 pad: ui.Insets.xy(10.0, 6.0)
             })
-            v.field("name_in", "Playlist name (optional)", a.name_input, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: f_st }, { move s => .SetNameInput(move s) })
+            let url_st = v.style(address_field())
+            v.field("name_in", a.t(.PlaylistName), a.name_input, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: f_st }, { move s => .SetNameInput(move s) })
             let url_ph = if a.dialog_xtream { "http://provider.example:8080" } else { "https://example.com/playlist.m3u" }
-            v.field("url_in", url_ph, a.url_input, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: f_st }, { move s => .SetUrlInput(move s) })
+            v.field("url_in", url_ph, a.url_input, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: url_st }, { move s => .SetUrlInput(move s) })
             if a.dialog_xtream {
-                v.field("xuser_in", "Username", a.xtream_user, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: f_st }, { move s => .SetXtreamUser(move s) })
-                v.field("xpass_in", "Password", a.xtream_pass, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: f_st }, { move s => .SetXtreamPass(move s) })
+                v.field("xuser_in", a.t(.Username), a.xtream_user, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: url_st }, { move s => .SetXtreamUser(move s) })
+                v.field("xpass_in", a.t(.Password), a.xtream_pass, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: url_st }, { move s => .SetXtreamPass(move s) })
             }
 
             v.row("d_btns", ui.Box { justify: .End, gap: 8.0 }) { mut v =>
-                ui.kit.button(mut v, "cancel", "Cancel", ui.kit.ButtonStyle { kind: .Ghost, size: .Md }, .Dark, .CloseUrlDialog)
-                let add_lbl = if a.dialog_xtream { "Connect Xtream" } else { "Load Playlist" }
+                ui.kit.button(mut v, "cancel", a.t(.Cancel), ui.kit.ButtonStyle { kind: .Ghost, size: .Md }, .Dark, .CloseUrlDialog)
+                let add_lbl = a.t(if a.dialog_xtream { .ConnectXtream } else { .LoadPlaylist })
                 ui.kit.button(mut v, "add", add_lbl, ui.kit.ButtonStyle { kind: .Primary, size: .Md }, .Dark, .SubmitUrlDialog)
             }
         }
@@ -1037,9 +1087,9 @@ priv fn draw_sync_dialog(a: App, mut v: ui.View<Msg>) {
         })
         v.col("sync_card", ui.Box { w: .Fixed { pt: 460.0 }, gap: 14.0, style: card }) { mut v =>
             let t_st = v.style(ui.Style { font: f_title(), color: .Some(c_text()) })
-            v.text("st", "Sync to Android TV & JSON Backup", t_st)
+            v.text("st", a.t(.SyncTitle), t_st)
             let sub_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-            v.text("ss", "In BloodTV for Android TV, choose Sync from Mac / Backup and enter this address (same Wi-Fi). The backup is encrypted, and the server stops when you close this dialog.", sub_st)
+            v.text("ss", paragraph(a.t(.SyncHelp), a.lang()), sub_st)
 
             let qr_box_st = v.style(ui.Style {
                 bg: .Some(c_card())
@@ -1057,12 +1107,12 @@ priv fn draw_sync_dialog(a: App, mut v: ui.View<Msg>) {
                     let lbl_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
                     let code_st = v.style(ui.Style { font: f_title(), color: .Some(c_text()) })
                     let url_st = v.style(ui.Style { font: f_mono(), color: .Some(c_live()) })
-                    v.text("sc_l", "PAIRING CODE", lbl_st)
-                    let code_txt = if a.sync_locked { "Stopped" } else if a.sync_code.is_empty() { "Starting..." } else { a.sync_code.clone() }
+                    v.text("sc_l", a.t(.PairingCode), lbl_st)
+                    let code_txt = if a.sync_locked { a.t(.Stopped) } else if a.sync_code.is_empty() { a.t(.Starting) } else { a.sync_code.clone() }
                     v.text("sc_v", code_txt, code_st)
-                    v.text("su_l", "LAN SYNC URL", lbl_st)
-                    let url_txt = if a.sync_locked { "Too many wrong codes, or an outdated TV app. Update BloodTV on your TV, then reopen this dialog for a new code." } else if a.sync_url.is_empty() { "Preparing local server..." } else { a.sync_url.clone() }
-                    v.text_box("su_v", url_txt, .Fill, .Hug, url_st)
+                    v.text("su_l", a.t(.SyncUrl), lbl_st)
+                    let url_txt = if a.sync_locked { a.t(.SyncLocked) } else if a.sync_url.is_empty() { a.t(.PreparingSync) } else { a.sync_url.clone() }
+                    v.text_box("su_v", paragraph(url_txt, a.lang()), .Fill, .Hug, url_st)
                 }
             }
 
@@ -1070,10 +1120,10 @@ priv fn draw_sync_dialog(a: App, mut v: ui.View<Msg>) {
 
             v.row("bk_btns", ui.Box { justify: .SpaceBetween, align: .Center, gap: 8.0 }) { mut v =>
                 v.row("bk_io", ui.Box { w: .Hug, gap: 8.0 }) { mut v =>
-                    ui.kit.button(mut v, "exp_bk", "Export JSON Backup", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .ExportBackup)
-                    ui.kit.button(mut v, "imp_bk", "Import JSON Backup", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .ImportBackup)
+                    ui.kit.button(mut v, "exp_bk", a.t(.ExportBackup), ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .ExportBackup)
+                    ui.kit.button(mut v, "imp_bk", a.t(.ImportBackup), ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .ImportBackup)
                 }
-                ui.kit.button(mut v, "sync_done", "Done", ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, .CloseSyncDialog)
+                ui.kit.button(mut v, "sync_done", a.t(.Done), ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, .CloseSyncDialog)
             }
         }
     }
@@ -1094,9 +1144,9 @@ priv fn draw_update_dialog(a: App, mut v: ui.View<Msg>) {
             let t_st = v.style(ui.Style { font: f_title(), color: .Some(c_text()) })
             v.text("ut", title, t_st)
             let sub_st = v.style(ui.Style { font: f_body(), color: .Some(c_muted()) })
-            v.text_box("us", detail, .Fill, .Hug, sub_st)
+            v.text_box("us", paragraph(detail, a.lang()), .Fill, .Hug, sub_st)
 
-            let auto_label = if a.library.auto_update_check { "Check at launch: On" } else { "Check at launch: Off" }
+            let auto_label = a.t(if a.library.auto_update_check { .AutoCheckOn } else { .AutoCheckOff })
             v.row("u_btns", ui.Box { align: .Center, justify: .SpaceBetween, gap: 8.0 }) { mut v =>
                 ui.kit.button(mut v, "uauto", auto_label, ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .ToggleAutoUpdateCheck)
                 v.row("u_main", ui.Box { w: .Hug, align: .Center, gap: 8.0 }) { mut v =>
@@ -1104,17 +1154,17 @@ priv fn draw_update_dialog(a: App, mut v: ui.View<Msg>) {
                     let side = ui.kit.ButtonStyle { kind: .Secondary, size: .Md }
                     match a.update_stage {
                         .Available(info) => {
-                            ui.kit.button(mut v, "unotes", "What's New", side, .Dark, .OpenReleasePage)
-                            if !info.zip_url.is_empty() { ui.kit.button(mut v, "uinst", "Install Update", main, .Dark, .InstallUpdate) }
+                            ui.kit.button(mut v, "unotes", a.t(.WhatsNew), side, .Dark, .OpenReleasePage)
+                            if !info.zip_url.is_empty() { ui.kit.button(mut v, "uinst", a.t(.InstallUpdate), main, .Dark, .InstallUpdate) }
                         }
-                        .Ready(_) => ui.kit.button(mut v, "urel", "Relaunch Now", main, .Dark, .RelaunchApp)
+                        .Ready(_) => ui.kit.button(mut v, "urel", a.t(.RelaunchNow), main, .Dark, .RelaunchApp)
                         .Failed(_) => {
-                            ui.kit.button(mut v, "upage", "Open GitHub", side, .Dark, .OpenReleasePage)
-                            ui.kit.button(mut v, "uretry", "Check Again", main, .Dark, .CheckUpdate)
+                            ui.kit.button(mut v, "upage", a.t(.OpenGitHub), side, .Dark, .OpenReleasePage)
+                            ui.kit.button(mut v, "uretry", a.t(.CheckAgain), main, .Dark, .CheckUpdate)
                         }
-                        _ => if a.app_version.is_empty() { ui.kit.button(mut v, "upage", "Open GitHub", side, .Dark, .OpenReleasePage) }
+                        _ => if a.app_version.is_empty() { ui.kit.button(mut v, "upage", a.t(.OpenGitHub), side, .Dark, .OpenReleasePage) }
                     }
-                    ui.kit.button(mut v, "uclose", "Close", ui.kit.ButtonStyle { kind: .Ghost, size: .Md }, .Dark, .CloseUpdateDialog)
+                    ui.kit.button(mut v, "uclose", a.t(.Close), ui.kit.ButtonStyle { kind: .Ghost, size: .Md }, .Dark, .CloseUpdateDialog)
                 }
             }
         }
@@ -1124,20 +1174,21 @@ priv fn draw_update_dialog(a: App, mut v: ui.View<Msg>) {
 /// Title and explanation for the update dialog.
 pub fn update_text(a: App) -> (str, str) {
     if a.app_version.is_empty() {
-        return ("Development Build", "Only the packaged BloodTV app can update itself. Releases are on GitHub.")
+        return (a.t(.DevBuild), a.t(.DevBuildHelp))
     }
+    let mine = a.app_version.clone()
     match a.update_stage {
-        .Idle => ("Software Update", "You have BloodTV ${a.app_version}.")
-        .Checking => ("Checking for Updates...", "You have BloodTV ${a.app_version}.")
-        .UpToDate => ("BloodTV Is Up to Date", "BloodTV ${a.app_version} is the latest version.")
+        .Idle => (a.t(.SoftwareUpdate), a.t(.YouHave(mine)))
+        .Checking => (a.t(.CheckingForUpdates), a.t(.YouHave(mine)))
+        .UpToDate => (a.t(.UpToDate), a.t(.IsLatest(mine)))
         .Available(info) => if info.zip_url.is_empty() {
-            ("BloodTV ${info.version} Is Out", "This release has no Mac download yet. You have ${a.app_version}.")
+            (a.t(.IsOut(info.version.clone())), a.t(.NoMacDownloadYet(mine)))
         } else {
-            ("BloodTV ${info.version} Is Available", "You have ${a.app_version}. Your playlists and favorites stay as they are.")
+            (a.t(.IsAvailable(info.version.clone())), a.t(.KeepsYourData(mine)))
         }
-        .Installing(info) => ("Installing BloodTV ${info.version}...", "Downloading and verifying the update. You can keep watching.")
-        .Ready(ver) => ("BloodTV ${ver} Is Installed", "Relaunch to start using it, or it will open next time.")
-        .Failed(why) => ("Couldn't Update", why.clone())
+        .Installing(info) => (a.t(.InstallingUpdate(info.version.clone())), a.t(.InstallingHelp))
+        .Ready(ver) => (a.t(.IsInstalled(ver.clone())), a.t(.RelaunchHelp))
+        .Failed(why) => (a.t(.CouldNotUpdate), a.t(why))
     }
 }
 
@@ -1153,23 +1204,16 @@ priv fn draw_epg_dialog(a: App, mut v: ui.View<Msg>) {
         })
         v.col("epg_card", ui.Box { w: .Fixed { pt: 480.0 }, gap: 12.0, style: card }) { mut v =>
             let t_st = v.style(ui.Style { font: f_title(), color: .Some(c_text()) })
-            v.text("et", "Load XMLTV EPG Guide", t_st)
+            v.text("et", a.t(.EpgTitle), t_st)
             let sub_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-            v.text("es", "Paste an XMLTV URL (.xml or .xml.gz) or local file path for Now & Next schedules.", sub_st)
+            v.text("es", paragraph(a.t(.EpgHelp), a.lang()), sub_st)
 
-            let f_st = v.style(ui.Style {
-                bg: .Some(c_card())
-                border: .Some(c_border())
-                border_w: 1.0
-                radius: 8.0
-                color: .Some(c_text())
-                pad: ui.Insets.xy(10.0, 6.0)
-            })
+            let f_st = v.style(address_field())
             v.field("epg_in", "https://example.com/epg.xml.gz", a.epg_input, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: f_st }, { move s => .SetEpgInput(move s) })
 
             v.row("e_btns", ui.Box { justify: .End, gap: 8.0 }) { mut v =>
-                ui.kit.button(mut v, "ecancel", "Cancel", ui.kit.ButtonStyle { kind: .Ghost, size: .Md }, .Dark, .CloseEpgDialog)
-                ui.kit.button(mut v, "eload", "Load EPG", ui.kit.ButtonStyle { kind: .Primary, size: .Md }, .Dark, .SubmitEpgDialog)
+                ui.kit.button(mut v, "ecancel", a.t(.Cancel), ui.kit.ButtonStyle { kind: .Ghost, size: .Md }, .Dark, .CloseEpgDialog)
+                ui.kit.button(mut v, "eload", a.t(.LoadEpg), ui.kit.ButtonStyle { kind: .Primary, size: .Md }, .Dark, .SubmitEpgDialog)
             }
         }
     }
@@ -1186,8 +1230,8 @@ priv fn draw_notice(a: App, mut v: ui.View<Msg>) {
         })
         v.row("notice_card", ui.Box { w: .Hug, align: .Center, gap: 10.0, style: st }) { mut v =>
             let txt_st = v.style(ui.Style { font: f_body(), color: .Some(c_text()) })
-            v.text("nt", a.notice, txt_st)
-            ui.kit.button(mut v, "nd", "OK", ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .DismissNotice)
+            v.text("nt", paragraph(a.notice, a.lang()), txt_st)
+            ui.kit.button(mut v, "nd", a.t(.Ok), ui.kit.ButtonStyle { kind: .Ghost, size: .Sm }, .Dark, .DismissNotice)
         }
     }
 }
@@ -1196,26 +1240,26 @@ priv fn draw_series_browser(a: App, mut v: ui.View<Msg>) {
     if a.active_series is .Some(info) {
         v.col("ser_detail", ui.Box { h: .Fill, gap: 10.0 }) { mut v =>
             v.row("ser_bar", ui.Box { align: .Center, justify: .SpaceBetween, gap: 10.0 }) { mut v =>
-                ui.kit.button(mut v, "ser_back", "<- Back to Series", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .CloseSeries)
+                ui.kit.button(mut v, "ser_back", a.t(.BackToSeries), ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .CloseSeries)
                 let cnt_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
                 let cnt_lbl = if a.loading_series_info {
-                    "Loading seasons & episodes..."
+                    a.t(.LoadingSeasons)
                 } else {
-                    "${info.seasons.len()} seasons · ${info.episodes.len()} episodes"
+                    a.t(.SeasonsAndEpisodes(info.seasons.len(), info.episodes.len()))
                 }
                 v.text("ser_cnt", cnt_lbl, cnt_st)
             }
 
             if !info.plot.is_empty() {
                 let plot_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-                v.text_box("ser_plot", info.plot, .Fill, .Hug, plot_st)
+                v.text_box("ser_plot", paragraph(info.plot, a.lang()), .Fill, .Hug, plot_st)
             }
 
             if !info.seasons.is_empty() {
                 v.row("season_tabs", ui.Box { align: .Center, gap: 6.0 }) { mut v =>
                     for s_num in info.seasons {
                         let kind: ui.kit.ButtonKind = if a.active_season == s_num { .Primary } else { .Secondary }
-                        ui.kit.button(mut v, "s_tab_${s_num}", "Season ${s_num}", ui.kit.ButtonStyle { kind, size: .Sm }, .Dark, .SelectSeason(s_num))
+                        ui.kit.button(mut v, "s_tab_${s_num}", a.t(.Season(s_num)), ui.kit.ButtonStyle { kind, size: .Sm }, .Dark, .SelectSeason(s_num))
                     }
                 }
             }
@@ -1237,20 +1281,20 @@ priv fn draw_series_browser(a: App, mut v: ui.View<Msg>) {
                             v.on_click(.PlayEpisode(i))
                             v.col("ep_meta", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
                                 let title_st = v.style(ui.Style { font: f_heading(), color: .Some(c_text()) })
-                                v.text("ep_t", "E${ep.episode_num} · ${ep.title}", title_st)
+                                v.text("ep_t", paragraph(a.t(.Episode(ep.episode_num, ep.title.clone())), a.lang()), title_st)
                                 if !ep.plot.is_empty() {
                                     let p_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-                                    v.text_box("ep_p", ep.plot, .Fill, .Hug, p_st)
+                                    v.text_box("ep_p", paragraph(ep.plot, a.lang()), .Fill, .Hug, p_st)
                                 }
                             }
                             let res = a.library.resume_position(ep.url)
                             let (badge_lbl, badge_col) = if res >= 5.0 {
-                                ("Resume ${format_duration_mmss(res)}", ui.Color.from_rgb(0x10B981, 0.28))
+                                (a.t(.ResumeAt(format_duration_mmss(res))), ui.Color.from_rgb(0x10B981, 0.28))
                             } else {
-                                ("Play", ui.Color.from_rgb(0xC82342, 0.28))
+                                (a.t(.Play), ui.Color.from_rgb(0xC82342, 0.28))
                             }
                             let b_st = v.style(ui.Style { bg: .Some(badge_col), radius: 6.0, pad: ui.Insets.xy(10.0, 4.0) })
-                            let bt_st = v.style(ui.Style { font: f_mono(), color: .Some(c_text()) })
+                            let bt_st = v.style(ui.Style { font: f_badge(a.lang()), color: .Some(c_text()) })
                             v.row("ep_b", ui.Box { w: .Hug, style: b_st }) { mut v =>
                                 v.text("ep_bt", badge_lbl, bt_st)
                             }
@@ -1265,7 +1309,7 @@ priv fn draw_series_browser(a: App, mut v: ui.View<Msg>) {
     if a.visible_series.is_empty() {
         v.col("ser_empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
             let m_st = v.style(ui.Style { font: f_heading(), color: .Some(c_muted()) })
-            v.text("ser_empty_lbl", "No series found. Connect an Xtream Codes source with Series.", m_st)
+            v.text("ser_empty_lbl", paragraph(a.t(.NoSeries), a.lang()), m_st)
         }
         return
     }
@@ -1290,19 +1334,19 @@ priv fn draw_series_browser(a: App, mut v: ui.View<Msg>) {
                     v.col("ser_m", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
                         v.row("ser_nr", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                             let n_st = v.style(ui.Style { font: f_heading(), color: .Some(c_text()) })
-                            v.text("ser_n", s.name, n_st)
+                            v.text("ser_n", paragraph(s.name, a.lang()), n_st)
                             let g_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-                            v.text("ser_g", s.group, g_st)
+                            v.text("ser_g", paragraph(s.group, a.lang()), g_st)
                         }
                         if !s.plot.is_empty() {
                             let p_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-                            v.text_box("ser_pl", s.plot, .Fill, .Hug, p_st)
+                            v.text_box("ser_pl", paragraph(s.plot, a.lang()), .Fill, .Hug, p_st)
                         }
                     }
                     let pill = v.style(ui.Style { bg: .Some(ui.Color.from_rgb(0x8B5CF6, 0.28)), radius: 6.0, pad: ui.Insets.xy(8.0, 3.0) })
-                    let pt = v.style(ui.Style { font: f_mono(), color: .Some(c_text()) })
+                    let pt = v.style(ui.Style { font: f_badge(a.lang()), color: .Some(c_text()) })
                     v.row("ser_tag", ui.Box { w: .Hug, style: pill }) { mut v =>
-                        let tag = if s.rating.is_empty() { "SERIES" } else { "★ ${s.rating}" }
+                        let tag = if s.rating.is_empty() { a.t(.SeriesTag) } else { "★ ${s.rating}" }
                         v.text("ser_tag_t", tag, pt)
                     }
                 }

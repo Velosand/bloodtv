@@ -28,7 +28,8 @@ pub enum PlayState {
     Playing
     Buffering
     Paused
-    Failed(str)
+    /// The system's explanation, already in the user's language, when it has one.
+    Failed(Option<str>)
 }
 
 @derive(Eq, Show)
@@ -166,9 +167,9 @@ pub fn MacPlayer.state(p: MacPlayer) -> PlayState needs { Av, mackit.base.Cf } {
     defer mackit.base.Cf.pop(pool)
     match Av.item_status(p.item) {
         2 => {
-            let msg = match Av.item_error(p.item) {
-                .Some(err) => mackit.base.text_of(mackit.base.Cf.says(err)) ?? "Playback failed"
-                .None => "Playback failed"
+            let msg: Option<str> = match Av.item_error(p.item) {
+                .Some(err) => mackit.base.text_of(mackit.base.Cf.says(err))
+                .None => .None
             }
             .Failed(msg)
         }
@@ -260,7 +261,7 @@ priv fn read_group_tracks(item: mackit.base.Ref, characteristic: str) -> Vec<Tra
     let count = Av.array_count(opts)
     for i in 0..count {
         let opt = Av.array_at(opts, i)
-        let label = mackit.base.text_of(Av.option_name(opt)) ?? "Track ${i + 1}"
+        let label = mackit.base.text_of(Av.option_name(opt)) ?? ""
         out.push(TrackOption {
             index: i
             label: label

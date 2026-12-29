@@ -11,12 +11,12 @@ Package {
     ffi: Ffi {
         symbols: [
             "AVPlayer", "AVPlayerLayer", "AVRoutePickerView", "CGColor", "MPNowPlayingInfoCenter", "MPRemoteCommandCenter"
-            "NSApplication", "NSColor", "NSCursor", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSSavePanel", "NSView"
+            "NSApplication", "NSColor", "NSCursor", "NSLocale", "NSMenu", "NSMenuItem", "NSOpenPanel", "NSSavePanel", "NSView"
             "URL", "action", "addItem:", "addSubview:positioned:relativeTo:", "addTarget:action:", "alloc", "blackColor"
-            "blood_mac_nswindow", "bloodtv_media_*", "bloodtv_menu_*", "bounds", "center", "contentView", "defaultCenter", "frame"
+            "blood_mac_nswindow", "bloodtv_media_*", "bloodtv_menu_*", "bounds", "center", "contentView", "count", "defaultCenter", "frame"
             "initWithFrame:", "initWithTitle:", "initWithTitle:action:keyEquivalent:", "insertItem:atIndex:"
-            "isHidden", "isKindOfClass:", "isReadyForDisplay", "itemAtIndex:", "mainMenu", "nextTrackCommand", "numberOfItems"
-            "openPanel", "path", "pauseCommand", "playCommand", "player", "playerLayerWithPlayer:", "playerWithPlayerItem:"
+            "isHidden", "isKindOfClass:", "isReadyForDisplay", "itemAtIndex:", "mainMenu", "nextTrackCommand", "numberOfItems", "objectAtIndex:"
+            "openPanel", "path", "pauseCommand", "playCommand", "player", "playerLayerWithPlayer:", "playerWithPlayerItem:", "preferredLanguages"
             "previousTrackCommand", "removeFromSuperview", "removeTarget:", "runModal", "savePanel", "separatorItem"
             "setAction:", "setAutoresizingMask:", "setBackgroundColor:", "setEnabled:", "setFrame:", "setHidden:", "setHiddenUntilMouseMoves:"
             "setLayer:", "setMainMenu:", "setMessage:", "setNameFieldStringValue:", "setNowPlayingInfo:"

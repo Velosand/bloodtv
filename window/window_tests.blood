@@ -89,10 +89,28 @@ test "AirPlay picker attaches hidden, follows its slot, and detaches from its pl
     }
 }
 
+test "preferred_languages lists the system's languages" {
+    provide { AppKit, mackit.base.Cf } {
+        let codes = preferred_languages()
+        assert !codes.is_empty() && !codes[0].is_empty()
+    }
+}
+
 test "AppMenu install, poll, and close" {
     provide { AppMenuHost, mackit.base.Cf, mackit.base.Runtime } {
         let menu = AppMenu.install()
         assert menu.poll().is_empty()
+        menu.retitle(MenuTitles {
+            about: "A", check_updates: "B", hide: "C", hide_others: "D", show_all: "E", quit: "F"
+            edit: "G", undo: "H", redo: "I", cut: "J", copy: "K", paste: "L", select_all: "M"
+            view: "N", full_screen: "O", window: "P", minimize: "Q", zoom: "R", close: "S"
+        })
+        let .Some(app) = AppMenuHost.shared_app(AppMenuHost.c_app()) else { assert false; return }
+        let .Some(bar) = AppMenuHost.main_menu(app) else { assert false; return }
+        let .Some(top) = AppMenuHost.item_at(bar, 0) else { assert false; return }
+        let .Some(sub) = AppMenuHost.submenu(top) else { assert false; return }
+        let .Some(first) = AppMenuHost.item_at(sub, 0) else { assert false; return }
+        assert mackit.base.text_of(AppMenuHost.title(first)) == .Some("A")
         menu.close()
     }
 }
