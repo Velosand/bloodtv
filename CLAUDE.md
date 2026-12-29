@@ -6,7 +6,7 @@ BloodTV is an IPTV player: a native macOS app (Apple Silicon, macOS 15+) written
 
 ## Commands
 
-Blood is pinned to `0.0.25` in `workspace.blood` and lives in `~/.blood/bin` (add it to `PATH`). `blood guide` covers the language offline.
+Blood is pinned to `0.0.26` in `workspace.blood` and lives in `~/.blood/bin` (add it to `PATH`). `blood guide` covers the language offline.
 
 ```sh
 blood check                      # typecheck & ownership, whole workspace

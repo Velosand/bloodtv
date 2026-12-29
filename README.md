@@ -18,7 +18,7 @@ Built in [Blood](https://github.com/anomalyco/blood) with native `AVFoundation` 
   <img src="docs/images/badges/size.svg" alt="bundle: 3.4 MB">
   <img src="docs/images/badges/dylibs.svg" alt="external dylibs: 0">
   <img src="docs/images/badges/coverage.svg" alt="coverage: 97.8%">
-  <a href="https://github.com/anomalyco/blood"><img src="docs/images/badges/blood.svg" alt="made in: Blood 0.0.25"></a>
+  <a href="https://github.com/anomalyco/blood"><img src="docs/images/badges/blood.svg" alt="made in: Blood 0.0.26"></a>
   <a href="LICENSE"><img src="docs/images/badges/license.svg" alt="license: PolyForm NC 1.0"></a>
 </p>
 
@@ -129,7 +129,7 @@ To build the Android TV APK from source (requires Android SDK, NDK 27+, and JDK 
 
 - **macOS 15+** on **Apple Silicon** (`arm64`)
 - **Xcode Command Line Tools** (`xcode-select --install`)
-- **[Blood](https://github.com/anomalyco/blood) `0.0.25`**:
+- **[Blood](https://github.com/anomalyco/blood) `0.0.26`**:
 
 ```sh
 curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh
@@ -273,11 +273,11 @@ Whether you write **Blood**, **Kotlin / Jetpack Compose**, **C / JNI**, or **mac
 Want to pair with your AI coding agent to pick up a roadmap item? Copy and paste this prompt directly into your agent:
 
 ````text
-You are helping me contribute to BloodTV (https://github.com/isbkch/bloodtv), a native macOS (Apple Silicon) & Android TV IPTV player written in Blood (v0.0.25) with a shared C-ABI core (`core_ffi/` -> `libbloodtv_core.so`) and a Jetpack Compose + Media3 ExoPlayer Android TV shell (`android/`).
+You are helping me contribute to BloodTV (https://github.com/isbkch/bloodtv), a native macOS (Apple Silicon) & Android TV IPTV player written in Blood (v0.0.26) with a shared C-ABI core (`core_ffi/` -> `libbloodtv_core.so`) and a Jetpack Compose + Media3 ExoPlayer Android TV shell (`android/`).
 
 1. Setup & Environment:
    - Clone https://github.com/isbkch/bloodtv (or inspect the current checkout if already cloned) and read `README.md` and `workspace.blood`.
-   - Check if `blood` (v0.0.25) is installed (`export PATH="$HOME/.blood/bin:$PATH" && blood --version`). If missing, install it with:
+   - Check if `blood` (v0.0.26) is installed (`export PATH="$HOME/.blood/bin:$PATH" && blood --version`). If missing, install it with:
      `curl -fsSLO https://github.com/anomalyco/blood/raw/HEAD/tools/install/install.sh && sh install.sh`
    - Run `blood check && blood test` to confirm a clean baseline.
    - If we are working on Android TV, also verify Android SDK/NDK (API 28+) and JDK 21 are available for `./scripts/build_android`.
