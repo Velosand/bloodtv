@@ -138,3 +138,35 @@ test "map_curl_error maps libcurl codes onto NetError" {
     assert map_curl_error(42) == NetError.Cancelled  // CURLE_ABORTED_BY_CALLBACK
     assert map_curl_error(35) == NetError.Transport(35)
 }
+
+/// Answers one request and fails the test unless it carried the `want` header line.
+priv fn serve_expecting(listener: std.os.Fd, want: str) needs { std.sys.Net } {
+    if (try std.sys.Net.accept(listener)) is .Ok(client) {
+        let req = std.bytes.Bytes.with_capacity(2048)
+        let _ = try std.sys.Net.recv_upto(client, mut req, 2048)
+        let text = (try req.to_str()).ok() ?? ""
+        assert text.contains(want)
+        let _ = try std.sys.Net.send(client, std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"))
+        std.sys.Net.close_quiet(move client)
+    }
+}
+
+test "fetch_url sends a desktop User-Agent when the source names none" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Net, Curl, mackit.base.Cf, mackit.base.Runtime } {
+        if !(std.os.target() is .Linux) { return }
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let raw_fd = listener.borrow().raw_fd()
+        scope {
+            let srv = fork {
+                let fd = std.os.from_raw(raw_fd)
+                serve_expecting(fd, "User-Agent: ${DEFAULT_USER_AGENT}\r\n")
+                let _ = std.os.into_raw(move fd)
+            }
+            let res = try fetch_url("http://127.0.0.1:${port}/p.m3u", RequestOpts { timeout_secs: 5.0 }, { => true })
+            std.tasks.Task.join_ok(move srv)
+            assert res is .Ok(_)
+        }
+    }
+}

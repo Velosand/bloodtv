@@ -458,6 +458,38 @@ priv fn run_mpv_ipc_suite() {
     let _ = bloodtv.player.parse_mpv_version("")
 }
 
+/// Every MpvPlayer path against a stand-in mpv: a Unix socket that accepts the connection and
+/// never answers, with mpv's lines fed in by hand. Needs no mpv, so it runs on macOS too.
+priv fn run_mpv_against_stand_in() needs { std.sys.Host } {
+    let path = "/tmp/bloodtv-cov-stand-in-${std.sys.Process.pid()}.sock"
+    let _ = try std.sys.Fs.remove(path)
+    let made: Option<std.os.Fd> = try std.sys.Unix.listen(path, 4)
+    let .Some(listener) = move made else { return }
+    let cfg = bloodtv.player.MpvConfig { headless: true, socket_path: path.clone() }
+    if move bloodtv.player.MpvPlayer.open("http://127.0.0.1:9/x.ts", "", "https://r/", 0.5, true, cfg) is .Ok(p) {
+        p.feed(std.bytes.of_str("{\"event\":\"property-change\",\"name\":\"mpv-version\",\"data\":\"mpv 0.38.0\"}\n{\"event\":\"property-change\",\"name\":\"pid\",\"data\":42}\n"))
+        p.feed(std.bytes.of_str("{\"event\":\"property-change\",\"name\":\"track-list\",\"data\":[{\"id\":1,\"type\":\"audio\"},{\"id\":2,\"type\":\"sub\"}]}\n"))
+        p.feed(std.bytes.of_str("{\"event\":\"file-loaded\"}\n{\"event\":\"property-change\",\"name\":\"time-pos\",\"data\":1.5}\n{\"event\":\"property-change\",\"name\":\"duration\",\"data\":9}\n"))
+        p.feed(std.bytes.of_str("{\"event\":\"property-change\",\"name\":\"pause\",\"data\":true}\n{\"event\":\"property-change\",\"name\":\"core-idle\",\"data\":true}\n{\"event\":\"property-change\",\"name\":\"paused-for-cache\",\"data\":false}\n{\"event\":\"property-change\",\"name\":\"path\",\"data\":\"x\"}\n"))
+        p.feed(std.bytes.of_str("{\"request_id\":1,\"error\":\"success\"}\n{\"event\":\"end-file\",\"reason\":\"eof\"}\n{\"event\":\"end-file\",\"reason\":\"error\",\"file_error\":\"x\"}\n"))
+        let _ = p.state()
+        p.tend()
+        p.play(); p.pause(); p.set_volume(0.2); p.set_muted(false); p.set_on_top(true); p.toggle_fullscreen()
+        p.seek(2.0); p.seek(-1.0)
+        let _ = p.tracks()
+        p.select_audio(0); p.select_audio(9); p.select_subtitle(.Some(0)); p.select_subtitle(.None); p.select_subtitle(.Some(9))
+        let _ = p.position_seconds()
+        let _ = p.duration_seconds()
+        let _ = p.pid()
+        let _ = p.current_path()
+        p.quit()
+        p.close()
+        let _ = p.state()
+    }
+    std.sys.Net.close_quiet(move listener)
+    let _ = try std.sys.Fs.remove(path)
+}
+
 /// Linux mpv player and the platform Player; the live part needs mpv on PATH.
 priv fn run_mpv_suite() needs { std.sys.Host, bloodtv.player.Av, mackit.base.Cf } {
     let cfg = bloodtv.player.MpvConfig { headless: true, socket_path: "/tmp/bloodtv-cov-${std.sys.Process.pid()}.sock" }
@@ -467,6 +499,7 @@ priv fn run_mpv_suite() needs { std.sys.Host, bloodtv.player.Av, mackit.base.Cf 
     let _ = bloodtv.player.MpvPlayer.open("ftp://x", "", "", 1.0, false, cfg)
     let _ = bloodtv.player.MpvPlayer.open("http://127.0.0.1:9/x.ts", "", "", 1.0, false, bloodtv.player.MpvConfig { program: "/nonexistent/mpv", headless: true, socket_path: cfg.socket_path.clone() })
     let _ = bloodtv.player.Player.open("ftp://x", "", "", 1.0, false, cfg)
+    run_mpv_against_stand_in()
     if !(std.os.target() is .Linux) || bloodtv.player.find_program("mpv") is .None { return }
     if move bloodtv.player.Player.open("av://lavfi:testsrc=duration=10", "UA", "https://r/", 0.5, false, cfg) is .Ok(p) {
         for _ in 0..150u64 {

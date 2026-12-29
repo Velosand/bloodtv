@@ -24,7 +24,10 @@ priv const OBSERVED: [str; 9] = ["mpv-version", "pid", "pause", "core-idle", "pa
 pub struct MpvPlayer {
     priv sock: i32
     priv next_id: u64 = 100
-    priv inbox: str = ""
+    /// Bytes after the last complete line.
+    priv inbox: Vec<u8> = []
+    /// The `request_id` of the last `loadfile`, so its rejection can fail playback.
+    priv loadfile_id: u64 = 0
     priv version: str = ""
     priv mpv_pid: u64 = 0
     priv path: str = ""
@@ -36,6 +39,8 @@ pub struct MpvPlayer {
     priv duration: f64 = 0.0
     priv track_json: str = "[]"
     priv failure: str = ""
+    /// The file played to its end (`end-file` with reason `eof`).
+    priv ended: bool = false
     priv gone: bool = false
     pub wants_play: bool = true
     pub started: bool = false
@@ -99,10 +104,12 @@ pub fn MpvPlayer.open(url: str, user_agent: str, referrer: str, volume: f32, mut
     }
     if p.gone { p.close(); return .Err(MPV_CLOSED) }
     let api = mpv_api_038(parse_mpv_version(p.version))
-    let opts = mpv_file_options(user_agent, referrer, volume, muted)
+    let ua = if user_agent.is_empty() { MPV_DEFAULT_USER_AGENT } else { user_agent.clone() }
+    let opts = mpv_file_options(ua, referrer, volume, muted)
     p.loaded = false
     p.failure = ""
-    p.send(mpv_command_json(p.take_id(), mpv_loadfile_args(url, opts, api)))
+    p.loadfile_id = p.take_id()
+    p.send(mpv_command_json(p.loadfile_id, mpv_loadfile_args(url, opts, api)))
     p.send(mpv_set_json(p.take_id(), "pause", "false"))
     .Ok(p)
 }
@@ -174,19 +181,22 @@ pub fn MpvPlayer.tend(mut p: MpvPlayer) needs { std.sys.Net } {
         }
     }
     let _ = std.os.into_raw(move fd)
-    if buf.is_empty() { return }
-    let text: Option<str> = try buf.to_str()
-    p.inbox.push(text ?? "")
-    let lines = p.inbox.split("\n")
-    let complete = p.inbox.ends_with("\n")
-    let n = lines.len()
-    for i in 0..n {
-        if i + 1 == n {
-            p.inbox = if complete { "" } else { lines[i].clone() }
-        } else {
-            p.apply(parse_mpv_line(lines[i]))
-        }
+    if !buf.is_empty() { p.feed(buf.view_of()) }
+}
+
+/// Applies every complete line in `bytes` (plus what an earlier read left over). Lines are split
+/// before decoding, so a character split across reads stays whole and a line that is not UTF-8
+/// (metadata from some streams) is skipped on its own.
+pub fn MpvPlayer.feed(mut p: MpvPlayer, bytes: [u8]) {
+    for b in bytes { p.inbox.push(b) }
+    let start: u64 = 0
+    for i in 0..p.inbox.len() {
+        if p.inbox[i] != 0x0Au8 { continue }
+        let line: Option<str> = try std.text.from_utf8_slice(p.inbox.slice(start, i).view_of())
+        if line is .Some(text) { p.apply(parse_mpv_line(text)) }
+        start = i + 1
     }
+    if start > 0 { p.inbox = p.inbox.slice(start, p.inbox.len()) }
 }
 
 priv fn MpvPlayer.apply(mut p: MpvPlayer, move msg: MpvMsg) {
@@ -202,7 +212,13 @@ priv fn MpvPlayer.apply(mut p: MpvPlayer, move msg: MpvMsg) {
             else if name == "track-list" { p.track_json = value_json }
             else if name == "path" { p.path = json_text(value_json) }
         }
+        .Reply { request_id, ok, error } => {
+            if !ok && request_id == p.loadfile_id && p.loadfile_id != 0 {
+                p.failure = if error.is_empty() { "mpv refused the stream" } else { error }
+            }
+        }
         .EndFile { reason, error } => {
+            if reason == "eof" { p.ended = true }
             if reason == "error" {
                 p.failure = if error.is_empty() { "Playback failed" } else { error }
             }
@@ -212,6 +228,7 @@ priv fn MpvPlayer.apply(mut p: MpvPlayer, move msg: MpvMsg) {
                 p.loaded = true
                 p.started = true
                 p.failure = ""
+                p.ended = false
             }
         }
         _ => {}
@@ -223,7 +240,7 @@ pub fn MpvPlayer.state(p: MpvPlayer) -> PlayState {
     if p.gone { return .Failed(MPV_CLOSED) }
     if !p.failure.is_empty() { return .Failed(p.failure.clone()) }
     if !p.loaded { return .Loading }
-    if p.paused { return .Paused }
+    if p.paused || p.ended { return .Paused }
     if p.cache_wait || p.core_idle { return .Buffering }
     .Playing
 }

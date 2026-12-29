@@ -167,3 +167,55 @@ test "quit ends the mpv process" {
         }
     }
 }
+
+/// Accepts mpv's HTTP request and answers whether it carried `want`.
+priv fn mpv_request_has(listener: std.os.Fd, want: str) -> bool needs { std.sys.Net } {
+    let .Ok(client) = (try std.sys.Net.accept(listener)) else { return false }
+    let req = std.bytes.Bytes.with_capacity(4096)
+    let _ = try std.sys.Net.recv_upto(client, mut req, 4096)
+    let text = (try req.to_str()).ok() ?? ""
+    let _ = try std.sys.Net.send(client, std.bytes.of_str("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
+    std.sys.Net.close_quiet(move client)
+    text.contains(want)
+}
+
+priv fn mpv_sends_header(dir: str, sock: str, user_agent: str, want: str) -> bool needs { std.sys.Host, std.tasks.Tasks } {
+    let .Ok(listener) = (try std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})) else { return false }
+    defer std.sys.Net.close_quiet(move listener)
+    let port = (try std.sys.Net.local_port(listener)).ok() ?? 0
+    let raw_fd = listener.borrow().raw_fd()
+    let seen = false
+    scope {
+        let srv = fork {
+            let fd = std.os.from_raw(raw_fd)
+            let ok = mpv_request_has(fd, want)
+            let _ = std.os.into_raw(move fd)
+            ok
+        }
+        if move MpvPlayer.open("http://127.0.0.1:${port}/live.ts", user_agent, "", 1.0, false, test_cfg(dir, sock)) is .Ok(p) {
+            seen = std.tasks.Task.join_ok(move srv)
+            p.quit()
+        } else {
+            let _ = std.tasks.Task.join_ok(move srv)
+        }
+    }
+    seen
+}
+
+test "mpv sends the channel's User-Agent intact, commas included" {
+    provide { std.sys.Host } {
+        if !(std.os.target() is .Linux) || !have_mpv() { return }
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-mpv-")?
+        defer { let _ = try dir.close() }
+        provide { std.tasks.PoolTasks } { assert mpv_sends_header(dir.path(), "h1.sock", "Mozilla/5.0 (X11, Linux) Test=1", "User-Agent: Mozilla/5.0 (X11, Linux) Test=1\r\n") }
+    }
+}
+
+test "mpv sends a desktop User-Agent when the channel names none" {
+    provide { std.sys.Host } {
+        if !(std.os.target() is .Linux) || !have_mpv() { return }
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-mpv-")?
+        defer { let _ = try dir.close() }
+        provide { std.tasks.PoolTasks } { assert mpv_sends_header(dir.path(), "h2.sock", "", "User-Agent: ${MPV_DEFAULT_USER_AGENT}\r\n") }
+    }
+}

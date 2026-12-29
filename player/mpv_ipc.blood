@@ -3,6 +3,9 @@
 /// The Linux player (`mpv.blood`) drives one long-lived mpv process through these.
 namespace bloodtv.player
 
+/// Sent to the stream when a channel names no User-Agent (mpv would otherwise say `libmpv`).
+pub const MPV_DEFAULT_USER_AGENT: str = "Mozilla/5.0 (X11; Linux x86_64)"
+
 /// One line read from mpv's IPC socket.
 @derive(Eq, Show)
 pub enum MpvMsg {
