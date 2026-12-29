@@ -21,11 +21,20 @@ pub fn mpv_quote(value: str) -> str {
     "%${value.len()}%${value}"
 }
 
+/// `value` without control characters, so a playlist can't add its own lines to the HTTP request.
+priv fn header_text(value: str) -> str {
+    let out = ""
+    for c in value.chars() {
+        if c >= 0x20 && c != 0x7F { std.text.push_char(mut out, c) }
+    }
+    out
+}
+
 /// Per-file options for `loadfile`: headers, volume (0-100) and mute. Empty header values are left out.
 pub fn mpv_file_options(user_agent: str, referrer: str, volume: f32, muted: bool) -> str {
     let parts: Vec<str> = []
-    if !user_agent.is_empty() { parts.push("user-agent=${mpv_quote(user_agent)}") }
-    if !referrer.is_empty() { parts.push("referrer=${mpv_quote(referrer)}") }
+    if !user_agent.is_empty() { parts.push("user-agent=${mpv_quote(header_text(user_agent))}") }
+    if !referrer.is_empty() { parts.push("referrer=${mpv_quote(header_text(referrer))}") }
     let pct = std.f64.round((volume * 100.0f32).to_f64()).to_i64()
     parts.push("volume=${pct}")
     parts.push(if muted { "mute=yes" } else { "mute=no" })

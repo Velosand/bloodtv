@@ -1,0 +1,93 @@
+/// Language choice, the Arabic text rules, and typed state behind the translated words.
+namespace bloodtv
+
+test "the first language we have wins, whatever its region" {
+    assert Lang.pick(["ar-EG", "en-US"]) == .Ar
+    assert Lang.pick(["tr_TR"]) == .Tr
+    assert Lang.pick(["fr-FR", "ar"]) == .Ar
+    assert Lang.pick(["fr-FR", "de"]) == .En
+    assert Lang.pick([]) == .En
+    // Codes that only start with the same letters are other languages
+    assert Lang.parse("arn") is .None && Lang.parse("") is .None
+}
+
+test "Arabic lines read right to left and keep inserted names whole" {
+    // Opens with an Arabic letter: nothing to add
+    assert Text.Favorites.say(.Ar) == "المفضلة"
+    // Opens with a symbol or a Latin term: marked right to left
+    assert Text.AddFile.say(.Ar).starts_with("\u{200F}")
+    assert Text.EpgShows(6).say(.Ar).starts_with("\u{200F}")
+    assert Text.NowPlaying("Match (HD)").say(.Ar).contains("\u{2068}Match (HD)\u{2069}")
+    assert !Text.NowPlaying("Match (HD)").say(.Tr).contains("\u{2068}")
+}
+
+test "text that may wrap is one right-to-left run in a left-to-right paragraph" {
+    assert paragraph("قناة 5", .Ar) == "\u{200E}\u{2067}قناة 5\u{2069}"
+    assert paragraph("5 قناة", .Ar).starts_with("\u{200E}\u{2067}5")
+    assert paragraph(Text.EpgShows(6).say(.Ar), .Ar).starts_with("\u{200E}\u{2067}")
+    // Each line of a provider's description is its own paragraph, whatever its language
+    assert paragraph("مسلسل\nA drama", .Ar) == "\u{200E}\u{2067}مسلسل\u{2069}\nA drama"
+    // Elsewhere the toolkit already places it well
+    assert paragraph("قناة 5", .En) == "قناة 5"
+    // Latin names are left as they are, even with Arabic later on
+    assert paragraph("BBC عربي", .Ar) == "BBC عربي" && paragraph("24/7", .Ar) == "24/7" && paragraph("", .Ar) == ""
+}
+
+test "errors are explained in the language on screen" {
+    assert Text.PlaylistFailed(.HttpStatus(403)).say(.En) == "Failed to fetch playlist (HTTP 403)"
+    assert Text.PlaylistFailed(.HttpStatus(403)).say(.Tr) == "Oynatma listesi alınamadı (HTTP 403)"
+    for l in [Lang.En, .Ar, .Tr] {
+        for code in [1003u64, 1004, 1005, 1022, 1200, 1202, 1] {
+            assert Text.StreamFailed(.Transport(code)).say(l).contains(if std.os.target() is .MacOs { "NSURLError -${code}" } else { "curl error ${code}" })
+        }
+        for e in [bloodtv.sources.NetError.BadUrl, .Offline, .TimedOut, .TooLarge, .Cancelled] {
+            assert Text.EpgFailed(e.clone()).say(l) != Text.EpgFailed(.HttpStatus(500)).say(l)
+        }
+    }
+}
+
+test "group names core makes up are translated, provider names are not" {
+    assert group_text("All Channels", .Tr) == "Tüm Kanallar"
+    assert group_text("Test Streams", .Ar) == "قنوات تجريبية"
+    // Opening with a Latin "E1" would send the number to the end of an Arabic title
+    assert Text.Episode(1, "الحلقة الأولى").say(.Ar) == "الحلقة 1 · \u{2068}الحلقة الأولى\u{2069}"
+    assert Text.Episode(1, "Pilot").say(.En) == "E1 · Pilot"
+    assert group_text("Movies · Action", .Tr) == "Filmler · Action"
+    assert group_text("Series · Dune", .En) == "Series · Dune"
+    assert group_text("Movies", .Ar) == "Movies" && group_text("News", .Ar) == "News"
+}
+
+test "the language choice is saved, stays out of backups, and survives odd files" {
+    let a = App.with_samples()
+    a.system_lang = .Tr
+    assert a.lang() == .Tr
+    a.hear(.OpenLanguageDialog)
+    a.tell(.FavoriteAdded)
+    a.pending = []
+    a.hear(.SetLanguage("ar"))
+    // An old notice must not linger in the previous language
+    assert a.lang() == .Ar && a.notice.is_empty() && a.pending == [.SaveLibrary] && a.language_dialog_open
+    assert !bloodtv.core.export_backup_json(a.library, 1, false).contains("language")
+    a.hear(.SetLanguage(""))
+    assert a.lang() == .Tr
+    a.hear(.OpenEpgDialog)
+    assert !a.language_dialog_open
+
+    // Saved before languages existed, or by a later version with more of them
+    let older = try std.json.decode<bloodtv.core.Library>("{\"playlists\":[],\"favorites\":[\"u\"]}")
+    let .Ok(old_lib) = older else { assert false; return }
+    assert old_lib.language.is_empty() && old_lib.favorites.len() == 1
+    a.library.language = "xx"
+    assert a.lang() == .Tr
+}
+
+test "a playlist named like the samples is not taken for them" {
+    let a = App.with_samples()
+    assert a.samples
+    let _ = a.library.add_playlist(bloodtv.core.PlaylistSource { name: "Built-in Test Streams", location: "http://ex/p.m3u" })
+    a.set_channels("Built-in Test Streams", [])
+    assert !a.samples
+    a.pending = []
+    a.hear(.RefreshActive)
+    assert a.pending.len() == 1 && a.pending[0] is .LoadUrl(_, _)
+}

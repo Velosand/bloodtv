@@ -1,36 +1,78 @@
-/// Linux desktop helpers: file pickers through `zenity` or `kdialog`, and the XDG data directory.
+/// Linux desktop helpers: file pickers through `zenity` or `kdialog`, the locale, `xdg-open`, and
+/// the XDG data directory.
 namespace bloodtv.window
 
 @derive(Copy, Eq, Show)
 pub enum PickKind {
     Playlist
-    Epg
     ImportBackup
     ExportBackup
 }
 
-/// The picker command for `kind`: zenity when present, else kdialog, else `.None` (the dialog's
-/// URL/path field is then the way to pick a file).
-pub fn picker_argv(kind: PickKind, has_zenity: bool, has_kdialog: bool) -> Option<Vec<str>> {
+/// The picker command for `kind`, titled `title`: zenity when present, else kdialog, else `.None`
+/// (the dialog's URL/path field is then the way to pick a file).
+pub fn picker_argv(kind: PickKind, title: str, has_zenity: bool, has_kdialog: bool) -> Option<Vec<str>> {
     if has_zenity {
-        let argv: Vec<str> = match kind {
-            .Playlist => ["zenity", "--file-selection", "--title=Open Playlist", "--file-filter=Playlists | *.m3u *.m3u8"]
-            .Epg => ["zenity", "--file-selection", "--title=Open EPG Guide", "--file-filter=XMLTV | *.xml *.xml.gz"]
-            .ImportBackup => ["zenity", "--file-selection", "--title=Import Backup", "--file-filter=BloodTV backup | *.json"]
-            .ExportBackup => ["zenity", "--file-selection", "--save", "--confirm-overwrite", "--title=Export Backup", "--filename=bloodtv-backup.json"]
+        let argv: Vec<str> = ["zenity", "--file-selection", "--title=${title}"]
+        match kind {
+            .Playlist => argv.push("--file-filter=M3U | *.m3u *.m3u8")
+            .ImportBackup => argv.push("--file-filter=JSON | *.json")
+            .ExportBackup => {
+                argv.push("--save")
+                argv.push("--confirm-overwrite")
+                argv.push("--filename=bloodtv-backup.json")
+            }
         }
         return .Some(argv)
     }
     if has_kdialog {
-        let argv: Vec<str> = match kind {
-            .Playlist => ["kdialog", "--getopenfilename", ".", "*.m3u *.m3u8"]
-            .Epg => ["kdialog", "--getopenfilename", ".", "*.xml *.xml.gz"]
-            .ImportBackup => ["kdialog", "--getopenfilename", ".", "*.json"]
-            .ExportBackup => ["kdialog", "--getsavefilename", ".", "*.json"]
+        let argv: Vec<str> = ["kdialog", "--title", title.clone()]
+        match kind {
+            .Playlist => { argv.push("--getopenfilename"); argv.push("."); argv.push("*.m3u *.m3u8") }
+            .ImportBackup => { argv.push("--getopenfilename"); argv.push("."); argv.push("*.json") }
+            .ExportBackup => { argv.push("--getsavefilename"); argv.push("bloodtv-backup.json"); argv.push("*.json") }
         }
         return .Some(argv)
     }
     .None
+}
+
+/// The user's languages from the locale variables, most preferred first; empty for the C locale.
+pub fn linux_languages(language: str, lc_all: str, lc_messages: str, lang: str) -> Vec<str> {
+    let locale = if !lc_all.is_empty() { lc_all.clone() } else if !lc_messages.is_empty() { lc_messages.clone() } else { lang.clone() }
+    let out: Vec<str> = []
+    // gettext ignores LANGUAGE in the C locale too.
+    if locale.is_empty() || locale == "C" || locale == "POSIX" || locale.starts_with("C.") { return out }
+    for code in language.split(":") {
+        if !code.is_empty() { out.push(code.clone()) }
+    }
+    // `ar.UTF-8` or `ca@valencia` -> the part before the encoding or modifier.
+    out.push(locale.split(".")[0].split("@")[0].clone())
+    out
+}
+
+/// Creates `path` readable by its owner only: `library.json` holds Xtream passwords, and a Linux
+/// home folder is often readable by everyone. A folder that already exists is left as it is.
+pub fn make_private_dir(path: str) needs { std.sys.Fs } {
+    if (try std.path.parent(path)) is .Ok(above) { let _ = try std.sys.Fs.make_dir_all(above) }
+    let _ = try std.sys.Fs.create_dir_mode(path, 0o700)
+}
+
+/// Opens `target` in the desktop's default app without waiting for it.
+pub fn linux_open(target: str) -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("xdg-open")
+    cmd.args = [target.clone()]
+    let opts = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: false, reset_sigpipe: true, detached: true }
+    let started: Option<std.sys.IoChild> = try std.sys.spawn_io(cmd, opts)
+    let .Some(child) = move started else { return false }
+    match move child.detach() {
+        .Ok(_) => true
+        .Err(kept) => {
+            let std.sys.IoDetachError { child: left, .. } = move kept
+            let _ = try left.close()
+            false
+        }
+    }
 }
 
 /// Where BloodTV keeps `library.json`, `cache.db` and `logos/` on Linux.
@@ -40,16 +82,22 @@ pub fn support_dir_for(xdg_data_home: str, home: str) -> str {
 }
 
 /// Runs the picker for `kind` and answers the chosen path; `.None` on cancel or with no picker.
-pub fn linux_pick(kind: PickKind) -> Option<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
-    let argv = picker_argv(kind, on_path("zenity"), on_path("kdialog"))?
+pub fn linux_pick(kind: PickKind, title: str) -> Option<str> needs { std.sys.Process, std.sys.Env, std.sys.Fs } {
+    let argv = picker_argv(kind, title, on_path("zenity"), on_path("kdialog"))?
     let cmd = std.sys.command(argv[0])
     let rest: Vec<str> = []
     for i in 1..argv.len() { rest.push(argv[i].clone()) }
     cmd.args = move rest
     let done: Option<std.sys.Output> = try std.sys.Process.run(cmd)
     let out = done?
-    let path = out.stdout.trim()
-    if path.is_empty() { .None } else { .Some(path.clone()) }
+    // Only the line break zenity and kdialog add: a file name may itself end in spaces.
+    let lines = out.stdout.lines()
+    if lines.is_empty() || lines[0].is_empty() { .None } else { .Some(lines[0].clone()) }
+}
+
+/// Whether the file dialogs can open; on Linux they need `zenity` or `kdialog`.
+pub fn has_file_picker() -> bool needs { std.sys.Env, std.sys.Fs } {
+    std.os.target() is .MacOs || on_path("zenity") || on_path("kdialog")
 }
 
 priv fn on_path(program: str) -> bool needs { std.sys.Env, std.sys.Fs } {

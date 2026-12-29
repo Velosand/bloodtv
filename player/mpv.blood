@@ -9,12 +9,21 @@ pub struct MpvConfig {
     pub program: str = "mpv"
     /// No window or audio (`--vo=null --ao=null`), for tests.
     pub headless: bool = false
-    /// Empty: `$XDG_RUNTIME_DIR/bloodtv-<pid>.sock`, else `/tmp/bloodtv-<uid>-<pid>.sock`.
+    /// Empty: `$XDG_RUNTIME_DIR/bloodtv-<pid>.sock`, else the same name in `fallback_dir`.
     pub socket_path: str = ""
+    /// A folder only this user can write to. Never a shared one such as `/tmp`: whoever listens on
+    /// the socket first is sent the channel's URL, which carries the account's password.
+    pub fallback_dir: str = ""
 }
 
-/// Shown when mpv can't be started.
-pub const MPV_MISSING: str = "Install mpv to play channels"
+/// Why a channel could not be opened.
+@derive(Copy, Eq, Show)
+pub enum OpenError {
+    BadUrl
+    MpvMissing
+    MpvFailed
+}
+
 /// The state once mpv's window was closed or the process ended.
 pub const MPV_CLOSED: str = "mpv closed"
 
@@ -28,6 +37,9 @@ pub struct MpvPlayer {
     priv inbox: Vec<u8> = []
     /// The `request_id` of the last `loadfile`, so its rejection can fail playback.
     priv loadfile_id: u64 = 0
+    /// The `request_id` of the last pause or play command until mpv answers it; 0 after that.
+    /// Until then, a pause change from mpv may be older than what we asked for.
+    priv pause_id: u64 = 0
     priv version: str = ""
     priv mpv_pid: u64 = 0
     priv path: str = ""
@@ -47,14 +59,14 @@ pub struct MpvPlayer {
     priv closed: bool = false
 }
 
-/// The socket path for `cfg` in this BloodTV process.
+/// The socket path for `cfg` in this BloodTV process; empty when there is no private folder for it.
 pub fn mpv_socket_path(cfg: MpvConfig) -> str needs { std.sys.Env, std.sys.Process } {
     if !cfg.socket_path.is_empty() { return cfg.socket_path.clone() }
     let pid = std.sys.Process.pid()
     let runtime = std.sys.Env.var("XDG_RUNTIME_DIR") ?? ""
     if !runtime.is_empty() { return std.path.join(runtime, "bloodtv-${pid}.sock") }
-    let uid = std.os.current_euid() ?? 0
-    "/tmp/bloodtv-${uid}-${pid}.sock"
+    if cfg.fallback_dir.is_empty() { return "" }
+    std.path.join(cfg.fallback_dir, "bloodtv-${pid}.sock")
 }
 
 /// mpv's command line for `cfg`, listening on `socket`.
@@ -62,6 +74,9 @@ pub fn mpv_argv(cfg: MpvConfig, socket: str) -> Vec<str> {
     let argv: Vec<str> = [
         "--idle=yes", "--input-ipc-server=${socket}", "--hwdec=auto-safe", "--cache=yes",
         "--keep-open=no", "--title=BloodTV", "--no-terminal",
+        // When a stream fails, mpv would hand its URL to yt-dlp: a second connection to the provider,
+        // with the account's password on a command line every local user can read.
+        "--ytdl=no",
     ]
     if cfg.headless {
         argv.push("--vo=null")
@@ -73,22 +88,36 @@ pub fn mpv_argv(cfg: MpvConfig, socket: str) -> Vec<str> {
     argv
 }
 
-/// Plays `url` in the running mpv, starting mpv first when none listens on the socket.
-pub fn MpvPlayer.open(url: str, user_agent: str, referrer: str, volume: f32, muted: bool, cfg: MpvConfig) -> Result<MpvPlayer, str> needs { std.sys.Host } {
-    let scheme_ok = url.starts_with("http://") || url.starts_with("https://") || url.starts_with("file://") || url.starts_with("av://lavfi:")
-    if !scheme_ok { return .Err("Unsupported stream URL") }
+/// Whether mpv may be given `url`, which comes from a playlist nobody vetted. `av://lavfi:` runs an
+/// FFmpeg filter graph, and some filters write files, so only the headless tests may use it.
+pub fn mpv_may_open(url: str, headless: bool) -> bool {
+    url.starts_with("http://") || url.starts_with("https://") || url.starts_with("file://") || (headless && url.starts_with("av://lavfi:"))
+}
+
+/// Plays `url` in the running mpv, starting mpv first when none listens on the socket. When it can't,
+/// an mpv still playing the previous channel is stopped, so it doesn't hold the provider's connection.
+pub fn MpvPlayer.open(url: str, user_agent: str, referrer: str, volume: f32, muted: bool, cfg: MpvConfig) -> Result<MpvPlayer, OpenError> needs { std.sys.Host } {
     let socket = mpv_socket_path(cfg)
+    if !mpv_may_open(url, cfg.headless) {
+        if connect_raw(socket) is .Some(fd) {
+            let old = MpvPlayer { sock: fd }
+            old.quit()
+        }
+        return .Err(.BadUrl)
+    }
+    if socket.is_empty() { return .Err(.MpvFailed) }
     let raw = match connect_raw(socket) {
         .Some(fd) => fd
         .None => {
-            if !spawn_mpv(cfg, socket) { return .Err(MPV_MISSING) }
+            if find_program(cfg.program) is .None { return .Err(.MpvMissing) }
+            if !spawn_mpv(cfg, socket) { return .Err(.MpvFailed) }
             let found: Option<i32> = .None
             for _ in 0..100u64 {
                 found = connect_raw(socket)
                 if found is .Some(_) { break }
                 std.time.sleep(std.time.millis(20))
             }
-            let .Some(fd) = found else { return .Err(MPV_MISSING) }
+            let .Some(fd) = found else { return .Err(.MpvFailed) }
             fd
         }
     }
@@ -102,7 +131,7 @@ pub fn MpvPlayer.open(url: str, user_agent: str, referrer: str, volume: f32, mut
         if !p.version.is_empty() || p.gone { break }
         std.time.sleep(std.time.millis(20))
     }
-    if p.gone { p.close(); return .Err(MPV_CLOSED) }
+    if p.gone { p.close(); return .Err(.MpvFailed) }
     let api = mpv_api_038(parse_mpv_version(p.version))
     let ua = if user_agent.is_empty() { MPV_DEFAULT_USER_AGENT } else { user_agent.clone() }
     let opts = mpv_file_options(ua, referrer, volume, muted)
@@ -110,7 +139,8 @@ pub fn MpvPlayer.open(url: str, user_agent: str, referrer: str, volume: f32, mut
     p.failure = ""
     p.loadfile_id = p.take_id()
     p.send(mpv_command_json(p.loadfile_id, mpv_loadfile_args(url, opts, api)))
-    p.send(mpv_set_json(p.take_id(), "pause", "false"))
+    p.pause_id = p.take_id()
+    p.send(mpv_set_json(p.pause_id, "pause", "false"))
     .Ok(p)
 }
 
@@ -204,7 +234,11 @@ priv fn MpvPlayer.apply(mut p: MpvPlayer, move msg: MpvMsg) {
         .Property { name, value_json } => {
             if name == "mpv-version" { p.version = json_text(value_json) }
             else if name == "pid" { p.mpv_pid = json_f64(value_json).to_u64() }
-            else if name == "pause" { p.paused = value_json == "true" }
+            else if name == "pause" {
+                p.paused = value_json == "true"
+                // mpv's own window has a pause key too.
+                if p.pause_id == 0 { p.wants_play = !p.paused }
+            }
             else if name == "core-idle" { p.core_idle = value_json == "true" }
             else if name == "paused-for-cache" { p.cache_wait = value_json == "true" }
             else if name == "time-pos" { p.position = json_f64(value_json) }
@@ -213,6 +247,7 @@ priv fn MpvPlayer.apply(mut p: MpvPlayer, move msg: MpvMsg) {
             else if name == "path" { p.path = json_text(value_json) }
         }
         .Reply { request_id, ok, error } => {
+            if request_id == p.pause_id { p.pause_id = 0 }
             if !ok && request_id == p.loadfile_id && p.loadfile_id != 0 {
                 p.failure = if error.is_empty() { "mpv refused the stream" } else { error }
             }
@@ -237,22 +272,27 @@ priv fn MpvPlayer.apply(mut p: MpvPlayer, move msg: MpvMsg) {
 
 pub fn MpvPlayer.state(p: MpvPlayer) -> PlayState {
     if p.closed { return .Paused }
-    if p.gone { return .Failed(MPV_CLOSED) }
-    if !p.failure.is_empty() { return .Failed(p.failure.clone()) }
+    if p.gone { return .Failed(.Some(MPV_CLOSED)) }
+    if !p.failure.is_empty() { return .Failed(.Some(p.failure.clone())) }
     if !p.loaded { return .Loading }
     if p.paused || p.ended { return .Paused }
     if p.cache_wait || p.core_idle { return .Buffering }
     .Playing
 }
 
+/// Whether the file played to its end, which for a live stream means the provider hung up.
+pub fn MpvPlayer.ended(p: MpvPlayer) -> bool { p.ended && !p.closed }
+
 pub fn MpvPlayer.play(mut p: MpvPlayer) needs { std.sys.Net } {
     p.wants_play = true
-    p.send(mpv_set_json(p.take_id(), "pause", "false"))
+    p.pause_id = p.take_id()
+    p.send(mpv_set_json(p.pause_id, "pause", "false"))
 }
 
 pub fn MpvPlayer.pause(mut p: MpvPlayer) needs { std.sys.Net } {
     p.wants_play = false
-    p.send(mpv_set_json(p.take_id(), "pause", "true"))
+    p.pause_id = p.take_id()
+    p.send(mpv_set_json(p.pause_id, "pause", "true"))
 }
 
 pub fn MpvPlayer.set_volume(mut p: MpvPlayer, volume: f32) needs { std.sys.Net } {

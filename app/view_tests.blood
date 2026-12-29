@@ -72,18 +72,34 @@ test "cached guide rows and sidebar items never go stale" {
     assert matches_fresh_view(a, mut v)
     a.hear(.ShiftEpgWindow(2))
     assert matches_fresh_view(a, mut v)
+    a.hear(.SetLanguage("tr"))
+    assert matches_fresh_view(a, mut v)
+
+    // The list again, in each language, with a group and a channel that change form in Arabic
+    a.hear(.ToggleTvGuide)
+    chs[4].name = "قناة الأخبار"
+    chs[4].group = "أخبار"
+    a.set_channels("P", chs.clone())
+    for code in ["en", "ar", "tr", ""] {
+        a.hear(.SetLanguage(code.clone()))
+        assert matches_fresh_view(a, mut v)
+    }
 }
 
 test "platform copy names the right player, modifier key and updater" {
-    if std.os.target() is .MacOs {
-        assert playback_note() == "AVFoundation + local MPEG-TS -> HLS relay"
-        assert shortcut_hint().starts_with("Cmd+O File")
-        assert about_platform_lines() == ("Native macOS IPTV player built in Blood.", "with hardware AVFoundation playback.")
-        assert shows_update_button()
-    } else {
-        assert playback_note() == "mpv playback"
-        assert shortcut_hint() == "Ctrl+O File  ·  Ctrl+L M3U/Xtream  ·  Ctrl+E EPG  ·  G TV Guide  ·  P On Top  ·  A Audio  ·  C Subtitles  ·  Up/Down Zap"
-        assert about_platform_lines() == ("Native Linux IPTV player built in Blood.", "with hardware-decoded mpv playback.")
-        assert !shows_update_button()
+    let mac = std.os.target() is .MacOs
+    assert shows_update_button() == mac
+    for l in [Lang.En, .Ar, .Tr] {
+        assert Text.Engine.say(l).contains(if mac { "AVFoundation" } else { "mpv" })
+        assert Text.KeyHints.say(l).contains(if mac { "Cmd+O" } else { "Ctrl+O" })
+        assert !Text.KeyHints.say(l).contains(if mac { "Ctrl" } else { "Cmd" })
+        assert Text.AboutLine1.say(l).contains(if mac { "macOS" } else { "Linux" })
+        assert Text.AboutLine3.say(l).contains(if mac { "AVFoundation" } else { "mpv" })
     }
+}
+
+test "a TLS failure reads the same on both platforms and names its own error code" {
+    let untrusted = Text.PlaylistFailed(.Transport(if std.os.target() is .MacOs { 1202 } else { 60 })).say(.En)
+    assert untrusted.contains("Untrusted TLS certificate")
+    assert untrusted.contains(if std.os.target() is .MacOs { "NSURLError -1202" } else { "curl error 60" })
 }

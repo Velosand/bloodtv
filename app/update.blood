@@ -12,8 +12,6 @@ priv const ASSET_URL_PREFIX: str = "https://github.com/isbkch/bloodtv/releases/d
 /// Only a BloodTV build signed with our Developer ID team may replace the running app.
 priv const SIGNING_REQUIREMENT: str = "=identifier \"dev.bloodtv.BloodTV\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"DXXRLD35US\""
 
-priv const CANT_WRITE: str = "BloodTV can't update itself from its current folder. Move it to Applications, or download the new version from GitHub."
-
 /// The `.app` this process runs from. `path` is empty for a bare development binary.
 @derive(Eq, Show)
 pub struct RunningApp {
@@ -80,12 +78,12 @@ pub fn check_for_update(api_url: str, current: str, keep_going: () -> bool) -> U
     let opts = bloodtv.sources.RequestOpts { user_agent: "BloodTV", max_bytes: 4_194_304, timeout_secs: 20.0 }
     let body = match (try bloodtv.sources.fetch_url(api_url, opts, keep_going)) {
         .Ok(reply) => reply.body.clone()
-        .Err(.HttpStatus(403)) => return .Failed("GitHub is limiting requests from this network. Try again in an hour.")
-        .Err(.HttpStatus(429)) => return .Failed("GitHub is limiting requests from this network. Try again in an hour.")
-        .Err(_) => return .Failed("Couldn't reach GitHub. Check your connection and try again.")
+        .Err(.HttpStatus(403)) => return .Failed(.GitHubLimited)
+        .Err(.HttpStatus(429)) => return .Failed(.GitHubLimited)
+        .Err(_) => return .Failed(.GitHubUnreachable)
     }
-    let .Ok(text) = (try std.text.from_utf8_slice(body.view_of())) else { return .Failed("GitHub sent an unexpected reply.") }
-    let .Some(info) = bloodtv.core.parse_release_json(text) else { return .Failed("GitHub sent an unexpected reply.") }
+    let .Ok(text) = (try std.text.from_utf8_slice(body.view_of())) else { return .Failed(.GitHubOddReply) }
+    let .Some(info) = bloodtv.core.parse_release_json(text) else { return .Failed(.GitHubOddReply) }
     if !bloodtv.core.is_newer_version(info.version, current) { return .UpToDate }
     .Available(info)
 }
@@ -116,42 +114,42 @@ priv fn tool_ok(program: str, move args: Vec<str>) -> bool needs { std.sys.Proce
 /// unless every check passes; the swap itself is a single atomic rename.
 pub fn install_update(app: RunningApp, info: bloodtv.core.UpdateInfo, zip: [u8], policy: TrustPolicy) -> UpdateStage needs { std.sys.Fs, std.sys.Process } {
     if !info.sha256.is_empty() && sha256_hex(zip) != info.sha256 {
-        return .Failed("The download was damaged. Nothing was changed. Try again.")
+        return .Failed(.DownloadDamaged)
     }
-    if app.path.is_empty() || app.path.contains("/AppTranslocation/") { return .Failed(CANT_WRITE) }
-    let .Ok(folder) = (try std.path.parent(app.path)) else { return .Failed(CANT_WRITE) }
+    if app.path.is_empty() || app.path.contains("/AppTranslocation/") { return .Failed(.UpdateFolderReadOnly) }
+    let .Ok(folder) = (try std.path.parent(app.path)) else { return .Failed(.UpdateFolderReadOnly) }
 
     // Stage beside the app so the swap stays on one volume. 0700 keeps other users out between verify and swap.
     let stage = std.path.join(folder, ".BloodTV-update")
     let _ = try std.sys.Fs.remove_tree(stage)
-    if (try std.sys.Fs.create_dir_mode(stage, 0o700)) is .Err(_) { return .Failed(CANT_WRITE) }
+    if (try std.sys.Fs.create_dir_mode(stage, 0o700)) is .Err(_) { return .Failed(.UpdateFolderReadOnly) }
     defer { let _ = try std.sys.Fs.remove_tree(stage) }
 
     let zip_path = std.path.join(stage, "update.zip")
-    if (try std.sys.Fs.write_atomic(zip_path, zip)) is .Err(_) { return .Failed("Couldn't save the download. Check your free disk space.") }
-    if !tool_ok("/usr/bin/ditto", ["-x", "-k", zip_path, stage.clone()]) { return .Failed("Couldn't unpack the update. Nothing was changed.") }
+    if (try std.sys.Fs.write_atomic(zip_path, zip)) is .Err(_) { return .Failed(.DownloadNotSaved) }
+    if !tool_ok("/usr/bin/ditto", ["-x", "-k", zip_path, stage.clone()]) { return .Failed(.UnpackFailed) }
 
     let fresh = std.path.join(stage, "BloodTV.app")
     let trusted = tool_ok("/usr/bin/codesign", ["--verify", "--deep", "--strict", "-R", policy.requirement.clone(), fresh.clone()])
         && (!policy.notarized || tool_ok("/usr/sbin/spctl", ["--assess", "--type", "execute", fresh.clone()]))
-    if !trusted { return .Failed("The update didn't pass its signature check, so it wasn't installed.") }
+    if !trusted { return .Failed(.SignatureFailed) }
 
     // A validly signed but older build must not be passed off as the update.
     let found = bundle_version(fresh)
     if found != info.version || !bloodtv.core.is_newer_version(found, app.version) {
-        return .Failed("The download isn't the expected version. Nothing was changed.")
+        return .Failed(.WrongVersion)
     }
 
-    if (try std.sys.Fs.exchange(fresh, app.path)) is .Err(_) { return .Failed(CANT_WRITE) }
+    if (try std.sys.Fs.exchange(fresh, app.path)) is .Err(_) { return .Failed(.UpdateFolderReadOnly) }
     .Ready(found)
 }
 
 priv fn download_and_install(app: RunningApp, info: bloodtv.core.UpdateInfo, keep_going: () -> bool) -> UpdateStage needs { bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock, std.sys.Fs, std.sys.Process } {
-    if !info.zip_url.starts_with(ASSET_URL_PREFIX) { return .Failed("This release has no Mac download yet.") }
+    if !info.zip_url.starts_with(ASSET_URL_PREFIX) { return .Failed(.NoMacDownload) }
     let opts = bloodtv.sources.RequestOpts { user_agent: "BloodTV", max_bytes: 134_217_728, timeout_secs: 300.0 }
     match (try bloodtv.sources.fetch_url(info.zip_url, opts, keep_going)) {
         .Ok(reply) => install_update(app, info, reply.body.view_of(), release_policy())
-        .Err(_) => .Failed("The download didn't finish. Check your connection and try again.")
+        .Err(_) => .Failed(.DownloadUnfinished)
     }
 }
 
@@ -180,5 +178,6 @@ priv fn run_updater(
 
 /// Opens an app bundle path (as a new instance) or an `https://` page through Launch Services.
 priv fn open_with_system(target: str, new_instance: bool) -> bool needs { std.sys.Process } {
+    if !(std.os.target() is .MacOs) { return bloodtv.window.linux_open(target) }
     tool_ok("/usr/bin/open", if new_instance { ["-n", target.clone()] } else { [target.clone()] })
 }

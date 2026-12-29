@@ -14,8 +14,8 @@ android {
         applicationId = "com.bloodtv.tv"
         minSdk = 28
         targetSdk = 35
-        versionCode = 8
-        versionName = "0.6.5"
+        versionCode = 9
+        versionName = "0.6.97"
 
         ndk {
             abiFilters += listOf("arm64-v8a")
@@ -56,6 +56,11 @@ android {
             path = file("src/main/cpp/CMakeLists.txt")
             version = "3.22.1"
         }
+    }
+
+    lint {
+        // Release builds stop on these, so no language can fall behind
+        fatal += setOf("MissingTranslation", "ExtraTranslation", "StringFormatMatches", "StringFormatCount")
     }
 
     packaging {

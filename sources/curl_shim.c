@@ -7,14 +7,16 @@
 //
 // Ephemeral by construction: no cookie engine, no disk cache, no shared handles.
 #include <curl/curl.h>
+#include <pthread.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
+void bloodtv_curl_close(uint64_t h);
+
 typedef struct {
     CURLM *multi;
     CURL *easy;
-    struct curl_slist *headers;
     uint8_t *buf;
     uint64_t len;
     uint64_t cap;
@@ -25,7 +27,13 @@ typedef struct {
     uint32_t result;      // CURLcode once done
 } BloodtvCurl;
 
+// Several workers open transfers at once, and older libcurls can't be initialised concurrently.
+static pthread_once_t init_once = PTHREAD_ONCE_INIT;
 static int bloodtv_curl_ready = 0;
+
+static void init_curl(void) {
+    bloodtv_curl_ready = curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK;
+}
 
 static size_t on_bytes(char *ptr, size_t size, size_t nmemb, void *ctx) {
     BloodtvCurl *t = (BloodtvCurl *)ctx;
@@ -56,6 +64,18 @@ static char *dup_n(const uint8_t *s, uint64_t n) {
     return out;
 }
 
+// A header value without control characters, so a playlist can't add its own lines to the request.
+static char *dup_header(const uint8_t *s, uint64_t n) {
+    char *out = dup_n(s, n);
+    if (!out) return NULL;
+    uint64_t k = 0;
+    for (uint64_t i = 0; i < n; i++) {
+        if (s[i] >= 0x20 && s[i] != 0x7f) out[k++] = (char)s[i];
+    }
+    out[k] = 0;
+    return out;
+}
+
 // Starts a GET. connect_ms/total_ms of 0 leave curl's default (no total limit). A transfer that
 // moves less than 1 byte/s for stall_s seconds fails as a timeout (0 disables). Returns 0 on failure.
 uint64_t bloodtv_curl_open(
@@ -64,10 +84,8 @@ uint64_t bloodtv_curl_open(
     const uint8_t *referrer, uint64_t referrer_len,
     uint64_t connect_ms, uint64_t total_ms, uint64_t stall_s, uint64_t max_bytes
 ) {
-    if (!bloodtv_curl_ready) {
-        if (curl_global_init(CURL_GLOBAL_DEFAULT) != CURLE_OK) return 0;
-        bloodtv_curl_ready = 1;
-    }
+    pthread_once(&init_once, init_curl);
+    if (!bloodtv_curl_ready) return 0;
     BloodtvCurl *t = (BloodtvCurl *)calloc(1, sizeof *t);
     if (!t) return 0;
     t->max_bytes = max_bytes;
@@ -84,19 +102,23 @@ uint64_t bloodtv_curl_open(
     curl_easy_setopt(t->easy, CURLOPT_URL, u);
     free(u);
     if (ua_len) {
-        char *v = dup_n(ua, ua_len);
+        char *v = dup_header(ua, ua_len);
         if (v) { curl_easy_setopt(t->easy, CURLOPT_USERAGENT, v); free(v); }
     }
     if (referrer_len) {
-        char *v = dup_n(referrer, referrer_len);
+        char *v = dup_header(referrer, referrer_len);
         if (v) { curl_easy_setopt(t->easy, CURLOPT_REFERER, v); free(v); }
     }
     curl_easy_setopt(t->easy, CURLOPT_FOLLOWLOCATION, 1L);
     curl_easy_setopt(t->easy, CURLOPT_MAXREDIRS, 10L);
     curl_easy_setopt(t->easy, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(t->easy, CURLOPT_ACCEPT_ENCODING, "");
-    curl_easy_setopt(t->easy, CURLOPT_PROTOCOLS_STR, "http,https");
-    curl_easy_setopt(t->easy, CURLOPT_REDIR_PROTOCOLS_STR, "http,https");
+    // libcurl before 7.85 doesn't know these; refuse rather than follow a redirect to any protocol.
+    if (curl_easy_setopt(t->easy, CURLOPT_PROTOCOLS_STR, "http,https") != CURLE_OK ||
+        curl_easy_setopt(t->easy, CURLOPT_REDIR_PROTOCOLS_STR, "http,https") != CURLE_OK) {
+        bloodtv_curl_close((uint64_t)(uintptr_t)t);
+        return 0;
+    }
     if (connect_ms) curl_easy_setopt(t->easy, CURLOPT_CONNECTTIMEOUT_MS, (long)connect_ms);
     if (total_ms) curl_easy_setopt(t->easy, CURLOPT_TIMEOUT_MS, (long)total_ms);
     if (stall_s) {
@@ -105,7 +127,10 @@ uint64_t bloodtv_curl_open(
     }
     curl_easy_setopt(t->easy, CURLOPT_WRITEFUNCTION, on_bytes);
     curl_easy_setopt(t->easy, CURLOPT_WRITEDATA, t);
-    curl_multi_add_handle(t->multi, t->easy);
+    if (curl_multi_add_handle(t->multi, t->easy) != CURLM_OK) {
+        bloodtv_curl_close((uint64_t)(uintptr_t)t);
+        return 0;
+    }
     return (uint64_t)(uintptr_t)t;
 }
 

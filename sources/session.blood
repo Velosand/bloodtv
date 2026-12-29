@@ -22,26 +22,6 @@ pub fn map_os_error(code: u64) -> NetError {
     }
 }
 
-pub fn NetError.describe(e: NetError) -> str {
-    match e {
-        .BadUrl => "Invalid URL"
-        .Offline => "No internet connection"
-        .TimedOut => "Request timed out"
-        .HttpStatus(code) => "HTTP ${code}"
-        .TooLarge => "Response too large"
-        .Cancelled => "Cancelled"
-        .Transport(code) => match code {
-            1003 => "Host not found (NSURLError -1003)"
-            1004 => "Could not connect to server (NSURLError -1004)"
-            1005 => "Connection lost (NSURLError -1005)"
-            1022 => "Blocked by App Transport Security (NSURLError -1022)"
-            1200 => "TLS/SSL connection failed (NSURLError -1200)"
-            1202 => "Untrusted TLS certificate (NSURLError -1202)"
-            _ => "Network error (NSURLError -${code})"
-        }
-    }
-}
-
 pub struct FetchReply {
     pub status: u16
     pub final_url: str

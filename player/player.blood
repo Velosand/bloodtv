@@ -8,22 +8,37 @@ pub struct Player {
 }
 
 /// Opens `url`. macOS ignores `cfg`; Linux passes the headers to mpv and uses `cfg` to find it.
-pub fn Player.open(url: str, user_agent: str, referrer: str, volume: f32, muted: bool, cfg: MpvConfig) -> Result<Player, str> needs { std.sys.Host, Av, mackit.base.Cf } {
+pub fn Player.open(url: str, user_agent: str, referrer: str, volume: f32, muted: bool, cfg: MpvConfig) -> Result<Player, OpenError> needs { std.sys.Host, Av, mackit.base.Cf } {
     if std.os.target() is .MacOs {
         return match move MacPlayer.open(url, volume, muted) {
             .Some(p) => .Ok(Player { mac: [p] })
-            .None => .Err("Could not open stream URL")
+            .None => .Err(.BadUrl)
         }
     }
     match move MpvPlayer.open(url, user_agent, referrer, volume, muted, cfg) {
         .Ok(p) => .Ok(Player { mpv: [p] })
-        .Err(msg) => .Err(msg)
+        .Err(why) => .Err(why)
     }
 }
 
 /// The AVPlayer to bind to an AVPlayerLayer; `.None` on Linux, where mpv draws its own window.
 pub fn Player.raw(p: Player) -> Option<mackit.base.Ref> {
     if p.mac.is_empty() { .None } else { .Some(p.mac[0].raw()) }
+}
+
+/// macOS: points the AVPlayer that is on an AirPlay device at a new URL. Linux: always false.
+pub fn Player.swap(mut p: Player, url: str) -> bool needs { Av, mackit.base.Cf } {
+    if p.mac.is_empty() { false } else { p.mac[0].swap(url) }
+}
+
+/// True while macOS sends the video to an AirPlay device.
+pub fn Player.is_external(p: Player) -> bool needs { Av } {
+    if p.mac.is_empty() { false } else { p.mac[0].is_external() }
+}
+
+/// Linux: true once mpv played the stream to its end. macOS: always false.
+pub fn Player.ended(p: Player) -> bool {
+    if p.mpv.is_empty() { false } else { p.mpv[0].ended() }
 }
 
 pub fn Player.wants_play(p: Player) -> bool {

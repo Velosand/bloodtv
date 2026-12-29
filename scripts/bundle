@@ -4,7 +4,7 @@
 #   --dmg                      Also package build/BloodTV-<version>-macos-arm64.dmg and .zip with SHA256SUMS.txt
 #   --sign ID                  Sign with a Developer ID certificate instead of ad-hoc (`-`)
 #   --notary-profile PROFILE   Notarize & staple via `xcrun notarytool` keychain profile (requires --sign)
-#   --version VER              Override CFBundleShortVersionString (default: 0.6.5)
+#   --version VER              Override CFBundleShortVersionString (default: 0.6.97)
 #
 # Environment (overridden by flags):
 #   BLOODTV_CODESIGN_IDENTITY  "Developer ID Application: ..." identity (default: "-")
@@ -15,7 +15,7 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 out="$root/build"
 app="$out/BloodTV.app"
 bin="$app/Contents/MacOS/bloodtv"
-version="0.6.5"
+version="0.6.97"
 make_dmg=0
 sign="${BLOODTV_CODESIGN_IDENTITY:--}"
 notary_profile="${BLOODTV_NOTARY_PROFILE:-}"
@@ -61,12 +61,14 @@ cat > "$app/Contents/Info.plist" <<PLIST
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
   <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>CFBundleLocalizations</key><array><string>en</string><string>ar</string><string>tr</string></array>
   <key>CFBundleShortVersionString</key><string>$version</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>LSArchitecturePriority</key><array><string>arm64</string></array>
   <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
   <key>NSHighResolutionCapable</key><true/>
+  <key>NSLocalNetworkUsageDescription</key><string>BloodTV uses your local network to relay streams to AirPlay receivers and sync playlists with Android TV.</string>
   <key>NSAppTransportSecurity</key><dict>
     <!-- NSAllowsLocalNetworking would override this setting on modern macOS.
          IPTV providers can redirect HTTPS channels to arbitrary HTTP hosts. -->
@@ -74,6 +76,14 @@ cat > "$app/Contents/Info.plist" <<PLIST
   </dict>
 </dict></plist>
 PLIST
+
+# macOS shows this in its own permission prompt, so it is translated here and not in app/text.blood.
+localize_plist() {
+  mkdir -p "$app/Contents/Resources/$1.lproj"
+  printf '"NSLocalNetworkUsageDescription" = "%s";\n' "$2" > "$app/Contents/Resources/$1.lproj/InfoPlist.strings"
+}
+localize_plist ar "يستخدم BloodTV شبكتك المحلية لإرسال البث إلى أجهزة AirPlay ومزامنة قوائم التشغيل مع Android TV."
+localize_plist tr "BloodTV, yayınları AirPlay alıcılarına aktarmak ve oynatma listelerini Android TV ile eşitlemek için yerel ağınızı kullanır."
 
 if [ "$sign" = "-" ]; then
   codesign --force --deep --sign - "$app"

@@ -5,6 +5,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
     provide {
         std.tasks.PoolTasks,
         ui.WindowHost,
+        bloodtv.relay.Sock,
         bloodtv.sources.Net, bloodtv.sources.Curl,
         bloodtv.player.Av,
         bloodtv.window.AppKit, bloodtv.window.LinuxShell,
@@ -244,7 +245,6 @@ priv fn run_sources_suite() needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks,
     assert bloodtv.sources.map_os_error(1001) == .TimedOut
     assert bloodtv.sources.map_os_error(1009) == .Offline
     assert bloodtv.sources.map_os_error(1022) == .Transport(1022)
-    assert bloodtv.sources.NetError.Transport(1022).describe().contains("App Transport Security")
 }
 
 priv fn http_raw(port: u16, method: str, path: str) -> str needs { std.sys.Net } {
@@ -266,16 +266,14 @@ priv fn send_rel(ch: std.sync.Channel<bloodtv.relay.Relay>, move r: bloodtv.rela
     match ch.send(move r) { .Ok(_) => {}, .Err(.Full { item }) => item.release(), .Err(.Closed { item }) => item.release() }
 }
 
-priv fn run_relay_suite() needs { std.sys.Net, std.sys.Random, std.sys.Clock, std.tasks.Tasks, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
-    let _ = bloodtv.relay.hex_decode("4142")
-    let _ = bloodtv.relay.hex_decode("a")
-    let _ = bloodtv.relay.hex_decode("zz")
+priv fn run_relay_suite() needs { std.sys.Net, std.sys.Random, std.sys.Clock, std.tasks.Tasks, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
+    let _ = bloodtv.relay.ipv4_of_sockaddr([16u8, 2u8, 0u8, 80u8, 10u8, 0u8, 0u8, 1u8], 16)
+    let _ = bloodtv.relay.ipv4_of_sockaddr([16u8, 30u8, 0u8, 80u8, 10u8, 0u8, 0u8, 1u8], 16)
     let _ = bloodtv.relay.resolve_url("https://a/b/c.m3u8?x=1", "d.ts")
     let _ = bloodtv.relay.resolve_url("https://a/b/c.m3u8", "/root.ts")
     let _ = bloodtv.relay.resolve_url("http://a/c.m3u8", "//cdn/x.ts")
     let _ = bloodtv.relay.resolve_url("https://onlyhost", "/p.ts")
     let _ = bloodtv.relay.resolve_url("https://a/c.m3u8", "http://abs/x.ts")
-    let _ = bloodtv.relay.rewrite_hls_playlist("#EXTM3U\n#EXT-X-KEY:URI=\"k.bin\"\n\ns.ts\n", "https://a/b/i.m3u8", "http://127.0.0.1:1/hls?u=")
 
     // Test serve_local_only
     let open1: Option<(bloodtv.relay.Relay, std.os.Fd)> = try bloodtv.relay.Relay.open()
@@ -324,6 +322,9 @@ priv fn run_relay_suite() needs { std.sys.Net, std.sys.Random, std.sys.Clock, st
     let open2: Option<(bloodtv.relay.Relay, std.os.Fd)> = try bloodtv.relay.Relay.open()
     let .Some((relay, r_l)) = move open2 else { return }
     defer { relay.stop(); relay.release(); std.sys.Net.close_quiet(move r_l) }
+    relay.set_remote(true)
+    assert relay.admits(relay.current_gen(), false)
+    relay.set_remote(false)
     let _ = relay.prepare(bloodtv.core.Channel { name: "D1", url: "https://ex/a.m3u8" })
     let _ = relay.prepare(bloodtv.core.Channel { name: "D2", url: "https://ex/a.mp4" })
     let ch2 = std.sync.Channel.new<bloodtv.relay.Relay>(4)
@@ -380,13 +381,11 @@ priv fn run_relay_suite() needs { std.sys.Net, std.sys.Random, std.sys.Clock, st
 
             let (hu, _) = relay.prepare(bloodtv.core.Channel { name: "H", url: "http://127.0.0.1:${up_port}/up.m3u8", user_agent: "UA" })
             let hp = hu[((try hu.find("/s/")).ok() ?? 0)..].clone()
-            let hr = hp[0..((try hp.find("?")).ok() ?? hp.len())].clone()
-            let _ = http_raw(relay.port, "GET", hp)
-            let _ = http_raw(relay.port, "GET", "${hr}?u=${bloodtv.relay.hex_encode("http://127.0.0.1:${up_port}/chunk.ts")}")
-            let _ = http_raw(relay.port, "GET", hr)
-            let _ = http_raw(relay.port, "GET", "${hr}?u=bad")
-            let _ = http_raw(relay.port, "GET", "${hr}?u=${bloodtv.relay.hex_encode("ftp://bad")}")
-            let _ = http_raw(relay.port, "POST", hr)
+            let manifest = http_raw(relay.port, "GET", hp)
+            let token = manifest.split("${hu}?u=").get_cloned(1) ?? ""
+            assert http_raw(relay.port, "GET", "${hp}?u=${token.trim()}").ends_with("DATA")
+            let _ = http_raw(relay.port, "GET", "${hp}?u=bad")
+            let _ = http_raw(relay.port, "POST", hp)
             let _ = http_raw(relay.port, "GET", "/bad/x")
 
             let (tu, _) = relay.prepare(bloodtv.core.Channel { name: "T", url: "http://127.0.0.1:${up_port}/stream.ts" })
@@ -482,6 +481,7 @@ priv fn run_mpv_against_stand_in() needs { std.sys.Host } {
         let _ = p.duration_seconds()
         let _ = p.pid()
         let _ = p.current_path()
+        let _ = p.ended()
         p.quit()
         p.close()
         let _ = p.state()
@@ -494,6 +494,7 @@ priv fn run_mpv_against_stand_in() needs { std.sys.Host } {
 priv fn run_mpv_suite() needs { std.sys.Host, bloodtv.player.Av, mackit.base.Cf } {
     let cfg = bloodtv.player.MpvConfig { headless: true, socket_path: "/tmp/bloodtv-cov-${std.sys.Process.pid()}.sock" }
     let _ = bloodtv.player.mpv_socket_path(bloodtv.player.MpvConfig {})
+    let _ = bloodtv.player.mpv_may_open("av://lavfi:x", false)
     let _ = bloodtv.player.mpv_argv(bloodtv.player.MpvConfig {}, "/tmp/x.sock")
     let _ = bloodtv.player.find_program("/nonexistent/mpv")
     let _ = bloodtv.player.MpvPlayer.open("ftp://x", "", "", 1.0, false, cfg)
@@ -509,6 +510,9 @@ priv fn run_mpv_suite() needs { std.sys.Host, bloodtv.player.Av, mackit.base.Cf 
         }
         let _ = p.raw()
         let _ = p.wants_play()
+        let _ = p.swap("http://127.0.0.1:9/x")
+        let _ = p.is_external()
+        let _ = p.ended()
         p.pause(); p.play(); p.set_volume(0.4); p.set_muted(true); p.set_on_top(true); p.toggle_fullscreen()
         p.seek(1.0)
         let _ = p.tracks()
@@ -521,17 +525,20 @@ priv fn run_mpv_suite() needs { std.sys.Host, bloodtv.player.Av, mackit.base.Cf 
 }
 
 /// Linux file pickers, XDG data folder and per-platform UI copy.
-priv fn run_linux_window_suite() {
-    for k in [bloodtv.window.PickKind.Playlist, .Epg, .ImportBackup, .ExportBackup] {
-        let _ = bloodtv.window.picker_argv(k, true, false)
-        let _ = bloodtv.window.picker_argv(k, false, true)
-        let _ = bloodtv.window.picker_argv(k, false, false)
+priv fn run_linux_window_suite() needs { std.sys.Host } {
+    for k in [bloodtv.window.PickKind.Playlist, .ImportBackup, .ExportBackup] {
+        let _ = bloodtv.window.picker_argv(k, "t", true, false)
+        let _ = bloodtv.window.picker_argv(k, "t", false, true)
+        let _ = bloodtv.window.picker_argv(k, "t", false, false)
     }
     let _ = bloodtv.window.support_dir_for("", "/home/u")
     let _ = bloodtv.window.support_dir_for("/x", "/home/u")
-    let _ = bloodtv.playback_note()
-    let _ = bloodtv.shortcut_hint()
-    let _ = bloodtv.about_platform_lines()
+    let _ = bloodtv.window.linux_languages("tr", "", "", "ar_EG.UTF-8")
+    let _ = bloodtv.window.linux_languages("", "", "", "C")
+    let _ = bloodtv.window.has_file_picker()
+    let private = "/tmp/bloodtv-cov-private-${std.sys.Process.pid()}"
+    bloodtv.window.make_private_dir(private)
+    let _ = try std.sys.Fs.remove_tree(private)
     let _ = bloodtv.shows_update_button()
     let _ = bloodtv.app_icon_png(0)
     let _ = bloodtv.app_icon_png(48)
@@ -543,7 +550,11 @@ priv fn run_player_suite() needs { bloodtv.player.Av, mackit.base.Cf } {
     assert bloodtv.player.Moment { value: 0, scale: 0, flags: 0, epoch: 0 }.seconds() == 0.0
     assert bloodtv.player.MacPlayer.open("", 1.0, false) is .None
     if move bloodtv.player.MacPlayer.open("http://127.0.0.1:9/live.m3u8", 0.8, false) is .Some(p) {
-        let _ = p.raw()
+        let address = p.raw().address()
+        let _ = p.is_external()
+        assert !p.swap("ftp://127.0.0.1/live.m3u8")
+        assert p.swap("http://127.0.0.1:9/next.m3u8")
+        assert p.raw().address() == address
         p.tend()
         let _ = p.state()
         p.pause()
@@ -558,11 +569,12 @@ priv fn run_player_suite() needs { bloodtv.player.Av, mackit.base.Cf } {
         p.select_subtitle(.Some(0))
         p.select_subtitle(.None)
         p.close()
+        assert !p.is_external() && !p.swap("http://127.0.0.1:9/closed.m3u8")
         p.tend(); p.play(); p.pause(); p.set_volume(0.1); p.set_muted(false); let _ = p.state(); p.close()
     }
 }
 
-priv fn run_window_suite() needs { ui.WindowHost, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
+priv fn run_window_suite() needs { std.sys.Env, ui.WindowHost, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
     assert !bloodtv.window.is_fullscreen(0)
     bloodtv.window.toggle_fullscreen(0)
     bloodtv.window.configure_about_window(0)
@@ -570,7 +582,9 @@ priv fn run_window_suite() needs { ui.WindowHost, bloodtv.player.Av, bloodtv.win
 
     let menu = bloodtv.window.AppMenu.install()
     let _ = menu.poll()
+    menu.retitle(bloodtv.menu_titles(.Ar))
     menu.close()
+    let _ = bloodtv.window.preferred_languages()
 
     let mk = bloodtv.window.MediaKeys.open()
     let _ = mk.poll()
@@ -584,7 +598,7 @@ priv fn run_window_suite() needs { ui.WindowHost, bloodtv.player.Av, bloodtv.win
         let r = ui.app.Runner.open<bloodtv.Win, bloodtv.Msg>()
         let dummy = bloodtv.App.with_samples()
         let kind = ui.app.WindowKind.Standard {
-            initial_size: ui.app.Size { w: 400.0, h: 300.0 }
+            initial_size: ui.Size { w: 400.0, h: 300.0 }
             visible: false
         }
         let _ = r.next(
@@ -599,6 +613,13 @@ priv fn run_window_suite() needs { ui.WindowHost, bloodtv.player.Av, bloodtv.win
         let host = r.window_handle(.Main)
         if host != 0 {
             let _ = bloodtv.window.is_fullscreen(host)
+            assert bloodtv.window.picker_frame(700.0, 10.0, 20.0, 30.0, 26.0).at.y == 654.0
+            if bloodtv.window.RoutePicker.open(host, p.raw()) is .Some(picker) {
+                picker.place(10.0, 20.0, 30.0, 26.0)
+                picker.set_visible(false)
+                picker.set_visible(true)
+                picker.close()
+            }
             if bloodtv.window.Plane.open(host, p.raw()) is .Some(plane) {
                 let _ = plane.is_ready()
                 plane.close()
@@ -701,7 +722,7 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
     // Exercise update states, dialog text, and install refusals (the swap itself is covered by `blood test`)
     let upd = bloodtv.core.UpdateInfo { version: "0.6.1", zip_url: "https://gh/a.zip" }
     a.app_version = "0.5.0"
-    for stage in [bloodtv.UpdateStage.Idle, .Checking, .UpToDate, .Available(upd.clone()), .Installing(upd.clone()), .Ready("0.6.1"), .Failed("offline")] {
+    for stage in [bloodtv.UpdateStage.Idle, .Checking, .UpToDate, .Available(upd.clone()), .Installing(upd.clone()), .Ready("0.6.1"), .Failed(.GitHubUnreachable)] {
         a.set_update_stage(stage.clone())
         a.lock_sync()
         let _ = bloodtv.update_text(a)
@@ -717,18 +738,24 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
     let _ = bloodtv.core.is_newer_version("0.6.1", "0.5.0")
     let _ = bloodtv.core.parse_release_json("{\"tag_name\":\"v0.6.1\",\"html_url\":\"https://gh/r\",\"assets\":[{\"name\":\"BloodTV-0.6.1-macos-arm64.zip\",\"digest\":\"sha256:ab\"}]}")
 
-    // Exercise all headless UI views (`guide`, `tvguide`, `player`, `dialog`, `xtream`, `epg`, `float`)
+    // Exercise every headless UI view, taking the languages in turn
     let tmp = std.sys.Env.var("TMPDIR") ?? "/tmp"
-    let _ = bloodtv.render_look("guide", std.path.join(tmp, "cov_guide.png"))
-    let _ = bloodtv.render_look("tvguide", std.path.join(tmp, "cov_tvguide.png"))
-    let _ = bloodtv.render_look("player", std.path.join(tmp, "cov_player.png"))
-    let _ = bloodtv.render_look("dialog", std.path.join(tmp, "cov_dialog.png"))
-    let _ = bloodtv.render_look("xtream", std.path.join(tmp, "cov_xtream.png"))
-    let _ = bloodtv.render_look("epg", std.path.join(tmp, "cov_epg.png"))
-    let _ = bloodtv.render_look("update", std.path.join(tmp, "cov_update.png"))
-    let _ = bloodtv.render_look("about", std.path.join(tmp, "cov_about.png"))
-    let _ = bloodtv.render_look("float", std.path.join(tmp, "cov_float.png"))
-    let _ = bloodtv.about_version_label("0.6.0", "1")
+    let _ = bloodtv.airplay_slot_id()
+    let langs = [bloodtv.Lang.En, .Ar, .Tr]
+    let pages = ["guide", "tvguide", "player", "airplay", "dialog", "xtream", "epg", "float", "update", "about", "language", "sync", "series", "notice", "narrow"]
+    for i in 0..pages.len() {
+        let _ = bloodtv.render_look(pages[i], std.path.join(tmp, "cov_${pages[i]}.png"), langs[i % 3])
+    }
+    for l in langs {
+        assert bloodtv.Lang.pick([l.name(), ""]) == .En
+        let _ = bloodtv.group_text("Movies · Action", l)
+        let _ = bloodtv.paragraph("قناة 5\nTwo", l)
+    }
+    a.hear(.OpenLanguageDialog)
+    a.hear(.SetLanguage("ar"))
+    a.hear(.SetLanguage(""))
+    a.hear(.CloseLanguageDialog)
+    let _ = bloodtv.about_version_label("0.6.0", "1", .En)
     let _ = bloodtv.app_icon_rgba(32)
     a.hear(.OpenAbout)
     a.hear(.OpenExternalUrl(bloodtv.WEBSITE_URL.clone()))
@@ -790,7 +817,7 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
 
 
 priv fn run_core_ffi_suite() {
-    assert bloodtv.core_ffi.version_str() == "0.6.5"
+    assert bloodtv.core_ffi.version_str() == "0.6.97"
     let _ = bloodtv.core_ffi.sample_channels_json()
     let m3u = "#EXTM3U url-tvg=\"https://epg.example/guide.xml\"\n#EXTINF:-1 tvg-id=\"ch1\" group-title=\"News\",Channel 1\nhttp://tv.example/1.ts\n"
     let _ = bloodtv.core_ffi.parse_m3u_json_str(m3u)

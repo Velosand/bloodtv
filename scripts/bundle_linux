@@ -10,7 +10,7 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
-version="0.6.5"
+version="0.6.97"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --version) version="${2:?--version requires a version}"; shift 2 ;;
@@ -109,6 +109,10 @@ printf 'bloodtv (%s) unstable; urgency=medium\n\n  * Release %s.\n\n -- iLyas Ba
   "$version" "$version" "$(date -R)" | gzip -9n > "$deb_root/usr/share/doc/bloodtv/changelog.gz"
 chmod 0644 "$deb_root/usr/share/doc/bloodtv/copyright" "$deb_root/usr/share/doc/bloodtv/changelog.gz"
 
+# The oldest glibc that has every symbol the binaries use, so apt refuses to install on older systems.
+glibc=$(for f in "$work/bloodtv" "$wgpu"; do objdump -T "$f"; done | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -n 1)
+[[ -n "$glibc" ]] || { echo "error: could not read the glibc version bloodtv needs" >&2; exit 1; }
+
 installed_kb=$(du -sk --exclude=DEBIAN "$deb_root" | cut -f1)
 cat > "$deb_root/DEBIAN/control" <<CONTROL
 Package: bloodtv
@@ -117,7 +121,8 @@ Section: video
 Priority: optional
 Architecture: amd64
 Installed-Size: $installed_kb
-Depends: mpv, libcurl4t64 | libcurl4, libwayland-client0, libxkbcommon0, libxcb1, libfreetype6, libharfbuzz0b, libfontconfig1, libc6, mesa-vulkan-drivers | vulkan-icd
+Depends: mpv, libcurl4t64 (>= 7.85) | libcurl4 (>= 7.85), libwayland-client0, libxkbcommon0, libxcb1, libfreetype6, libharfbuzz0b, libfontconfig1, libc6 (>= $glibc), mesa-vulkan-drivers | vulkan-icd
+Recommends: zenity | kdialog, xdg-utils
 Maintainer: iLyas Bakouch <isbkch@gmail.com>
 Homepage: https://bloodtv.isbkch.me
 Description: small, fast native IPTV player

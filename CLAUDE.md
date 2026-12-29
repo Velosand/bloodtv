@@ -6,7 +6,7 @@ BloodTV is an IPTV player: a native macOS app (Apple Silicon, macOS 15+) and a L
 
 ## Commands
 
-Blood is pinned to `0.0.25` in `workspace.blood` and lives in `~/.blood/bin` (add it to `PATH`). `blood guide` covers the language offline.
+Blood is pinned to `0.0.26` in `workspace.blood` and lives in `~/.blood/bin` (add it to `PATH`). `blood guide` covers the language offline.
 
 ```sh
 blood check                      # typecheck & ownership, whole workspace
@@ -23,8 +23,8 @@ blood test --list
 ./scripts/bundle_linux           # Linux tarball + .deb into build/
 
 # Render a UI page to PNG without opening a window
-./build/BloodTV.app/Contents/MacOS/bloodtv look guide out.png
-# pages: guide tvguide player dialog xtream epg float update about
+./build/BloodTV.app/Contents/MacOS/bloodtv look guide out.png [en|ar|tr]
+# pages: guide tvguide player airplay dialog xtream epg float update about language sync series notice narrow
 ```
 
 `build_android` needs the Android SDK 35, NDK 27, CMake 3.22.1 and JDK 21. On Linux, set `BLOOD_CC` to a Clang >= 19 when the system one is older. CI runs `blood check`, `scripts/coverage` and `scripts/bundle` on macOS; `setup_linux_deps`, `blood check`, `scripts/coverage` and `scripts/bundle_linux` on Linux; and `scripts/build_android` on Linux.
@@ -83,6 +83,8 @@ A Linux build fails if any `@target(os: "macos")` symbol is reachable. Every mac
 
 - The macOS app links only Apple system frameworks; CI fails on any other dylib. The Linux binary links only system libraries plus the bundled `libwgpu_native.so` (in `/usr/lib/bloodtv` for the `.deb`).
 - Shared IPTV logic (parsing, EPG, search) belongs in `core/`, exposed through `core_ffi/`, so both platforms get it.
+- Every on-screen string exists in English, Arabic and Turkish: on macOS as a `Text` case in `app/text.blood`, on Android in `values/`, `values-ar/` and `values-tr/` (release lint fails on a missing one). The macOS local-network prompt is translated in `scripts/bundle`. Provider content is never translated.
+- Arabic mirrors the layout. On macOS, wrap any text that can break onto a second line in `paragraph()`, or the toolkit clips it. Check new screens with `look <page> <out.png> ar`; `narrow` is the smallest window with long names.
 - Coverage is measured by a separate harness, `tools/cov/main.blood`, not by the `*_tests.blood` files. New functions need a call there as well as a test.
 - The version is hardcoded in several places. For a bump, run `git grep` for the old version; it appears in `scripts/`, `core_ffi/ffi.blood` and its test, `tools/cov/main.blood`, the Android Gradle and Kotlin files (also raise `versionCode`), and the README and its release badge.
 - After publishing a GitHub release, run `scripts/update_tap <version>` to update the Homebrew cask in `isbkch/homebrew-tap`. It needs the release's macOS `.zip` and `SHA256SUMS.txt`.

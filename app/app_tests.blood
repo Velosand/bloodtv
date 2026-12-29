@@ -59,7 +59,7 @@ test "App.hear handles every filter, search, playback, volume, mute, zap, overla
         visible_index: 0
         play_url: a.channels[0].url.clone()
         route_badge: "HLS Direct"
-        stage: "Live"
+        stage: .Live
     })
     for _ in 0..30u64 { a.hear(.Tick) }
     assert a.watching is .Some(w) && !w.show_overlay
@@ -170,12 +170,12 @@ test "headless render_look renders guide, player, dialog, empty, and notice UI s
         let p4 = dir.join("epg.png")?
         let p5 = dir.join("float.png")?
         let p6 = dir.join("update.png")?
-        assert render_look("guide", p1)
-        assert render_look("player", p2)
-        assert render_look("dialog", p3)
-        assert render_look("epg", p4)
-        assert render_look("float", p5)
-        assert render_look("update", p6)
+        assert render_look("guide", p1, .En)
+        assert render_look("player", p2, .En)
+        assert render_look("dialog", p3, .En)
+        assert render_look("epg", p4, .En)
+        assert render_look("float", p5, .En)
+        assert render_look("update", p6, .En)
         assert std.sys.Fs.exists(p1)?
         assert std.sys.Fs.exists(p2)?
         assert std.sys.Fs.exists(p3)?
@@ -251,14 +251,14 @@ test "run_playlist_fetcher fetches M3U over loopback and handles errors, plus su
 
         let results = inbox.with_mutex { mut q => std.mem.take(mut q) }
         assert results.len() == 2
-        assert results[0].error.is_empty() && results[0].channels.len() == 1 && results[0].channels[0].name == "Loopback TV"
-        assert !results[1].error.is_empty()
+        assert results[0].error is .None && results[0].channels.len() == 1 && results[0].channels[0].name == "Loopback TV"
+        assert results[1].error is .Some(_)
         assert load_playlist_cache(cache_db, loop_key) is .Some(cached) && cached.channels.len() == 1
     }
 }
 
 test "run_gui_with executes full headless window loop with relay, player, EPG, PiP, and persistence" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
         let dir = std.r#test.TempDir.with_prefix("bloodtv-e2e-")?
         defer { let _ = try dir.close() }
         let epg_file = dir.join("epg.xml")?
@@ -408,7 +408,7 @@ test "v0.3.0 state transitions: Xtream dialog, playlist refresh/remove, TV Guide
 }
 
 test "SQLite channel & EPG cache persists playlists, paged queries, group counts, EPG windows, and instant startup" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
         let dir = std.r#test.TempDir.with_prefix("bloodtv-sqlite-cache-")?
         defer { let _ = try dir.close() }
         let db_path = dir.join("cache.db")?
@@ -495,13 +495,13 @@ test "update dialog, background checks, install, and relaunch transitions" {
     assert a.update_stage is .Checking && a.pending == [.CheckUpdate]
     a.hear(.CheckUpdate)
     assert a.pending.len() == 1
-    a.set_update_stage(.Failed("offline"))
+    a.set_update_stage(.Failed(.GitHubUnreachable))
     assert a.update_stage is .Idle && a.notice.is_empty()
 
     a.pending = []
     a.hear(.OpenUpdateDialog)
     assert a.pending == [.CheckUpdate]
-    a.set_update_stage(.Failed("offline"))
+    a.set_update_stage(.Failed(.GitHubUnreachable))
     assert a.update_stage is .Failed(_)
     a.hear(.CheckUpdate)
     let info = bloodtv.core.UpdateInfo { version: "0.6.1", zip_url: "https://gh/a.zip" }
@@ -570,10 +570,10 @@ test "install_update swaps in a verified app and leaves the old one alone on eve
 
         // Wrong checksum, not our signature, a version other than the one offered, not a zip, no bundle
         let bad_sum = bloodtv.core.UpdateInfo { version: "0.6.1", sha256: "00" }
-        assert install_update(app, bad_sum, zip.view_of(), adhoc) is .Failed(m1) && m1.contains("damaged")
-        assert install_update(app, info, zip.view_of(), release_policy()) is .Failed(m2) && m2.contains("signature")
+        assert install_update(app, bad_sum, zip.view_of(), adhoc) == .Failed(.DownloadDamaged)
+        assert install_update(app, info, zip.view_of(), release_policy()) == .Failed(.SignatureFailed)
         let other = bloodtv.core.UpdateInfo { version: "0.7.0" }
-        assert install_update(app, other, zip.view_of(), adhoc) is .Failed(m3) && m3.contains("expected version")
+        assert install_update(app, other, zip.view_of(), adhoc) == .Failed(.WrongVersion)
         assert install_update(app, bloodtv.core.UpdateInfo { version: "0.6.1" }, std.bytes.of_str("nope").view_of(), adhoc) is .Failed(_)
         assert install_update(RunningApp {}, info, zip.view_of(), adhoc) is .Failed(_)
         assert bundle_version(path) == "0.5.0"
@@ -608,7 +608,7 @@ test "check_for_update reports available, current, and rate-limited replies over
             }
             assert check_for_update(url, "0.5.0", { => true }) is .Available(info) && info.version == "0.6.1"
             assert check_for_update(url, "0.6.1", { => true }) is .UpToDate
-            assert check_for_update(url, "0.5.0", { => true }) is .Failed(why) && why.contains("limiting")
+            assert check_for_update(url, "0.5.0", { => true }) == .Failed(.GitHubLimited)
             std.tasks.Task.join_ok(move srv)
         }
     }
@@ -668,9 +668,9 @@ test "about dialog state, version formatting, app icon renderer, and headless re
     a.hear(.CloseAbout)
     assert !a.about_open && a.about_icon is .None
 
-    assert about_version_label("0.6.0", "1") == "Version 0.6.0 (1)"
-    assert about_version_label("0.6.0", "") == "Version 0.6.0"
-    assert about_version_label("", "") == "Version 0.6.5 (beta)"
+    assert about_version_label("0.6.0", "1", .En) == "Version 0.6.0 (1)"
+    assert about_version_label("0.6.0", "", .En) == "Version 0.6.0"
+    assert about_version_label("", "", .En) == "Version 0.6.97 (beta)"
 
     assert app_icon_rgba(0).is_empty()
     let icon = app_icon_rgba(64)
@@ -684,7 +684,7 @@ test "about dialog state, version formatting, app icon renderer, and headless re
         let dir = std.r#test.TempDir.with_prefix("bloodtv-about-look-")?
         defer { let _ = try dir.close() }
         let out_png = dir.join("about.png")?
-        assert render_look("about", out_png)
+        assert render_look("about", out_png, .En)
         assert std.sys.Fs.exists(out_png)?
     }
 }
@@ -696,5 +696,20 @@ test "app_icon_png encodes the app icon as PNG for Linux desktop entries" {
     if png is .Some(bytes) {
         assert bytes.len() > 8
         assert bytes[0] == 0x89u8 && bytes[1] == 0x50u8 && bytes[2] == 0x4Eu8 && bytes[3] == 0x47u8
+    }
+}
+
+test "the AirPlay button's slot moves to the other side of the top bar in Arabic" {
+    if !(std.os.target() is .MacOs) { return }
+    let a = App.with_samples()
+    a.watching = .Some(Watching { channel: a.channels[0].clone(), visible_index: 0, play_url: "", route_badge: "HLS Direct" })
+    let shell = ui.FakeShell {}
+    for (code, on_right) in [("en", true), ("ar", false), ("tr", true)] {
+        a.hear(.SetLanguage(code.clone()))
+        let scene = ui.Scene.new<Msg>(1280.0, 800.0)
+        let _ = scene.step_outline_with(a, mut shell, ui.OutlineText {}, draw)
+        let .Some(at) = scene.rect_of(airplay_slot_id()) else { assert false; return }
+        assert at.w == 30.0 && at.x > 0.0 && at.x + at.w < 1280.0
+        assert (at.x > 640.0) == on_right
     }
 }

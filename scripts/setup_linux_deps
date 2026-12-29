@@ -6,7 +6,8 @@
 #   - mpv (playback), a Vulkan driver, dpkg-dev and lintian (packaging)
 #
 # Usage: ./scripts/setup_linux_deps
-# Env:   CLANG_VERSION (default 20) is installed from apt.llvm.org when the system clang is older than 19.
+# Env:   CLANG_VERSION (default 20) is installed when the system clang is older than 19, from the
+#        distribution when it has that version (Ubuntu 24.04 does), else from apt.llvm.org.
 set -euo pipefail
 
 CLANG_VERSION="${CLANG_VERSION:-20}"
@@ -40,11 +41,14 @@ for cand in clang "clang-$CLANG_VERSION"; do
   fi
 done
 if [[ -z "$cc" ]]; then
-  tmp="$(mktemp -d)"
-  trap 'rm -rf "$tmp"' EXIT
-  curl -fsSL https://apt.llvm.org/llvm.sh -o "$tmp/llvm.sh"
-  sudo bash "$tmp/llvm.sh" "$CLANG_VERSION"
-  sudo apt-get install -y --no-install-recommends "lld-$CLANG_VERSION"
+  if ! apt-cache show "clang-$CLANG_VERSION" >/dev/null 2>&1; then
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    curl -fsSL https://apt.llvm.org/llvm.sh -o "$tmp/llvm.sh"
+    sudo bash "$tmp/llvm.sh" "$CLANG_VERSION"
+  fi
+  # llvm: llvm-profdata, for scripts/coverage.
+  sudo apt-get install -y --no-install-recommends "clang-$CLANG_VERSION" "lld-$CLANG_VERSION" "llvm-$CLANG_VERSION"
   cc="clang-$CLANG_VERSION"
 fi
 

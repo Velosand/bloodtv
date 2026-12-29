@@ -1,6 +1,7 @@
 /// Video playback: AVFoundation on macOS, one long-lived mpv over JSON IPC on Linux.
 Package {
     name: "bloodtv.player"
+    version: "0.6.97"
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Scheduler]
     test_caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
     deps: [
@@ -11,7 +12,7 @@ Package {
             "AVPlayer", "AVPlayerItem", "NSProcessInfo", "playerItemWithURL:", "playerWithPlayerItem:"
             "replaceCurrentItemWithPlayerItem:", "play", "playImmediatelyAtRate:", "pause"
             "setVolume:", "setMuted:", "isMuted", "timeControlStatus", "status", "error"
-            "currentTime", "duration", "seekToTime:", "setPreferredForwardBufferDuration:", "setAllowsExternalPlayback:"
+            "currentTime", "duration", "seekToTime:", "setPreferredForwardBufferDuration:", "setAllowsExternalPlayback:", "isExternalPlaybackActive"
             "setPreventsDisplaySleepDuringVideoPlayback:", "beginActivityWithOptions:reason:", "endActivity:"
             "processInfo", "CFRunLoopRunInMode"
             "asset", "mediaSelectionGroupForMediaCharacteristic:", "options", "count", "objectAtIndex:"

@@ -1,4 +1,115 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">BloodTV</string>
+    <!-- English. Every string also needs its Arabic (values-ar) and Turkish (values-tr) version, or the build fails.
+         Numbers go in as text (%s): %d would print Arabic-Indic digits in Arabic. -->
+    <string name="app_name" translatable="false">BloodTV</string>
+    <!-- Side menu and channel list -->
+    <string name="add_source">+ Source</string>
+    <string name="epg">EPG</string>
+    <string name="sync_from_mac">Sync from Mac / Backup</string>
+    <string name="all_channels">All Channels</string>
+    <string name="favorites">Favorites</string>
+    <string name="movies">Movies (VOD)</string>
+    <string name="series">Series</string>
+    <string name="movies_in">Movies · %1$s</string>
+    <string name="series_in">Series · %1$s</string>
+    <string name="tv_guide">TV Guide</string>
+    <string name="language">Language</string>
+    <string name="system_language">System (%1$s)</string>
+    <string name="playlists">PLAYLISTS</string>
+    <string name="groups">GROUPS</string>
+    <string name="group">Group</string>
+    <string name="remove_playlist">Remove playlist</string>
+    <string name="channels_shown">%1$s channels · Powered by Blood Native Core</string>
+    <string name="hours_back">-2h</string>
+    <string name="hours_ahead">+2h</string>
+    <string name="now">Now</string>
+    <string name="search_channels">Fuzzy search channels...</string>
+    <string name="no_match">No channels match this filter.</string>
+    <string name="resume_at">RESUME %1$s</string>
+    <string name="now_playing">Now: %1$s</string>
+    <string name="now_and_next">Now: %1$s \u0020· \u0020Next: %2$s</string>
+    <string name="favorite">Favorite</string>
+    <string name="back">&lt;- Back</string>
+    <string name="season">S%1$s</string>
+    <string name="episode">E%1$s · %2$s</string>
+    <string name="test_streams">Test Streams</string>
+    <string name="no_series">No series available.</string>
+    <string name="no_schedule">No EPG schedule · Press Select to watch</string>
+
+    <!-- Player -->
+    <string name="back_to_guide">← Guide</string>
+    <string name="live_now">LIVE · %1$s</string>
+    <string name="favorited">★ Favorited</string>
+    <string name="add_favorite">☆ Favorite</string>
+    <string name="stream_error">Stream Error</string>
+    <string name="retry_stream">Retry Stream</string>
+    <string name="play">Play</string>
+    <string name="pause">Pause</string>
+    <string name="previous_channel">Prev Ch</string>
+    <string name="next_channel">Next Ch</string>
+    <string name="retry">Retry</string>
+    <string name="audio">Audio</string>
+    <string name="audio_is">Audio: %1$s</string>
+    <string name="audio_track">Audio %1$s</string>
+    <string name="subtitles_are">CC: %1$s</string>
+    <string name="subtitle_track">CC %1$s</string>
+    <string name="off">Off</string>
+
+    <!-- Dialogs -->
+    <string name="add_source_title">Add IPTV Source</string>
+    <string name="playlist_name">Playlist Name (optional)</string>
+    <string name="m3u_url">M3U / M3U8 URL</string>
+    <string name="epg_url">XMLTV EPG URL (optional)</string>
+    <string name="server_url">Server URL (http://host:port)</string>
+    <string name="username">Username</string>
+    <string name="password">Password</string>
+    <string name="add_and_load">Add &amp; Load</string>
+    <string name="cancel">Cancel</string>
+    <string name="sync_title">Sync from Mac &amp; JSON Backup</string>
+    <string name="lan_sync">LAN Sync (Mac)</string>
+    <string name="json_backup">JSON Backup</string>
+    <string name="sync_help">Open \'Sync to TV / Backup\' in BloodTV on your Mac (same Wi-Fi) and enter the short LAN address below:</string>
+    <string name="pull_from_mac">Pull from Mac</string>
+    <string name="backup_help">Paste a BloodTV JSON backup to import, or export your current library to local storage:</string>
+    <string name="saved_to">Saved: %1$s</string>
+    <string name="export_json">Export JSON</string>
+    <string name="import_json">Import JSON</string>
+    <string name="epg_title">XMLTV EPG Feed</string>
+    <string name="epg_feed_url">XMLTV URL (.xml or .xml.gz)</string>
+    <string name="load_epg">Load EPG</string>
+
+    <!-- Status line -->
+    <string name="ready">Ready</string>
+    <string name="sample_streams">Blood Core v%1$s · %2$s sample streams</string>
+    <string name="switched_to_samples">Switched to sample streams</string>
+    <string name="loading">Loading %1$s...</string>
+    <string name="episode_count">%1$s · %2$s episodes</string>
+    <string name="series_failed">Series error: %1$s</string>
+    <string name="enter_sync_address">Enter the full address shown on your Mac, like %1$s</string>
+    <string name="syncing">Syncing from Mac (%1$s)...</string>
+    <string name="sync_failed">LAN Sync failed: %1$s</string>
+    <string name="sync_update_mac">update BloodTV on your Mac</string>
+    <string name="sync_wrong_code">wrong pairing code</string>
+    <string name="sync_unverified">couldn\'t verify the Mac\'s reply</string>
+    <string name="sync_counts">Synced from Mac · %1$s playlists, %2$s favorites</string>
+    <string name="importing">Importing JSON backup...</string>
+    <string name="import_counts">Imported backup · %1$s playlists, %2$s favorites</string>
+    <string name="bad_backup">Invalid BloodTV JSON backup</string>
+    <string name="exported_to">Exported backup: %1$s</string>
+    <string name="default_m3u_name">M3U Playlist</string>
+    <string name="default_xtream_name">Xtream Provider</string>
+    <string name="source_loaded">%1$s · %2$s channels</string>
+    <string name="source_loaded_series">%1$s · %2$s channels · %3$s series</string>
+    <string name="source_failed">Failed to load %1$s: %2$s</string>
+    <string name="fetching_epg">Fetching EPG...</string>
+    <string name="epg_loaded">EPG loaded · %1$s programs</string>
+    <string name="epg_failed">EPG error: %1$s</string>
+    <string name="error_host">host not found</string>
+    <string name="error_connect">could not connect to server</string>
+    <string name="error_timeout">request timed out</string>
+    <string name="error_tls">secure connection failed</string>
+    <string name="error_network">network error</string>
+    <string name="error_address">not a valid web address (http:// or https://)</string>
+    <string name="error_reply">unexpected reply from the server</string>
 </resources>
