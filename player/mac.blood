@@ -56,6 +56,7 @@ pub shareable extern service Av {
     @objc("replaceCurrentItemWithPlayerItem:") fn replace(p: mackit.base.Ref, item: Option<mackit.base.Ref>)
     @objc("setPreferredForwardBufferDuration:") fn set_buffer(item: mackit.base.Ref, seconds: f64)
     @objc("setAllowsExternalPlayback:") fn set_external(p: mackit.base.Ref, on: u8)
+    @objc("isExternalPlaybackActive") fn external_active(p: mackit.base.Ref) -> u8
     @objc("setPreventsDisplaySleepDuringVideoPlayback:") fn set_keep_awake(p: mackit.base.Ref, on: u8)
     @objc("play") fn play(p: mackit.base.Ref)
     @objc("playImmediatelyAtRate:") fn play_now(p: mackit.base.Ref, rate: f32)
@@ -116,6 +117,30 @@ pub fn MacPlayer.open(url: str, volume: f32, muted: bool) -> Option<MacPlayer> n
 
 /// The underlying AVPlayer reference (to bind to an AVPlayerLayer).
 pub fn MacPlayer.raw(p: MacPlayer) -> mackit.base.Ref { p.player }
+
+/// Points the existing AVPlayer at a new URL, keeping its AirPlay route.
+pub fn MacPlayer.swap(mut p: MacPlayer, url: str) -> bool needs { Av, mackit.base.Cf } {
+    if p.closed { return false }
+    if !url.starts_with("http://") && !url.starts_with("https://") && !url.starts_with("file://") { return false }
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let .Some(ns_url) = mackit.base.url(mackit.base.pooled(url)) else { return false }
+    let item = mackit.base.Cf.retain(Av.item_with_url(Av.c_item(), ns_url))
+    Av.set_buffer(item, 6.0)
+    Av.replace(p.player, .Some(item))
+    mackit.base.Cf.release(p.item)
+    p.item = item
+    p.started = false
+    p.wants_play = true
+    Av.play(p.player)
+    true
+}
+
+/// True while AVPlayer sends video to an AirPlay device instead of the local layer.
+pub fn MacPlayer.is_external(p: MacPlayer) -> bool needs { Av } {
+    if p.closed { return false }
+    Av.external_active(p.player) != 0
+}
 
 /// Drives playback startup once AVPlayerItem reaches ReadyToPlay.
 pub fn MacPlayer.tend(mut p: MacPlayer) needs { Av } {

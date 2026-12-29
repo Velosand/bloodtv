@@ -128,16 +128,53 @@ test "relay prepare chooses direct vs HLS proxy vs TS segmenter cleanly" {
 
         let hls_ua = bloodtv.core.Channel { name: "UA HLS", url: "https://cdn.example/live.m3u8", user_agent: "VLC/3.0" }
         let (u2, b2) = relay.prepare(hls_ua)
-        assert u2.starts_with("http://127.0.0.1:") && u2.contains("/hls?u=") && b2 == "HLS Relay"
+        let lan = detect_lan_ipv4()
+        assert u2.starts_with("http://${lan}:${relay.port}/") && u2.contains("/hls?u=") && b2 == "HLS Relay"
 
         let ts = bloodtv.core.Channel { name: "Raw TS", url: "http://iptv.example/live/101.ts" }
         let (u3, b3) = relay.prepare(ts)
-        assert u3.starts_with("http://127.0.0.1:") && u3.ends_with("/live.m3u8") && b3 == "TS -> HLS Relay"
+        assert u3.starts_with("http://${lan}:${relay.port}/") && u3.ends_with("/live.m3u8") && b3 == "TS -> HLS Relay"
+    }
+}
+
+test "relay serves other LAN devices only while remote playback is on" {
+    let tv = std.sys.Ipv4Addr.from_octets([192u8, 168u8, 1u8, 50u8])
+    let mac = std.sys.Ipv4Addr.from_octets([192u8, 168u8, 1u8, 9u8])
+    let own = [mac]
+    assert peer_allowed(std.sys.Ipv4Addr.LOCALHOST, own, false)
+    assert peer_allowed(mac, own, false)
+    assert !peer_allowed(tv, own, false)
+    assert peer_allowed(tv, own, true)
+}
+
+test "relay decodes the peer address from a Darwin sockaddr_in" {
+    let sin: [u8] = [16u8, 2u8, 0x1Fu8, 0x90u8, 192u8, 168u8, 1u8, 50u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    assert ipv4_of_sockaddr(sin, 16) is .Some(ip) && ip.text() == "192.168.1.50"
+    let v6_family: [u8] = [28u8, 30u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    assert ipv4_of_sockaddr(v6_family, 28) is .None
+    assert ipv4_of_sockaddr(sin, 4) is .None
+}
+
+test "relay remote access toggles and is shared across handles" {
+    provide { std.sys.Net.Live, std.sys.Random.Live } {
+        let (relay, listener) = Relay.open()?
+        let other = relay.share()
+        defer {
+            other.release()
+            relay.stop()
+            relay.release()
+            std.sys.Net.close_quiet(move listener)
+        }
+        assert !other.remote_allowed()
+        relay.set_remote(true)
+        assert other.remote_allowed()
+        relay.set_remote(false)
+        assert !other.remote_allowed()
     }
 }
 
 test "relay serves live.m3u8, seg-1.ts, HEAD, 404, 405 over loopback HTTP" {
-    provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
+    provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Sock } {
         let (relay, listener) = Relay.open()?
         defer {
             relay.stop()
@@ -200,7 +237,7 @@ test "relay serves live.m3u8, seg-1.ts, HEAD, 404, 405 over loopback HTTP" {
 }
 
 test "relay full serve + run_pump + HLS proxy end-to-end over loopback" {
-    provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+    provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Sock, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
         let up_listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move up_listener)
         let up_port = std.sys.Net.local_port(up_listener)?
@@ -431,7 +468,7 @@ test "SyncServer stops after ten wrong codes, and at once when a client sends th
 }
 
 test "switching channels isolates stale generations from the new stream's bytes, segments, and playlist" {
-    provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
+    provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Sock } {
         let (relay, listener) = Relay.open()?
         defer {
             relay.stop()
@@ -566,7 +603,7 @@ priv fn wait_logged(log: Shared<Mutex<Vec<str>>>, line: str) -> bool needs { std
 }
 
 test "switching or stopping a channel hangs up its upstream connection and never reconnects it" {
-    provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+    provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Sock, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
         let up_listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move up_listener)
         let up = "http://127.0.0.1:${std.sys.Net.local_port(up_listener)?}"

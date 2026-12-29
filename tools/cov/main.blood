@@ -5,6 +5,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
     provide {
         std.tasks.PoolTasks,
         ui.WindowHost,
+        bloodtv.relay.Sock,
         bloodtv.sources.Net,
         bloodtv.player.Av,
         bloodtv.window.AppKit,
@@ -262,7 +263,14 @@ priv fn send_rel(ch: std.sync.Channel<bloodtv.relay.Relay>, move r: bloodtv.rela
     match ch.send(move r) { .Ok(_) => {}, .Err(.Full { item }) => item.release(), .Err(.Closed { item }) => item.release() }
 }
 
-priv fn run_relay_suite() needs { std.sys.Net, std.sys.Random, std.sys.Clock, std.tasks.Tasks, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+priv fn run_relay_suite() needs { std.sys.Net, std.sys.Random, std.sys.Clock, std.tasks.Tasks, bloodtv.relay.Sock, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+    let lan = std.sys.Ipv4Addr.from_octets([192u8, 168u8, 1u8, 9u8])
+    let _ = bloodtv.relay.peer_allowed(lan, [lan], false)
+    let _ = bloodtv.relay.peer_allowed(lan, [], false)
+    let _ = bloodtv.relay.peer_allowed(lan, [], true)
+    let _ = bloodtv.relay.ipv4_of_sockaddr([16u8, 2u8, 0u8, 80u8, 10u8, 0u8, 0u8, 1u8], 16)
+    let _ = bloodtv.relay.ipv4_of_sockaddr([16u8, 30u8, 0u8, 80u8, 10u8, 0u8, 0u8, 1u8], 16)
+    let _ = bloodtv.window.picker_frame(700.0, 10.0, 20.0, 30.0, 26.0)
     let _ = bloodtv.relay.hex_decode("4142")
     let _ = bloodtv.relay.hex_decode("a")
     let _ = bloodtv.relay.hex_decode("zz")
