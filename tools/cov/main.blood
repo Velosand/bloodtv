@@ -20,6 +20,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         run_sources_suite()
         run_relay_suite()
         run_player_suite()
+        run_mpv_ipc_suite()
         run_window_suite()
         run_app_suite()
     }
@@ -430,6 +431,28 @@ priv fn run_relay_suite() needs { std.sys.Net, std.sys.Random, std.sys.Clock, st
             }
         }
     }
+}
+
+/// Pure mpv JSON IPC helpers (Linux player); runs on every platform.
+priv fn run_mpv_ipc_suite() {
+    let _ = bloodtv.player.mpv_quote("UA, 1")
+    let _ = bloodtv.player.mpv_file_options("UA", "https://r/", 0.5, true)
+    let _ = bloodtv.player.mpv_loadfile_args("http://h/x.ts", "volume=100", true)
+    let _ = bloodtv.player.mpv_command_json(1, ["loadfile", "x"])
+    let _ = bloodtv.player.mpv_set_json(2, "pause", "true")
+    let _ = bloodtv.player.mpv_observe_json(3, 1, "pause")
+    let _ = bloodtv.player.parse_mpv_line("{\"request_id\":3,\"error\":\"success\"}")
+    let _ = bloodtv.player.parse_mpv_line("{\"event\":\"property-change\",\"name\":\"pause\",\"data\":true}")
+    let _ = bloodtv.player.parse_mpv_line("{\"event\":\"end-file\",\"reason\":\"error\"}")
+    let _ = bloodtv.player.parse_mpv_line("{\"event\":\"idle\"}")
+    let _ = bloodtv.player.parse_mpv_line("junk")
+    let tl = "[{\"id\":1,\"type\":\"audio\",\"lang\":\"eng\"},{\"id\":2,\"type\":\"sub\",\"title\":\"CC\"},{\"id\":3,\"type\":\"audio\"}]"
+    let _ = bloodtv.player.decode_track_list(tl)
+    let _ = bloodtv.player.decode_track_list("x")
+    let _ = bloodtv.player.mpv_track_id(tl, "sub", 0)
+    let _ = bloodtv.player.mpv_track_id("x", "sub", 0)
+    let _ = bloodtv.player.mpv_api_038(bloodtv.player.parse_mpv_version("mpv 0.37.0"))
+    let _ = bloodtv.player.parse_mpv_version("")
 }
 
 priv fn run_player_suite() needs { bloodtv.player.Av, mackit.base.Cf } {
