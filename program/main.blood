@@ -3,7 +3,7 @@
 /// Usage:
 ///   bloodtv                       Open the macOS IPTV app
 ///   bloodtv <file.m3u | url>      Open and immediately load a playlist
-///   bloodtv look <page> <out.png> [en|ar|tr] Render a headless screenshot (`guide`, `player`, `dialog`)
+///   bloodtv look <page> <out.png> [en|ar|tr]  Render a headless screenshot (`guide`, `player`, `dialog`)
 namespace bloodtv
 
 pub fn main() -> u8 needs { std.sys.Host } {
