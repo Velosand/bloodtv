@@ -18,22 +18,29 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -118,6 +125,7 @@ private fun codeStyle(): TextStyle =
 @Composable
 private fun BloodTvApp(onLanguageChanged: () -> Unit, vm: BloodTvViewModel = viewModel()) {
     val state by vm.state.collectAsState()
+    val screens = rememberSaveableStateHolder()
 
     Box(
         modifier = Modifier
@@ -141,7 +149,10 @@ private fun BloodTvApp(onLanguageChanged: () -> Unit, vm: BloodTvViewModel = vie
                 onZapNext = { vm.zapChannel(1) },
             )
         } else {
-            BrowseScreen(state = state, vm = vm)
+            // The player replaces this screen, which would otherwise come back scrolled to the top
+            screens.SaveableStateProvider("browse") {
+                BrowseScreen(state = state, vm = vm)
+            }
         }
 
         if (state.showAddDialog) {
@@ -175,6 +186,23 @@ private fun BloodTvApp(onLanguageChanged: () -> Unit, vm: BloodTvViewModel = vie
             LanguageDialog(onDismiss = { vm.openLanguageDialog(false) }, onChanged = onLanguageChanged)
         }
     }
+}
+
+/**
+ * Gives focus back to the row that opened the player or a series once its list is shown again, so a
+ * remote carries on from there; touch has no focus to keep. [opened] holds that row's key; the row clears it when it takes focus.
+ */
+@Composable
+private fun Modifier.returnFocus(key: String, opened: MutableState<String?>): Modifier {
+    val requester = remember { FocusRequester() }
+    val input = LocalInputModeManager.current
+    LaunchedEffect(Unit) {
+        if (opened.value == key) {
+            opened.value = null
+            if (input.inputMode != InputMode.Touch) requester.requestFocus()
+        }
+    }
+    return focusRequester(requester)
 }
 
 @Composable
@@ -449,12 +477,14 @@ private fun ChannelList(
         return
     }
 
+    val opened = rememberSaveable { mutableStateOf<String?>(null) }
     LazyColumn(
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize()
     ) {
         items(state.visibleIndices, key = { idx -> "${idx}_${state.channels[idx].url}" }) { idx ->
             val ch = state.channels[idx]
+            val key = "${idx}_${ch.url}"
             val epgEntry = state.epg.entries[ch.epgKey()]
             val isFav = ch.url in state.favorites
             ChannelRow(
@@ -462,7 +492,11 @@ private fun ChannelList(
                 nowNext = epgEntry?.nowNext,
                 isFavorite = isFav,
                 resumeMs = if (ch.isVod) state.resumePositionsMs[ch.url] ?: 0L else 0L,
-                onClick = { onPlay(ch) },
+                modifier = Modifier.returnFocus(key, opened),
+                onClick = {
+                    opened.value = key
+                    onPlay(ch)
+                },
                 onToggleFav = { onToggleFav(ch) },
             )
         }
@@ -475,6 +509,7 @@ private fun ChannelRow(
     nowNext: NowNext?,
     isFavorite: Boolean,
     resumeMs: Long = 0L,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit,
     onToggleFav: () -> Unit,
 ) {
@@ -484,7 +519,7 @@ private fun ChannelRow(
 
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(bg)
@@ -592,7 +627,12 @@ private fun ChannelRow(
 @Composable
 private fun SeriesBrowser(state: BloodTvUiState, vm: BloodTvViewModel) {
     val active = state.activeSeries
+    // Held here because opening a series takes the list off the screen
+    val seriesListState = rememberLazyListState()
+    val openedSeries = rememberSaveable { mutableStateOf<String?>(null) }
     if (active != null) {
+        BackHandler { vm.closeSeries() }
+        val openedEpisode = rememberSaveable { mutableStateOf<String?>(null) }
         Column(modifier = Modifier.fillMaxSize()) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -623,18 +663,23 @@ private fun SeriesBrowser(state: BloodTvUiState, vm: BloodTvViewModel) {
                 modifier = Modifier.fillMaxSize()
             ) {
                 items(eps, key = { "${it.season}_${it.id}" }) { ep ->
+                    val key = "${ep.season}_${ep.id}"
                     val resumeMs = state.resumePositionsMs[ep.url] ?: 0L
                     var focused by remember { mutableStateOf(false) }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier
+                            .returnFocus(key, openedEpisode)
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
                             .background(if (focused) BgCardFocused else BgCard)
                             .border(if (focused) 2.dp else 1.dp, if (focused) Crimson else BorderSubtle, RoundedCornerShape(12.dp))
                             .onFocusChanged { focused = it.isFocused }
                             .focusable()
-                            .clickable { vm.playEpisode(ep, active.name) }
+                            .clickable {
+                                openedEpisode.value = key
+                                vm.playEpisode(ep, active.name)
+                            }
                             .padding(horizontal = 16.dp, vertical = 12.dp)
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -686,6 +731,7 @@ private fun SeriesBrowser(state: BloodTvUiState, vm: BloodTvViewModel) {
         return
     }
     LazyColumn(
+        state = seriesListState,
         verticalArrangement = Arrangement.spacedBy(10.dp),
         modifier = Modifier.fillMaxSize()
     ) {
@@ -694,13 +740,17 @@ private fun SeriesBrowser(state: BloodTvUiState, vm: BloodTvViewModel) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
                 modifier = Modifier
+                    .returnFocus(s.seriesId, openedSeries)
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(if (focused) BgCardFocused else BgCard)
                     .border(if (focused) 2.dp else 1.dp, if (focused) Crimson else BorderSubtle, RoundedCornerShape(12.dp))
                     .onFocusChanged { focused = it.isFocused }
                     .focusable()
-                    .clickable { vm.openSeries(s) }
+                    .clickable {
+                        openedSeries.value = s.seriesId
+                        vm.openSeries(s)
+                    }
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
                 Column(modifier = Modifier.weight(1f)) {
@@ -761,8 +811,10 @@ private fun TvGuideTimeline(state: BloodTvUiState, onPlay: (Channel) -> Unit) {
             }
         }
 
+        val opened = rememberSaveable { mutableStateOf<String?>(null) }
         LazyColumn(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             items(state.channels.take(120), key = { it.url + it.name }) { ch ->
+                val key = ch.url + ch.name
                 val progs = state.epg.entries[ch.epgKey()]?.window?.filter {
                     it.stop > baseStart && it.start < baseEnd
                 }.orEmpty()
@@ -771,6 +823,7 @@ private fun TvGuideTimeline(state: BloodTvUiState, onPlay: (Channel) -> Unit) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier
+                        .returnFocus(key, opened)
                         .fillMaxWidth()
                         .height(58.dp)
                         .clip(RoundedCornerShape(10.dp))
@@ -778,7 +831,10 @@ private fun TvGuideTimeline(state: BloodTvUiState, onPlay: (Channel) -> Unit) {
                         .border(if (focused) 2.dp else 1.dp, if (focused) Crimson else BorderSubtle, RoundedCornerShape(10.dp))
                         .onFocusChanged { focused = it.isFocused }
                         .focusable()
-                        .clickable { onPlay(ch) }
+                        .clickable {
+                            opened.value = key
+                            onPlay(ch)
+                        }
                         .padding(horizontal = 12.dp)
                 ) {
                     Text(
