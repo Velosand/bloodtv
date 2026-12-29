@@ -3,6 +3,13 @@ Package {
     name: "bloodtv.program"
     version: "0.7.0"
     entry: "bloodtv.main"
+    windows: Windows {
+        icon: "assets/BloodTV.ico"
+        product: "BloodTV"
+        description: "BloodTV"
+        company: "iLyas Bakouch"
+        copyright: "Copyright (c) 2026 iLyas Bakouch"
+    }
     deps: [
         Dep { name: "bloodtv", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio], allow_ffi: true }
         Dep { name: "bloodtv.core" }
@@ -17,5 +24,8 @@ Package {
         // Linux .deb: libwgpu_native.so is installed privately in /usr/lib/bloodtv. The tarball
         // launcher sets LD_LIBRARY_PATH instead (Blood refuses an $ORIGIN rpath).
         linux: Link { ld_flags: ["-Wl,-rpath,/usr/lib/bloodtv"] }
+        // An app, not a console program: no terminal window opens beside it. The Visual C++ runtime is
+        // built in, because Windows doesn't include it; the C library itself comes with Windows 10 and 11.
+        windows: Link { libs: ["libvcruntime"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
 }

@@ -1,0 +1,64 @@
+namespace bloodtv
+
+test "display_order leaves left-to-right text alone" {
+    assert display_order("News HD (1080p) · Şimdi · 新闻") == "News HD (1080p) · Şimdi · 新闻"
+    assert display_order("") == ""
+}
+
+test "display_order joins Arabic letters and lays them out from right to left" {
+    // Alone, start, middle and end forms: seen, lam, meem.
+    assert display_order("س") == "\u{FEB1}"
+    assert display_order("سلم") == "\u{FEE2}\u{FEE0}\u{FEB3}"
+    // Alef and dal join only the letter before them.
+    assert display_order("دار") == "\u{FEAD}\u{FE8D}\u{FEA9}"
+    // Lam-alef is one glyph, with a form of its own after a letter that reaches it.
+    assert display_order("لا") == "\u{FEFB}"
+    assert display_order("سلام") == "\u{FEE1}\u{FEFC}\u{FEB3}"
+    // Alef then lam stay two letters; side by side they look like lam-alef to a font.
+    assert display_order("بال") == "\u{FEDD}\u{200C}\u{FE8E}\u{FE91}"
+    assert display_order("ال") == "\u{FEDD}\u{FE8D}"
+    // A vowel mark stays on its letter and doesn't break the word.
+    assert display_order("سَلم") == "\u{FEE2}\u{FEE0}\u{FEB3}\u{064E}"
+    // Letters Persian adds.
+    assert display_order("پی") == "\u{FBFD}\u{FB58}"
+}
+
+test "display_order keeps numbers and Latin names readable inside Arabic" {
+    let news = "\u{FEAD}\u{FE8E}\u{FE92}\u{FEA7}\u{FE8D}"
+    assert display_order("اخبار") == news
+    assert display_order("اخبار 24") == "24 ${news}"
+    assert display_order("اخبار HD 24") == "HD 24 ${news}"
+    // Brackets turn with the text; the mark in front makes the line read from the right.
+    assert display_order("\u{200F}(اخبار)") == "(${news})"
+    assert display_order("News: اخبار") == "News: ${news}"
+    // An isolated name keeps its own order and its marks have no glyph.
+    assert display_order("اخبار: \u{2068}Match (HD)\u{2069}") == "Match (HD) :${news}"
+    assert display_order(paragraph("اخبار 24", .Ar)) == "24 ${news}"
+    // An isolate nobody closes runs to the end.
+    assert display_order("اخبار \u{2068}HD") == "HD ${news}"
+    // An isolated Latin name in front doesn't decide which way the line reads.
+    assert display_order("\u{2066}HD\u{2069} اخبار") == "${news} HD"
+}
+
+/// A width of 1 for every character.
+priv fn cells(w: str) -> f32 { w.char_count().to_f32() }
+
+test "display_lines breaks lines in reading order before it reorders them" {
+    let seen = "\u{FEB1}"
+    let dal = "\u{FEA9}"
+    let ra = "\u{FEAD}"
+    assert display_lines("س د ر", 3.0, { w => cells(w) }) == "${dal} ${seen}\n${ra}"
+    assert display_lines("س د ر", 5.0, { w => cells(w) }) == "${ra} ${dal} ${seen}"
+    assert display_lines("س د\nر", 0.0, { w => cells(w) }) == "${dal} ${seen}\n${ra}"
+    // A word wider than the line gets a line of its own.
+    assert display_lines("س ABCDEF ر", 3.0, { w => cells(w) }) == "${seen}\nABCDEF\n${ra}"
+    assert display_lines("one two", 3.0, { w => cells(w) }) == "one two"
+}
+
+test "on_screen changes text only on Windows" {
+    if std.os.target() is .Windows {
+        assert on_screen("سلم") == display_order("سلم")
+    } else {
+        assert on_screen("سلم") == "سلم"
+    }
+}

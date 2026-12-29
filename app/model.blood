@@ -874,7 +874,7 @@ pub fn App.hear(mut a: App, move msg: Msg) {
 }
 
 pub fn short_label(loc: str) -> str {
-    let parts = loc.split("/")
+    let parts = if std.path.is_fully_qualified_win(loc) { loc.replace("\\", "/").split("/") } else { loc.split("/") }
     let i = parts.len()
     while i > 0 {
         i -= 1

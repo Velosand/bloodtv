@@ -1,11 +1,12 @@
-/// Linux networking through the system libcurl: one-shot HTTP GET and live byte streaming with
-/// the same `FetchReply` / `NetError` contract as the macOS NSURLSession path. The transfer runs in
-/// `curl_shim.c` on curl's multi interface; Blood pumps it and checks `keep_going` between pumps.
+/// Linux and Windows networking: one-shot HTTP GET and live byte streaming with the same
+/// `FetchReply` / `NetError` contract as the macOS NSURLSession path. The transfer runs in
+/// `curl_shim.c` on the system libcurl's multi interface, or on Windows in `winhttp_shim.c`, which
+/// offers the same functions; Blood pumps it and checks `keep_going` between pumps.
 namespace bloodtv.sources
 
 /// Sent when a source names no User-Agent (macOS sends its own default the same way); some
 /// panels and CDNs refuse requests without one.
-pub const DEFAULT_USER_AGENT: str = "Mozilla/5.0 (X11; Linux x86_64)"
+pub const DEFAULT_USER_AGENT: str = if std.os.target() is .Windows { "Mozilla/5.0 (Windows NT 10.0; Win64; x64)" } else { "Mozilla/5.0 (X11; Linux x86_64)" }
 
 /// libcurl `CURLcode` → `NetError`. An unknown host or a refused connection keeps its code, as on
 /// macOS: it says the server is wrong or down, not that this computer is offline.
@@ -18,7 +19,21 @@ pub fn map_curl_error(code: u32) -> NetError {
     }
 }
 
-@target(os: "linux")
+/// WinHTTP or Win32 error → `NetError`, by the same rules.
+pub fn map_winhttp_error(code: u32) -> NetError {
+    match code {
+        12002 => .TimedOut  // ERROR_WINHTTP_TIMEOUT
+        12017 => .Cancelled // ERROR_WINHTTP_OPERATION_CANCELLED
+        223 => .TooLarge    // ERROR_FILE_TOO_LARGE, from winhttp_shim.c
+        _ => .Transport(code.to_u64())
+    }
+}
+
+priv fn map_transfer_error(code: u32) -> NetError {
+    if std.os.target() is .Windows { map_winhttp_error(code) } else { map_curl_error(code) }
+}
+
+/// The transfer in the platform's C file; macOS has none and never reaches it.
 pub shareable extern service Curl {
     priv fn open(url: [u8], user_agent: [u8], referrer: [u8], connect_ms: u64, total_ms: u64, stall_s: u64, max_bytes: u64) -> u64 = "bloodtv_curl_open"
     priv fn pump(h: u64, wait_ms: u64) -> u64 = "bloodtv_curl_pump"
@@ -45,7 +60,7 @@ priv fn curl_fetch(url: str, opts: RequestOpts, keep_going: () -> bool) -> Fetch
     }
     if !keep_going() { fail .Cancelled }
     let code = Curl.result(h).to_u32()
-    if code != 0 { fail map_curl_error(code) }
+    if code != 0 { fail map_transfer_error(code) }
     let st = Curl.status(h)
     if st < 200 || st > 299 { fail .HttpStatus(st.to_u16()) }
     let body: Vec<u8> = Vec.filled(Curl.pending(h), 0u8)
@@ -85,7 +100,7 @@ priv fn curl_stream(url: str, user_agent: str, referrer: str, keep_going: () -> 
         }
         if done {
             let code = Curl.result(h).to_u32()
-            if code != 0 { fail map_curl_error(code) }
+            if code != 0 { fail map_transfer_error(code) }
             return
         }
     }
