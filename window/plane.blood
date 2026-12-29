@@ -25,7 +25,6 @@ pub shareable extern service Layers {
     @objc("setBackgroundColor:") priv fn set_bg(layer: mackit.base.Ref, cg: mackit.base.Ref)
     @objc_class("AVRoutePickerView") priv fn c_route_picker() -> mackit.base.Ref
     @objc("setPlayer:") priv fn set_route_player(picker: mackit.base.Ref, player: Option<mackit.base.Ref>)
-    @objc("setRoutePickerButtonBordered:") priv fn set_route_bordered(picker: mackit.base.Ref, on: u8)
     @objc("setHidden:") priv fn set_hidden(view: mackit.base.Ref, on: u8)
     @objc("setFrame:") priv fn set_frame(view: mackit.base.Ref, move at: Rect)
 }

@@ -8,5 +8,5 @@ Package {
         Dep { name: "bloodtv.sources", caps: [.Clock], allow_ffi: true }
         Dep { name: "mackit.base", source: .Git { url: "https://github.com/erik-kroon/mackit.git", tag: "v0.1.0", path: "base" }, allow_ffi: true }
     ]
-    ffi: Ffi { symbols: ["getpeername"] }
+    ffi: Ffi { symbols: ["getpeername", "setsockopt"] }
 }

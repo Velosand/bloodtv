@@ -782,9 +782,7 @@ priv fn build_channel_row(
 }
 
 /// Key of the empty top-bar slot that the native AirPlay button is placed over.
-pub const AIRPLAY_SLOT: str = "airplay_slot"
-pub const AIRPLAY_SLOT_W: f32 = 30.0
-pub const AIRPLAY_SLOT_H: f32 = 26.0
+priv const AIRPLAY_SLOT: str = "airplay_slot"
 
 /// `ui.Id` path of `AIRPLAY_SLOT` in the main window, matching the keys `draw_player` nests it under.
 pub fn airplay_slot_id() -> ui.Id {
@@ -799,8 +797,9 @@ priv fn draw_player(a: App, w: Watching, mut v: ui.View<Msg>) {
             v.on_click(.ToggleOverlay)
         }
 
-        // Center loading / error / retry card
-        if !w.error.is_empty() || w.stage == "Connecting..." || w.stage == "Buffering..." || w.on_airplay || a.headless_preview {
+        // Center playback status / error / retry card
+        let waiting = w.stage == "Connecting..." || w.stage == "Buffering..."
+        if !w.error.is_empty() || waiting || w.on_airplay || a.headless_preview {
             v.col("status_center", ui.Box { h: .Fill, align: .Center, justify: .Center }) { mut v =>
                 let card_st = v.style(ui.Style {
                     bg: .Some(c_osd())
@@ -813,7 +812,13 @@ priv fn draw_player(a: App, w: Watching, mut v: ui.View<Msg>) {
                     let headline = if !w.error.is_empty() {
                         "Stream Error"
                     } else if w.on_airplay {
-                        "Playing on AirPlay"
+                        if w.paused || w.stage == "Paused" {
+                            "Paused on AirPlay"
+                        } else if waiting {
+                            w.stage.clone()
+                        } else {
+                            "Playing on AirPlay"
+                        }
                     } else if a.headless_preview {
                         "Live Video Surface (AVPlayerLayer)"
                     } else {
@@ -877,10 +882,14 @@ priv fn draw_player(a: App, w: Watching, mut v: ui.View<Msg>) {
                         })
                         let route_txt = v.style(ui.Style { font: f_mono(), color: .Some(c_text()) })
                         v.row("route_box", ui.Box { w: .Hug, style: route_pill }) { mut v =>
-                            v.text("route", if w.on_airplay { "AirPlay · ${w.route_badge}" } else { w.route_badge.clone() }, route_txt)
+                            if w.on_airplay {
+                                v.text("route", "AirPlay · ${w.route_badge}", route_txt)
+                            } else {
+                                v.text("route", w.route_badge, route_txt)
+                            }
                         }
-                        // The native AirPlay button is placed over this slot (see `AIRPLAY_SLOT`).
-                        v.row(AIRPLAY_SLOT, ui.Box { w: .Fixed { pt: AIRPLAY_SLOT_W }, h: .Fixed { pt: AIRPLAY_SLOT_H } }) { mut _v => {} }
+                        // The native AirPlay button is placed over this slot (see `airplay_slot_id`).
+                        v.row(AIRPLAY_SLOT, ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 26.0 } }) { mut _v => {} }
                         ui.kit.button(mut v, "pip", "PiP (P)", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .ToggleFloat)
                         ui.kit.button(mut v, "mini", "Channels (G)", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .ToggleMiniGuide)
                         ui.kit.button(mut v, "fs", "Fullscreen", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .ToggleFullscreen)

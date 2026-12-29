@@ -690,50 +690,36 @@ priv fn window_loop(
                     let keep = !screen.player.is_empty() && screen.player[0].is_external()
                     if !keep { close_player_only(mut screen, relay) }
                     let (play_url, badge) = relay.prepare(ch)
-                    if keep {
-                        if screen.player[0].swap(play_url) {
-                            a.watching = .Some(Watching {
-                                channel: ch
-                                visible_index: vis_idx
-                                play_url: play_url
-                                route_badge: badge
-                                stage: "Connecting..."
-                            })
-                        } else {
-                            close_player_only(mut screen, relay)
-                            a.plane_attached = false
-                            a.watching = .None
-                            a.tell("Could not open stream URL")
-                        }
+                    let playing = if keep {
+                        screen.player[0].swap(play_url)
                     } else {
                         let opened = bloodtv.player.MacPlayer.open(play_url, a.library.volume, a.library.muted)
                         match move opened {
                             .Some(p) => {
                                 let target_win: Win = if a.floating { .Float } else { .Main }
                                 attach_plane(mut screen, mut r, target_win, p.raw())
-                                a.plane_attached = screen.plane is .Some(_)
                                 screen.player.push(p)
-                                a.watching = .Some(Watching {
-                                    channel: ch
-                                    visible_index: vis_idx
-                                    play_url: play_url
-                                    route_badge: badge
-                                    stage: "Connecting..."
-                                })
+                                true
                             }
-                            .None => {
-                                a.plane_attached = false
-                                a.tell("Could not open stream URL")
-                            }
+                            .None => false
                         }
+                    }
+                    if playing {
+                        a.plane_attached = screen.plane is .Some(_)
+                        a.watching = .Some(Watching {
+                            channel: ch
+                            visible_index: vis_idx
+                            play_url: play_url
+                            route_badge: badge
+                        })
+                    } else {
+                        clear_playback(mut a, mut screen, relay)
+                        a.tell("Could not open stream URL")
                     }
                 }
                 .StopPlayback => {
                     save_active_vod_resume(mut a, screen)
-                    close_player_only(mut screen, relay)
-                    a.plane_attached = false
-                    bloodtv.window.set_now_playing("", "", false)
-                    screen.last_now_playing = ""
+                    clear_playback(mut a, mut screen, relay)
                 }
                 .TogglePause => {
                     if !screen.player.is_empty() {
@@ -996,7 +982,6 @@ priv fn window_loop(
                         .Failed(e) => e
                         _ => rst.error.clone()
                     }
-                    w.on_airplay = on_airplay
                     if next_stage == "Buffering..." {
                         w.buffering_ticks += 1
                         if w.buffering_ticks >= 85 && w.auto_retries < 2 {
@@ -1064,7 +1049,9 @@ priv fn window_loop(
                         }
                     }
 
-                    if w.stage != next_stage || w.error != next_err || w.bytes_received != rst.bytes_received || w.segments_ready != rst.segments_ready {
+                    if w.stage != next_stage || w.error != next_err || w.on_airplay != on_airplay
+                        || w.bytes_received != rst.bytes_received || w.segments_ready != rst.segments_ready {
+                        w.on_airplay = on_airplay
                         w.stage = next_stage
                         w.error = next_err
                         w.bytes_received = rst.bytes_received
@@ -1110,19 +1097,14 @@ priv fn attach_plane(
     win: Win,
     player_ref: mackit.base.Ref,
 ) needs { bloodtv.window.AppKit, bloodtv.window.Layers, mackit.base.Cf, mackit.base.Runtime } {
-    if screen.plane is .Some(old) {
-        old.close()
-        screen.plane = .None
-    }
-    if screen.route_picker is .Some(old) {
-        old.close()
-        screen.route_picker = .None
-    }
+    detach_plane(mut screen)
     let host = r.window_handle(win)
     if host != 0 {
         screen.plane = bloodtv.window.Plane.open(host, player_ref)
         screen.plane_win = win
-        screen.route_picker = bloodtv.window.RoutePicker.open(host, player_ref)
+        if win == .Main {
+            screen.route_picker = bloodtv.window.RoutePicker.open(host, player_ref)
+        }
     }
 }
 
@@ -1130,7 +1112,7 @@ priv fn attach_plane(
 priv fn place_route_picker(a: App, screen: Screen, mut r: ui.app.Runner<Win, Msg>) needs { bloodtv.window.AppKit, bloodtv.window.Layers } {
     let .Some(rp) = screen.route_picker else { return }
     let shown = match a.watching {
-        .Some(w) => w.show_overlay && !a.floating && screen.plane_win == .Main
+        .Some(w) => w.show_overlay && !a.floating
         .None => false
     }
     let rect: Option<ui.Rect> = if !shown { .None } else {
@@ -1187,7 +1169,7 @@ priv fn declare_shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {
     sh.every("tick", std.time.millis(120), .Tick)
 }
 
-priv fn close_player_only(mut screen: Screen, relay: bloodtv.relay.Relay) needs { bloodtv.player.Av, bloodtv.window.Layers, mackit.base.Cf } {
+priv fn detach_plane(mut screen: Screen) needs { bloodtv.window.Layers, mackit.base.Cf } {
     if screen.plane is .Some(pl) {
         pl.close()
         screen.plane = .None
@@ -1196,6 +1178,20 @@ priv fn close_player_only(mut screen: Screen, relay: bloodtv.relay.Relay) needs 
         rp.close()
         screen.route_picker = .None
     }
+}
+
+priv fn clear_playback(mut a: App, mut screen: Screen, relay: bloodtv.relay.Relay) needs { bloodtv.player.Av, bloodtv.window.Layers, bloodtv.window.MediaDeck, mackit.base.Cf } {
+    close_player_only(mut screen, relay)
+    a.watching = .None
+    a.floating = false
+    a.plane_attached = false
+    bloodtv.window.set_now_playing("", "", false)
+    screen.last_now_playing = ""
+}
+
+priv fn close_player_only(mut screen: Screen, relay: bloodtv.relay.Relay) needs { bloodtv.player.Av, bloodtv.window.Layers, mackit.base.Cf } {
+    relay.set_remote(false)
+    detach_plane(mut screen)
     while !screen.player.is_empty() {
         if (try screen.player.remove(0)) is .Ok(p) {
             p.close()

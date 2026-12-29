@@ -9,7 +9,6 @@ priv const ABOVE: i64 = 1
 pub struct RoutePicker {
     priv view: mackit.base.Ref
     priv root: mackit.base.Ref
-    pub host: u64
 }
 
 /// Mounts a hidden AirPlay picker bound to `player` in window `host`; `place` shows it.
@@ -23,7 +22,7 @@ pub fn RoutePicker.open(host: u64, player: mackit.base.Ref) -> Option<RoutePicke
     Layers.set_route_player(view, .Some(player))
     Layers.set_hidden(view, 1)
     Layers.add_subview(root, view, ABOVE, .None)
-    .Some(RoutePicker { view, root, host })
+    .Some(RoutePicker { view, root })
 }
 
 /// Shows the picker over the UI slot at top-left `(x, y)`, size `w` x `h`, in window points.
