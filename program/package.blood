@@ -1,7 +1,7 @@
 /// BloodTV executable entry point.
 Package {
     name: "bloodtv.program"
-    version: "0.6.5"
+    version: "0.6.97"
     entry: "bloodtv.main"
     deps: [
         Dep { name: "bloodtv", caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio], allow_ffi: true }

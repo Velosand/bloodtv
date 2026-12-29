@@ -1,7 +1,7 @@
 /// macOS AppKit & MediaPlayer helpers: AVPlayerLayer video plane, NSOpenPanel, fullscreen, and media keys.
 Package {
     name: "bloodtv.window"
-    version: "0.6.5"
+    version: "0.6.97"
     caps: []
     deps: [
         Dep { name: "mackit.base", source: .Git { url: "https://github.com/erik-kroon/mackit.git", tag: "v0.1.0", path: "base" }, allow_ffi: true }
