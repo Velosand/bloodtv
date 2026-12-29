@@ -13,7 +13,7 @@ Built in [Blood](https://github.com/anomalyco/blood) with native `AVFoundation` 
 <p><strong>Website: <a href="https://bloodtv.isbkch.me">bloodtv.isbkch.me</a></strong></p>
 
 <p>
-  <a href="https://github.com/isbkch/bloodtv/releases/latest"><img src="docs/images/badges/release.svg" alt="release: v0.6.97"></a>
+  <a href="https://github.com/isbkch/bloodtv/releases/latest"><img src="docs/images/badges/release.svg" alt="release: v0.7.0"></a>
   <img src="docs/images/badges/platform.svg" alt="macOS: 15+ Apple Silicon">
   <img src="docs/images/badges/size.svg" alt="bundle: 3.4 MB">
   <img src="docs/images/badges/dylibs.svg" alt="external dylibs: 0">
@@ -100,7 +100,7 @@ brew install --cask isbkch/tap/bloodtv
 
 Or install it by hand:
 
-1. **[Download the latest `.dmg` from GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest)** (2.4 MB DMG / 1.9 MB ZIP).
+1. **[Download the latest `.dmg` from GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest)** (4.8 MB DMG / 4.4 MB ZIP).
 2. Open the disk image and drag **BloodTV.app** into **Applications**.
 3. Launch **BloodTV** directly — releases are Developer ID signed and Apple-notarized, so no Gatekeeper workaround is required.
 
@@ -108,18 +108,18 @@ Later versions install from inside the app: choose **Check for Updates** in the 
 
 ### Linux (x86_64, Wayland or X11)
 
-Download `bloodtv_0.6.97_amd64.deb` or `BloodTV-0.6.97-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest).
+Download `bloodtv_0.7.0_amd64.deb` or `BloodTV-0.7.0-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest).
 
 Debian / Ubuntu (pulls in `mpv`, libcurl and the Vulkan/font libraries):
 
 ```sh
-sudo apt install ./bloodtv_0.6.97_amd64.deb
+sudo apt install ./bloodtv_0.7.0_amd64.deb
 ```
 
 Any other distribution: install `mpv`, libcurl, a Vulkan driver (Mesa), Wayland or X11, xkbcommon, FreeType, HarfBuzz and Fontconfig, then unpack and run:
 
 ```sh
-tar -xzf BloodTV-0.6.97-linux-x86_64.tar.gz
+tar -xzf BloodTV-0.7.0-linux-x86_64.tar.gz
 ./BloodTV/bloodtv
 ```
 
@@ -129,11 +129,11 @@ On Linux the guide, search, EPG and TV Guide are drawn by BloodTV; channels play
 
 Compatible with **Nvidia Shield TV Pro**, **Google TV Streamer**, 64-bit Android TV boxes, and Android tablets/phones (includes `LEANBACK_LAUNCHER` banner, full D-Pad remote navigation, Media3 ExoPlayer native MPEG-TS/HLS/MKV playback, and the 621 KB Blood `libbloodtv_core.so` engine):
 
-1. **[Download `BloodTV-0.6.97-android-tv-arm64.apk` from GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest)** (4.4 MB).
+1. **[Download `BloodTV-0.7.0-android-tv-arm64.apk` from GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest)** (4.4 MB).
 2. Sideload over ADB (or install via a TV file manager):
 
 ```sh
-adb install -r BloodTV-0.6.97-android-tv-arm64.apk
+adb install -r BloodTV-0.7.0-android-tv-arm64.apk
 ```
 
 To build the Android TV APK from source (requires Android SDK, NDK 27+, and JDK 21):
@@ -183,7 +183,7 @@ open build/BloodTV.app
 
 ### Linux
 
-On Debian/Ubuntu, `./scripts/setup_linux_deps` installs everything the Linux build needs (uses `sudo`): Clang ≥ 19 (Blood's Linux UI uses C23 `#embed`), the Wayland/X11, font and libcurl dev packages, `mpv`, `lintian`, and wgpu-native v29 into `/usr/local`. Then, with Blood `0.0.25` installed as above:
+On Debian/Ubuntu, `./scripts/setup_linux_deps` installs everything the Linux build needs (uses `sudo`): Clang ≥ 19 (Blood's Linux UI uses C23 `#embed`), the Wayland/X11, font and libcurl dev packages, `mpv`, `lintian`, and wgpu-native v29 into `/usr/local`. Then, with Blood `0.0.26` installed as above:
 
 ```sh
 export BLOOD_CC=$(command -v clang-20)   # if the script printed this line
