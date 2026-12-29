@@ -629,7 +629,7 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
     let tmp = std.sys.Env.var("TMPDIR") ?? "/tmp"
     let _ = bloodtv.airplay_slot_id()
     let langs = [bloodtv.Lang.En, .Ar, .Tr]
-    let pages = ["guide", "tvguide", "player", "airplay", "dialog", "xtream", "epg", "float", "update", "about", "language", "sync", "series", "notice"]
+    let pages = ["guide", "tvguide", "player", "airplay", "dialog", "xtream", "epg", "float", "update", "about", "language", "sync", "series", "notice", "narrow"]
     for i in 0..pages.len() {
         let _ = bloodtv.render_look(pages[i], std.path.join(tmp, "cov_${pages[i]}.png"), langs[i % 3])
     }

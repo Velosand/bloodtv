@@ -97,6 +97,7 @@ pub enum Text {
     LoadingEpg
     EpgShows(u64)
     LoadingPlaylist
+    Engine
     ChannelCount(u64)
     ListView
     TvGuideKey
@@ -124,6 +125,7 @@ pub enum Text {
     BackToSeries
     LoadingSeasons
     SeasonsAndEpisodes(u64, u64)
+    Episode(u64, str)
     Season(u64)
     NoSeries
     SeriesTag
@@ -141,6 +143,8 @@ pub enum Text {
     PausedOnAirPlay
     ChannelsKey
     Fullscreen
+    /// The number of an audio or subtitle track that has no name.
+    Track(u64)
     PreviousChannel
     NextChannel
     Retry
@@ -352,6 +356,7 @@ pub fn Text.say(t: Text, l: Lang) -> str {
         .LoadingEpg => pick(l, "Loading EPG...", "جارٍ تحميل EPG...", "EPG yükleniyor...")
         .EpgShows(n) => pick(l, "EPG (${n} shows)", "EPG (عدد البرامج: ${n})", "EPG (${n} program)")
         .LoadingPlaylist => pick(l, "Loading playlist...", "جارٍ تحميل قائمة التشغيل...", "Oynatma listesi yükleniyor...")
+        .Engine => pick(l, "AVFoundation + local MPEG-TS -> HLS relay", "بتقنية AVFoundation ومُرحّل HLS محلي", "AVFoundation + yerel HLS aktarıcısı")
         .ChannelCount(n) => pick(l, "${n} channels", "عدد القنوات: ${n}", "${n} kanal")
         .ListView => pick(l, "List View", "عرض القائمة", "Liste Görünümü")
         .TvGuideKey => pick(l, "TV Guide (G)", "دليل التلفاز (G)", "TV Rehberi (G)")
@@ -388,6 +393,7 @@ pub fn Text.say(t: Text, l: Lang) -> str {
         .BackToSeries => pick(l, "<- Back to Series", "→ العودة إلى المسلسلات", "<- Dizilere Dön")
         .LoadingSeasons => pick(l, "Loading seasons & episodes...", "جارٍ تحميل المواسم والحلقات...", "Sezonlar ve bölümler yükleniyor...")
         .SeasonsAndEpisodes(s, e) => pick(l, "${s} seasons · ${e} episodes", "المواسم: ${s} · الحلقات: ${e}", "${s} sezon · ${e} bölüm")
+        .Episode(n, title) => pick(l, "E${n} · ${title}", "الحلقة ${n} · ${iso(title)}", "${n}. Bölüm · ${title}")
         .Season(n) => pick(l, "Season ${n}", "الموسم ${n}", "${n}. Sezon")
         .NoSeries => pick(l, "No series found. Connect an Xtream Codes source with Series.", "لم يُعثر على مسلسلات. أضف مصدر Xtream Codes يحتوي على مسلسلات.", "Dizi bulunamadı. Dizi içeren bir Xtream Codes kaynağı bağlayın.")
         .FileTag => pick(l, "FILE", "ملف", "DOSYA")
@@ -410,8 +416,9 @@ pub fn Text.say(t: Text, l: Lang) -> str {
         .PausedOnAirPlay => pick(l, "Paused on AirPlay", "متوقف مؤقتًا على AirPlay", "AirPlay'de duraklatıldı")
         .ChannelsKey => pick(l, "Channels (G)", "القنوات (G)", "Kanallar (G)")
         .Fullscreen => pick(l, "Fullscreen", "ملء الشاشة", "Tam Ekran")
-        .PreviousChannel => pick(l, "Prev Ch", "القناة السابقة", "Önceki Kanal")
-        .NextChannel => pick(l, "Next Ch", "القناة التالية", "Sonraki Kanal")
+        .Track(n) => pick(l, "Track ${n}", "المسار ${n}", "Parça ${n}")
+        .PreviousChannel => pick(l, "Prev Ch", "السابقة", "Önceki")
+        .NextChannel => pick(l, "Next Ch", "التالية", "Sonraki")
         .Retry => pick(l, "Retry", "إعادة المحاولة", "Yeniden Dene")
         .AudioIs(name) => pick(l, "Audio: ${name}", "الصوت: ${iso(name)}", "Ses: ${name}")
         .AudioKey => pick(l, "Audio (A)", "الصوت (A)", "Ses (A)")
@@ -618,6 +625,7 @@ pub fn Text.say(t: Text, l: Lang) -> str {
 /// Group names that `core` makes up are English in the data, because filters compare them. Provider names pass through.
 pub fn group_text(group: str, l: Lang) -> str {
     if group == "All Channels" { return Text.AllChannels.say(l) }
+    if group == "Test Streams" { return pick(l, "Test Streams", "قنوات تجريبية", "Test Yayınları") }
     if group.starts_with("Movies · ") { return Text.MoviesIn(group["Movies · ".len()..group.len()].clone()).say(l) }
     if group.starts_with("Series · ") { return Text.SeriesIn(group["Series · ".len()..group.len()].clone()).say(l) }
     group.clone()

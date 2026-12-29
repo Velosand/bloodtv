@@ -48,6 +48,10 @@ test "errors are explained in the language on screen" {
 
 test "group names core makes up are translated, provider names are not" {
     assert group_text("All Channels", .Tr) == "Tüm Kanallar"
+    assert group_text("Test Streams", .Ar) == "قنوات تجريبية"
+    // Opening with a Latin "E1" would send the number to the end of an Arabic title
+    assert Text.Episode(1, "الحلقة الأولى").say(.Ar) == "الحلقة 1 · \u{2068}الحلقة الأولى\u{2069}"
+    assert Text.Episode(1, "Pilot").say(.En) == "E1 · Pilot"
     assert group_text("Movies · Action", .Tr) == "Filmler · Action"
     assert group_text("Series · Dune", .En) == "Series · Dune"
     assert group_text("Movies", .Ar) == "Movies" && group_text("News", .Ar) == "News"

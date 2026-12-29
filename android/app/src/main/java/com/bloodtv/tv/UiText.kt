@@ -45,6 +45,7 @@ fun words(@StringRes id: Int, vararg args: Any): String = LocalContext.current.w
 @Composable
 fun groupLabel(group: String): String = when {
     group == "All Channels" -> words(R.string.all_channels)
+    group == "Test Streams" -> words(R.string.test_streams)
     group.startsWith("Movies · ") -> words(R.string.movies_in, group.removePrefix("Movies · "))
     group.startsWith("Series · ") -> words(R.string.series_in, group.removePrefix("Series · "))
     else -> group

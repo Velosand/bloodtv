@@ -22,7 +22,7 @@ blood test --list
 
 # Render a UI page to PNG without opening a window
 ./build/BloodTV.app/Contents/MacOS/bloodtv look guide out.png [en|ar|tr]
-# pages: guide tvguide player airplay dialog xtream epg float update about language sync series notice
+# pages: guide tvguide player airplay dialog xtream epg float update about language sync series notice narrow
 ```
 
 `build_android` needs the Android SDK 35, NDK 27, CMake 3.22.1 and JDK 21. CI runs `blood check`, `scripts/coverage` and `scripts/bundle` on macOS, and `scripts/build_android` on Linux.
@@ -74,7 +74,7 @@ Video is an `AVPlayerLayer` view inserted below Blood's `UiMetalView` (`window/p
 - The macOS app links only Apple system frameworks; CI fails on any other dylib.
 - Shared IPTV logic (parsing, EPG, search) belongs in `core/`, exposed through `core_ffi/`, so both platforms get it.
 - Every on-screen string exists in English, Arabic and Turkish: on macOS as a `Text` case in `app/text.blood`, on Android in `values/`, `values-ar/` and `values-tr/` (release lint fails on a missing one). The macOS local-network prompt is translated in `scripts/bundle`. Provider content is never translated.
-- Arabic mirrors the layout. On macOS, wrap any text that can break onto a second line in `paragraph()`, or the toolkit clips it. Check new screens with `look <page> <out.png> ar`.
+- Arabic mirrors the layout. On macOS, wrap any text that can break onto a second line in `paragraph()`, or the toolkit clips it. Check new screens with `look <page> <out.png> ar`; `narrow` is the smallest window with long names.
 - Coverage is measured by a separate harness, `tools/cov/main.blood`, not by the `*_tests.blood` files. New functions need a call there as well as a test.
 - The version is hardcoded in several places. For a bump, run `git grep` for the old version; it appears in `scripts/`, `core_ffi/ffi.blood` and its test, `tools/cov/main.blood`, the Android Gradle and Kotlin files (also raise `versionCode`), and the README and its release badge.
 - After publishing a GitHub release, run `scripts/update_tap <version>` to update the Homebrew cask in `isbkch/homebrew-tap`. It needs the release's macOS `.zip` and `SHA256SUMS.txt`.

@@ -32,6 +32,8 @@
     <string name="favorite">Favorite</string>
     <string name="back">&lt;- Back</string>
     <string name="season">S%1$s</string>
+    <string name="episode">E%1$s · %2$s</string>
+    <string name="test_streams">Test Streams</string>
     <string name="no_series">No series available.</string>
     <string name="no_schedule">No EPG schedule · Press Select to watch</string>
 
@@ -108,4 +110,6 @@
     <string name="error_timeout">request timed out</string>
     <string name="error_tls">secure connection failed</string>
     <string name="error_network">network error</string>
+    <string name="error_address">not a valid web address (http:// or https://)</string>
+    <string name="error_reply">unexpected reply from the server</string>
 </resources>

@@ -14,8 +14,10 @@ import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.MalformedURLException
 import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
@@ -31,7 +33,10 @@ private fun explain(err: Throwable): UiText = when (err) {
     is ConnectException -> UiText.of(R.string.error_connect)
     is SocketTimeoutException -> UiText.of(R.string.error_timeout)
     is SSLException -> UiText.of(R.string.error_tls)
-    else -> err.message?.let { UiText.Raw(it) } ?: UiText.of(R.string.error_network)
+    is MalformedURLException -> UiText.of(R.string.error_address)
+    is HttpStatusException -> UiText.Raw("HTTP ${err.code}")
+    is IOException -> UiText.of(R.string.error_network)
+    else -> UiText.of(R.string.error_reply)
 }
 
 enum class NavSection {
@@ -635,7 +640,8 @@ class BloodTvViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     private fun httpGetBytes(urlStr: String): ByteArray {
-        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+        val opened = URL(urlStr).openConnection() as? HttpURLConnection ?: throw MalformedURLException(urlStr)
+        val conn = opened.apply {
             connectTimeout = 15_000
             readTimeout = 30_000
             instanceFollowRedirects = true

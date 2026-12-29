@@ -110,7 +110,7 @@ private fun BloodTvTheme(content: @Composable () -> Unit) {
     }
 }
 
-/** Addresses and JSON read left to right in every language. */
+/** Addresses, logins and JSON read left to right in every language. */
 @Composable
 private fun codeStyle(): TextStyle =
     LocalTextStyle.current.copy(textDirection = TextDirection.Ltr, textAlign = TextAlign.Left)
@@ -639,7 +639,7 @@ private fun SeriesBrowser(state: BloodTvUiState, vm: BloodTvViewModel) {
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "E${ep.episodeNum} · ${ep.title}",
+                                text = words(R.string.episode, ep.episodeNum, ep.title),
                                 color = TextPrimary,
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -1256,6 +1256,7 @@ private fun AddSourceDialog(
                     OutlinedTextField(
                         value = xtUser,
                         onValueChange = { xtUser = it },
+                        textStyle = codeStyle(),
                         label = { Text(words(R.string.username)) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
@@ -1263,6 +1264,7 @@ private fun AddSourceDialog(
                     OutlinedTextField(
                         value = xtPass,
                         onValueChange = { xtPass = it },
+                        textStyle = codeStyle(),
                         label = { Text(words(R.string.password)) },
                         visualTransformation = PasswordVisualTransformation(),
                         singleLine = true,

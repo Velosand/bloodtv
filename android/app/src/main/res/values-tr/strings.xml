@@ -29,6 +29,8 @@
     <string name="favorite">Favori</string>
     <string name="back">&lt;- Geri</string>
     <string name="season">S%1$s</string>
+    <string name="episode">%1$s. Bölüm · %2$s</string>
+    <string name="test_streams">Test Yayınları</string>
     <string name="no_series">Dizi yok.</string>
     <string name="no_schedule">Yayın akışı yok · İzlemek için Seç tuşuna basın</string>
 
@@ -105,4 +107,6 @@
     <string name="error_timeout">istek zaman aşımına uğradı</string>
     <string name="error_tls">güvenli bağlantı kurulamadı</string>
     <string name="error_network">ağ hatası</string>
+    <string name="error_address">geçerli bir adres değil (http:// veya https:// ile başlamalı)</string>
+    <string name="error_reply">sunucudan beklenmeyen yanıt</string>
 </resources>

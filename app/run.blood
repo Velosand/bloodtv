@@ -975,6 +975,7 @@ priv fn window_loop(
             screen.player[0].tend()
             let pst = screen.player[0].state()
             let rst = relay.status()
+            let lang = a.lang()
             match move a.watching {
                 .Some(w) => {
                     let next_stage: Stage = match pst {
@@ -1021,7 +1022,7 @@ priv fn window_loop(
                             let sel_a: u64 = 0
                             for t in tl.audio {
                                 if t.selected { sel_a = t.index }
-                                auds.push(t.label.clone())
+                                auds.push(if t.label.is_empty() { Text.Track(t.index + 1).say(lang) } else { t.label.clone() })
                             }
                             w.audio_tracks = auds
                             w.audio_selected = sel_a
@@ -1032,7 +1033,7 @@ priv fn window_loop(
                             let sel_s: Option<u64> = .None
                             for t in tl.subtitles {
                                 if t.selected { sel_s = .Some(t.index) }
-                                subs.push(t.label.clone())
+                                subs.push(if t.label.is_empty() { Text.Track(t.index + 1).say(lang) } else { t.label.clone() })
                             }
                             w.sub_tracks = subs
                             w.sub_selected = sel_s
@@ -1312,6 +1313,17 @@ https://ntv1.akamaized.net/hls/live/2014075/NASA-NTV1-HLS/master.m3u8
         "tvguide" => {
             a.tv_guide_open = true
         }
+        // The smallest window, a big playlist and long names: every line that can wrap does
+        "narrow" => {
+            let big: Vec<bloodtv.core.Channel> = []
+            for i in 0..12_347u64 { big.push(a.channels[i % a.channels.len()].clone()) }
+            big[0].name = "قناة الأخبار العالمية الناطقة باللغة العربية على مدار الساعة HD"
+            big[0].group = "الأخبار والبرامج الوثائقية"
+            a.set_channels("My IPTV Playlist", move big)
+            a.epg.total_programs = 48_213
+            a.floating = true
+            a.watching = .Some(Watching { channel: a.channels[0].clone(), visible_index: 0, play_url: "", route_badge: "HLS Direct", stage: .Live })
+        }
         "xtream" => {
             a.url_dialog_open = true
             a.dialog_xtream = true
@@ -1385,7 +1397,7 @@ https://ntv1.akamaized.net/hls/live/2014075/NASA-NTV1-HLS/master.m3u8
     let kind: ui.app.WindowKind = match win {
         .Float => .FloatingPanel { size: ui.Size { w: 460.0, h: 260.0 } }
         .About => .Standard { initial_size: ui.Size { w: 420.0, h: 380.0 } }
-        .Main => .Standard { initial_size: ui.Size { w: 1180.0, h: 740.0 }, toolbar: .Unified { sidebar_w: SIDEBAR_W } }
+        .Main => .Standard { initial_size: if page == "narrow" { ui.Size { w: 820.0, h: 520.0 } } else { ui.Size { w: 1180.0, h: 740.0 } }, toolbar: .Unified { sidebar_w: SIDEBAR_W } }
     }
     for turn in 0..8u64 {
         let _ = r.next(

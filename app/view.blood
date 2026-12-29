@@ -328,6 +328,7 @@ priv fn draw_sidebar(a: App, mut v: ui.View<Msg>) {
 /// `msg` must depend only on `key` and `label`.
 priv fn sidebar_item(mut v: ui.View<Msg>, l: Lang, key: str, label: str, badge: str, active: bool, move msg: Msg) {
     let stamp = Stamp {}
+    stamp.lang(l)
     stamp.text(label)
     stamp.text(badge)
     stamp.num(if active { 1 } else { 0 })
@@ -377,7 +378,7 @@ priv fn draw_channel_browser(a: App, mut v: ui.View<Msg>) {
                     .Group(g) => group_text(g, a.lang())
                 }
                 let t_st = v.style(ui.Style { font: f_title(), color: .Some(c_text()) })
-                v.text("h", h_title, t_st)
+                v.text("h", paragraph(h_title, a.lang()), t_st)
                 let epg_note = if a.loading_epg {
                     " · ${a.t(.LoadingEpg)}"
                 } else if a.epg.total_programs > 0 {
@@ -388,10 +389,10 @@ priv fn draw_channel_browser(a: App, mut v: ui.View<Msg>) {
                 let sub = if a.loading_playlist {
                     a.t(.LoadingPlaylist)
                 } else {
-                    "${a.t(.ChannelCount(a.visible.len()))} · AVFoundation + local MPEG-TS -> HLS relay${epg_note}"
+                    "${a.t(.ChannelCount(a.visible.len()))} · ${a.t(.Engine)}${epg_note}"
                 }
                 let s_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-                v.text("sub", sub, s_st)
+                v.text("sub", paragraph(sub, a.lang()), s_st)
             }
 
             // View toggle (TV Guide / List), Refresh, and Search box
@@ -430,7 +431,7 @@ priv fn draw_channel_browser(a: App, mut v: ui.View<Msg>) {
                 })
                 v.row("pip_banner", ui.Box { align: .Center, justify: .SpaceBetween, style: pip_st }) { mut v =>
                     let txt = v.style(ui.Style { font: f_small(), color: .Some(c_text()) })
-                    v.text("pb_t", a.t(.PlayingInPip(w.channel.name.clone())), txt)
+                    v.text("pb_t", paragraph(a.t(.PlayingInPip(w.channel.name.clone())), a.lang()), txt)
                     ui.kit.button(mut v, "pb_ret", a.t(.ReturnToWindow), ui.kit.ButtonStyle { kind: .Primary, size: .Sm }, .Dark, .ToggleFloat)
                 }
             }
@@ -449,7 +450,7 @@ priv fn draw_channel_browser(a: App, mut v: ui.View<Msg>) {
                     a.t(.NoChannels)
                 }
                 let m_st = v.style(ui.Style { font: f_heading(), color: .Some(c_muted()) })
-                v.text("empty_lbl", msg, m_st)
+                v.text("empty_lbl", paragraph(msg, a.lang()), m_st)
             }
         } else if a.tv_guide_open {
             draw_tv_guide(a, mut v)
@@ -473,7 +474,7 @@ priv fn draw_channel_browser(a: App, mut v: ui.View<Msg>) {
 
         // Footer shortcut hint line
         let foot_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-        v.text("foot", a.t(.KeyHints), foot_st)
+        v.text("foot", paragraph(a.t(.KeyHints), a.lang()), foot_st)
     }
 }
 
@@ -490,7 +491,7 @@ priv fn draw_pagination(a: App, mut v: ui.View<Msg>) {
         let start = a.page * PAGE_SIZE + 1
         let end = std.num.min((a.page + 1) * PAGE_SIZE, a.visible.len())
         let info_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-        v.text("pg_info", a.t(.Showing(start, end, a.visible.len(), a.page + 1, pages)), info_st)
+        v.text("pg_info", paragraph(a.t(.Showing(start, end, a.visible.len(), a.page + 1, pages)), a.lang()), info_st)
         v.row("pg_btns", ui.Box { w: .Hug, gap: 6.0 }) { mut v =>
             if a.page > 0 {
                 ui.kit.button(mut v, "pg_prev", a.t(.Previous), ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .SetPage(a.page - 1))
@@ -737,9 +738,9 @@ priv fn build_channel_row(
             v.col("meta", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
                 v.row("nm_row", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                     let name_st = v.style(ui.Style { font: f_heading(), color: .Some(c_text()) })
-                    v.text("nm", ch.name, name_st)
+                    v.text("nm", paragraph(ch.name, l), name_st)
                     let grp_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-                    v.text("grp", group_text(ch.group, l), grp_st)
+                    v.text("grp", paragraph(group_text(ch.group, l), l), grp_st)
                 }
                 if nn.now is .Some(now_p) {
                     v.row("epg_row", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
@@ -876,13 +877,13 @@ priv fn draw_player(a: App, w: Watching, mut v: ui.View<Msg>) {
                         v.row("ldot", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fixed { pt: 8.0 }, style: live_dot }) { mut _v => {} }
                         v.col("ch_titles", ui.Box { w: .Hug, gap: 1.0 }) { mut v =>
                             let title_st = v.style(ui.Style { font: f_heading(), color: .Some(c_text()) })
-                            v.text("ch_name", w.channel.name, title_st)
+                            v.text("ch_name", paragraph(w.channel.name, a.lang()), title_st)
                             let sub_line = match nn.now {
                                 .Some(np) => a.t(.NowPlaying(np.title.clone()))
                                 .None => group_text(w.channel.group, a.lang())
                             }
                             let grp_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-                            v.text("ch_grp", sub_line, grp_st)
+                            v.text("ch_grp", paragraph(sub_line, a.lang()), grp_st)
                         }
                     }
 
@@ -1061,8 +1062,8 @@ priv fn draw_url_dialog(a: App, mut v: ui.View<Msg>) {
             let url_ph = if a.dialog_xtream { "http://provider.example:8080" } else { "https://example.com/playlist.m3u" }
             v.field("url_in", url_ph, a.url_input, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: url_st }, { move s => .SetUrlInput(move s) })
             if a.dialog_xtream {
-                v.field("xuser_in", a.t(.Username), a.xtream_user, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: f_st }, { move s => .SetXtreamUser(move s) })
-                v.field("xpass_in", a.t(.Password), a.xtream_pass, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: f_st }, { move s => .SetXtreamPass(move s) })
+                v.field("xuser_in", a.t(.Username), a.xtream_user, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: url_st }, { move s => .SetXtreamUser(move s) })
+                v.field("xpass_in", a.t(.Password), a.xtream_pass, ui.FieldSpec { w: .Fill, h: .Fixed { pt: 36.0 }, style: url_st }, { move s => .SetXtreamPass(move s) })
             }
 
             v.row("d_btns", ui.Box { justify: .End, gap: 8.0 }) { mut v =>
@@ -1280,7 +1281,7 @@ priv fn draw_series_browser(a: App, mut v: ui.View<Msg>) {
                             v.on_click(.PlayEpisode(i))
                             v.col("ep_meta", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
                                 let title_st = v.style(ui.Style { font: f_heading(), color: .Some(c_text()) })
-                                v.text("ep_t", "E${ep.episode_num} · ${ep.title}", title_st)
+                                v.text("ep_t", paragraph(a.t(.Episode(ep.episode_num, ep.title.clone())), a.lang()), title_st)
                                 if !ep.plot.is_empty() {
                                     let p_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
                                     v.text_box("ep_p", paragraph(ep.plot, a.lang()), .Fill, .Hug, p_st)
@@ -1308,7 +1309,7 @@ priv fn draw_series_browser(a: App, mut v: ui.View<Msg>) {
     if a.visible_series.is_empty() {
         v.col("ser_empty", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 8.0 }) { mut v =>
             let m_st = v.style(ui.Style { font: f_heading(), color: .Some(c_muted()) })
-            v.text("ser_empty_lbl", a.t(.NoSeries), m_st)
+            v.text("ser_empty_lbl", paragraph(a.t(.NoSeries), a.lang()), m_st)
         }
         return
     }
@@ -1333,9 +1334,9 @@ priv fn draw_series_browser(a: App, mut v: ui.View<Msg>) {
                     v.col("ser_m", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
                         v.row("ser_nr", ui.Box { align: .Center, gap: 8.0 }) { mut v =>
                             let n_st = v.style(ui.Style { font: f_heading(), color: .Some(c_text()) })
-                            v.text("ser_n", s.name, n_st)
+                            v.text("ser_n", paragraph(s.name, a.lang()), n_st)
                             let g_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
-                            v.text("ser_g", s.group, g_st)
+                            v.text("ser_g", paragraph(s.group, a.lang()), g_st)
                         }
                         if !s.plot.is_empty() {
                             let p_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })

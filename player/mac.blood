@@ -261,7 +261,7 @@ priv fn read_group_tracks(item: mackit.base.Ref, characteristic: str) -> Vec<Tra
     let count = Av.array_count(opts)
     for i in 0..count {
         let opt = Av.array_at(opts, i)
-        let label = mackit.base.text_of(Av.option_name(opt)) ?? "Track ${i + 1}"
+        let label = mackit.base.text_of(Av.option_name(opt)) ?? ""
         out.push(TrackOption {
             index: i
             label: label

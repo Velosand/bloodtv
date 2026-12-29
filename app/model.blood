@@ -466,7 +466,7 @@ pub fn App.hear(mut a: App, move msg: Msg) {
                 }
                 .None => a.watching = .None
             }
-            if notice_msg is .Some(msg) { a.tell(msg) }
+            if notice_msg is .Some(said) { a.tell(said) }
         }
         .CycleSubtitle => {
             let notice_msg: Option<Text> = .None
@@ -492,7 +492,7 @@ pub fn App.hear(mut a: App, move msg: Msg) {
                 }
                 .None => a.watching = .None
             }
-            if notice_msg is .Some(msg) { a.tell(msg) }
+            if notice_msg is .Some(said) { a.tell(said) }
         }
         .ToggleFavorite(url) => {
             let added = a.library.toggle_favorite(url)
