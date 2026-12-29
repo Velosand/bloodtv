@@ -1101,8 +1101,8 @@ priv fn declare_shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {
         _ => "BloodTV"
     }
     let kind = ui.app.WindowKind.Standard {
-        initial_size: ui.app.Size { w: 1180.0, h: 740.0 }
-        min: .Some(ui.app.Size { w: 820.0, h: 520.0 })
+        initial_size: ui.Size { w: 1180.0, h: 740.0 }
+        min: .Some(ui.Size { w: 820.0, h: 520.0 })
         toolbar: .Unified { sidebar_w: SIDEBAR_W }
     }
     sh.window_with(.Main, title, ui.app.WindowSpec { kind, theme: .Dark })
@@ -1110,8 +1110,8 @@ priv fn declare_shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {
     if a.floating && a.is_watching() {
         let p_title = match a.watching { .Some(w) => w.channel.name.clone(), .None => "BloodTV PiP" }
         let fkind = ui.app.WindowKind.FloatingPanel {
-            size: ui.app.Size { w: 460.0, h: 260.0 }
-            min: .Some(ui.app.Size { w: 300.0, h: 170.0 })
+            size: ui.Size { w: 460.0, h: 260.0 }
+            min: .Some(ui.Size { w: 300.0, h: 170.0 })
         }
         sh.window_with(.Float, p_title, ui.app.WindowSpec { kind: fkind, theme: .Dark })
         sh.on_close(.ToggleFloat)
@@ -1119,8 +1119,8 @@ priv fn declare_shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {
 
     if a.about_open {
         let akind = ui.app.WindowKind.Standard {
-            initial_size: ui.app.Size { w: 420.0, h: 380.0 }
-            min: .Some(ui.app.Size { w: 420.0, h: 380.0 })
+            initial_size: ui.Size { w: 420.0, h: 380.0 }
+            min: .Some(ui.Size { w: 420.0, h: 380.0 })
             close: .Hide
         }
         sh.window_with(.About, "", ui.app.WindowSpec { kind: akind, theme: .Dark })
@@ -1264,9 +1264,9 @@ https://ntv1.akamaized.net/hls/live/2014075/NASA-NTV1-HLS/master.m3u8
     let r = ui.app.Runner.open_headless<Win, Msg>()
     defer r.close()
     let kind: ui.app.WindowKind = match win {
-        .Float => .FloatingPanel { size: ui.app.Size { w: 460.0, h: 260.0 } }
-        .About => .Standard { initial_size: ui.app.Size { w: 420.0, h: 380.0 } }
-        .Main => .Standard { initial_size: ui.app.Size { w: 1180.0, h: 740.0 }, toolbar: .Unified { sidebar_w: SIDEBAR_W } }
+        .Float => .FloatingPanel { size: ui.Size { w: 460.0, h: 260.0 } }
+        .About => .Standard { initial_size: ui.Size { w: 420.0, h: 380.0 } }
+        .Main => .Standard { initial_size: ui.Size { w: 1180.0, h: 740.0 }, toolbar: .Unified { sidebar_w: SIDEBAR_W } }
     }
     for turn in 0..8u64 {
         let _ = r.next(
