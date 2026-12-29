@@ -25,7 +25,7 @@ priv struct EpgResult {
 }
 
 priv struct Screen {
-    player: Vec<bloodtv.player.MacPlayer> = []
+    player: Vec<bloodtv.player.Player> = []
     plane: Option<bloodtv.window.Plane> = .None
     plane_win: Win = .Main
     media_keys: Option<bloodtv.window.MediaKeys> = .None
@@ -686,12 +686,15 @@ priv fn window_loop(
                 .PlayChannel(ch, vis_idx) => {
                     save_active_vod_resume(mut a, screen)
                     close_player_only(mut screen, relay)
-                    let (play_url, badge) = relay.prepare(ch)
-                    let opened = bloodtv.player.MacPlayer.open(play_url, a.library.volume, a.library.muted)
+                    // Linux: mpv plays every stream kind and sends the headers itself, so the relay
+                    // stays out of the playback path.
+                    let (play_url, badge) = if std.os.target() is .MacOs { relay.prepare(ch) } else { (ch.url.clone(), "mpv Direct") }
+                    let mpv_cfg = bloodtv.player.MpvConfig { headless }
+                    let opened = bloodtv.player.Player.open(play_url, ch.user_agent, ch.referrer, a.library.volume, a.library.muted, mpv_cfg)
                     match move opened {
-                        .Some(p) => {
+                        .Ok(p) => {
                             let target_win: Win = if a.floating { .Float } else { .Main }
-                            attach_plane(mut screen, mut r, target_win, p.raw())
+                            if p.raw() is .Some(raw) { attach_plane(mut screen, mut r, target_win, raw) }
                             a.plane_attached = screen.plane is .Some(_)
                             screen.player.push(p)
                             a.watching = .Some(Watching {
@@ -702,14 +705,15 @@ priv fn window_loop(
                                 stage: "Connecting..."
                             })
                         }
-                        .None => {
+                        .Err(msg) => {
                             a.plane_attached = false
-                            a.tell("Could not open stream URL")
+                            a.tell(msg)
                         }
                     }
                 }
                 .StopPlayback => {
                     save_active_vod_resume(mut a, screen)
+                    if !screen.player.is_empty() { screen.player[0].quit() }
                     close_player_only(mut screen, relay)
                     a.plane_attached = false
                     bloodtv.window.set_now_playing("", "", false)
@@ -717,7 +721,7 @@ priv fn window_loop(
                 }
                 .TogglePause => {
                     if !screen.player.is_empty() {
-                        if screen.player[0].wants_play {
+                        if screen.player[0].wants_play() {
                             screen.player[0].pause()
                         } else {
                             screen.player[0].play()
@@ -737,13 +741,20 @@ priv fn window_loop(
                     if !screen.player.is_empty() { screen.player[0].select_subtitle(idx) }
                 }
                 .ToggleFullscreen => {
-                    let host = r.window_handle(.Main)
-                    if host != 0 { bloodtv.window.toggle_fullscreen(host) }
+                    if !(std.os.target() is .MacOs) && !screen.player.is_empty() {
+                        // Linux: the video is in mpv's window, so that is what goes fullscreen.
+                        screen.player[0].toggle_fullscreen()
+                    } else {
+                        let host = r.window_handle(.Main)
+                        if host != 0 { bloodtv.window.toggle_fullscreen(host) }
+                    }
                 }
                 .ToggleFloat(to_float) => {
                     let target: Win = if to_float { .Float } else { .Main }
                     if !screen.player.is_empty() {
-                        attach_plane(mut screen, mut r, target, screen.player[0].raw())
+                        // Linux: keep mpv's window above others instead of a floating video window.
+                        screen.player[0].set_on_top(to_float)
+                        if screen.player[0].raw() is .Some(raw) { attach_plane(mut screen, mut r, target, raw) }
                         a.plane_attached = screen.plane is .Some(_)
                     }
                 }
@@ -946,7 +957,7 @@ priv fn window_loop(
             if screen.plane is .None || screen.plane_win != want_win {
                 let host = r.window_handle(want_win)
                 if host != 0 {
-                    attach_plane(mut screen, mut r, want_win, screen.player[0].raw())
+                    if screen.player[0].raw() is .Some(raw) { attach_plane(mut screen, mut r, want_win, raw) }
                     a.plane_attached = screen.plane is .Some(_)
                     changed = true
                 }
@@ -957,6 +968,11 @@ priv fn window_loop(
         if !screen.player.is_empty() {
             screen.player[0].tend()
             let pst = screen.player[0].state()
+            // Linux: the user closed mpv's window (or mpv exited), so go back to the guide.
+            if pst == .Failed(bloodtv.player.MPV_CLOSED) {
+                a.hear(.StopWatching)
+                changed = true
+            }
             let rst = relay.status()
             match move a.watching {
                 .Some(w) => {
@@ -1130,7 +1146,7 @@ priv fn declare_shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {
     sh.every("tick", std.time.millis(120), .Tick)
 }
 
-priv fn close_player_only(mut screen: Screen, relay: bloodtv.relay.Relay) needs { bloodtv.player.Av, bloodtv.window.Layers, mackit.base.Cf } {
+priv fn close_player_only(mut screen: Screen, relay: bloodtv.relay.Relay) needs { bloodtv.player.Av, bloodtv.window.Layers, mackit.base.Cf, std.sys.Net } {
     if screen.plane is .Some(pl) {
         pl.close()
         screen.plane = .None
@@ -1143,7 +1159,8 @@ priv fn close_player_only(mut screen: Screen, relay: bloodtv.relay.Relay) needs 
     relay.stop_stream()
 }
 
-priv fn close_screen(mut screen: Screen, relay: bloodtv.relay.Relay) needs { bloodtv.player.Av, bloodtv.window.Layers, bloodtv.window.MediaDeck, mackit.base.Cf } {
+priv fn close_screen(mut screen: Screen, relay: bloodtv.relay.Relay) needs { bloodtv.player.Av, bloodtv.window.Layers, bloodtv.window.MediaDeck, mackit.base.Cf, std.sys.Net, std.sys.Clock } {
+    if !screen.player.is_empty() { screen.player[0].quit() }
     close_player_only(mut screen, relay)
     if screen.media_keys is .Some(mk) {
         mk.close()

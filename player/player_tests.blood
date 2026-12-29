@@ -60,3 +60,40 @@ test "MacPlayer open, raw, tend, state, pause, play, volume, mute, and idempoten
         }
     }
 }
+
+test "Player dispatches to the platform player and rejects unsupported URLs" {
+    provide { std.sys.Host, Av, mackit.base.Cf } {
+        assert Player.open("ftp://x/y", "", "", 1.0, false, MpvConfig { headless: true }) is .Err(_)
+        if !(std.os.target() is .Linux) || !have_mpv() { return }
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-mpv-")?
+        defer { let _ = try dir.close() }
+        let cfg = MpvConfig { headless: true, socket_path: std.path.join(dir.path(), "p.sock") }
+        let opened = Player.open("av://lavfi:testsrc=duration=30", "UA, 1", "https://r/", 0.5, false, cfg)
+        assert opened is .Ok(_)
+        if move opened is .Ok(p) {
+            assert p.raw() is .None
+            assert p.wants_play()
+            for _ in 0..250u64 {
+                p.tend()
+                if p.state() == .Playing { break }
+                std.time.sleep(std.time.millis(20))
+            }
+            assert p.state() == .Playing
+            p.pause()
+            assert !p.wants_play()
+            p.play()
+            p.set_volume(0.3)
+            p.set_muted(true)
+            p.set_on_top(true)
+            p.toggle_fullscreen()
+            p.seek(1.0)
+            let _ = p.tracks()
+            p.select_audio(0)
+            p.select_subtitle(.None)
+            let _ = p.position_seconds()
+            let _ = p.duration_seconds()
+            p.quit()
+            p.close()
+        }
+    }
+}
