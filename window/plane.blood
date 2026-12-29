@@ -37,6 +37,7 @@ pub struct Plane {
 }
 
 pub fn Plane.open(host: u64, player: mackit.base.Ref) -> Option<Plane> needs { mackit.base.Cf, mackit.base.Runtime, AppKit, Layers } {
+    if !(std.os.target() is .MacOs) { return .None }
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
     let win = AppKit.window_of(host)?
@@ -65,10 +66,12 @@ priv fn find_metal_view(root: mackit.base.Ref) -> Option<mackit.base.Ref> needs 
 }
 
 pub fn Plane.is_ready(p: Plane) -> bool needs { Layers } {
+    if !(std.os.target() is .MacOs) { return false }
     Layers.is_ready(p.layer) != 0
 }
 
 pub fn Plane.close(p: Plane) needs { mackit.base.Cf, Layers } {
+    if !(std.os.target() is .MacOs) { return }
     Layers.remove(p.view)
     Layers.set_player(p.layer, .None)
     mackit.base.Cf.release(p.view)

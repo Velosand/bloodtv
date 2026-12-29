@@ -175,6 +175,7 @@ priv fn build_request(url: str, user_agent: str, referrer: str) -> Option<mackit
 
 /// Performs a one-shot HTTP/HTTPS GET request via macOS NSURLSession.
 pub fn fetch_url(url: str, opts: RequestOpts, keep_going: () -> bool) -> FetchReply needs { Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } fails { NetError } {
+    if !(std.os.target() is .MacOs) { fail .Offline }
     if !url.starts_with("http://") && !url.starts_with("https://") { fail .BadUrl }
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
@@ -259,6 +260,7 @@ pub fn stream_url(
     on_chunk: ([u8]) -> bool,
 ) needs { Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } fails { NetError } {
     if !url.starts_with("http://") && !url.starts_with("https://") { fail .BadUrl }
+    if !(std.os.target() is .MacOs) { fail .Offline }
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
 

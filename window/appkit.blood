@@ -37,11 +37,13 @@ pub shareable extern service AppKit {
 }
 
 pub fn is_fullscreen(host: u64) -> bool needs { AppKit } {
+    if !(std.os.target() is .MacOs) { return false }
     let .Some(win) = AppKit.window_of(host) else { return false }
     (AppKit.style_mask(win) & FULLSCREEN_MASK) != 0
 }
 
 pub fn toggle_fullscreen(host: u64) needs { AppKit } {
+    if !(std.os.target() is .MacOs) { return }
     if AppKit.window_of(host) is .Some(win) {
         AppKit.toggle_fullscreen(win, .None)
     }
@@ -50,6 +52,7 @@ pub fn toggle_fullscreen(host: u64) needs { AppKit } {
 /// Styles the About dialog window like a standard macOS About panel:
 /// non-resizable, minimize/zoom disabled (only red close button active), and centered.
 pub fn configure_about_window(host: u64) needs { AppKit } {
+    if !(std.os.target() is .MacOs) { return }
     let .Some(win) = AppKit.window_of(host) else { return }
     let mask = AppKit.style_mask(win)
     let stripped = mask & ~(MINIATURIZABLE_MASK | RESIZABLE_MASK)

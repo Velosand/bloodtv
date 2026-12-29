@@ -97,6 +97,7 @@ pub struct MacPlayer {
 
 /// Opens a live or VOD URL in AVPlayer.
 pub fn MacPlayer.open(url: str, volume: f32, muted: bool) -> Option<MacPlayer> needs { Av, mackit.base.Cf } {
+    if !(std.os.target() is .MacOs) { return .None }
     if !url.starts_with("http://") && !url.starts_with("https://") && !url.starts_with("file://") { return .None }
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
@@ -119,6 +120,7 @@ pub fn MacPlayer.raw(p: MacPlayer) -> mackit.base.Ref { p.player }
 
 /// Drives playback startup once AVPlayerItem reaches ReadyToPlay.
 pub fn MacPlayer.tend(mut p: MacPlayer) needs { Av } {
+    if !(std.os.target() is .MacOs) { return }
     if p.closed { return }
     if !p.started {
         if Av.item_status(p.item) == 1 {
@@ -133,6 +135,7 @@ pub fn MacPlayer.tend(mut p: MacPlayer) needs { Av } {
 }
 
 pub fn MacPlayer.state(p: MacPlayer) -> PlayState needs { Av, mackit.base.Cf } {
+    if !(std.os.target() is .MacOs) { return .Paused }
     if p.closed { return .Paused }
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
@@ -154,41 +157,48 @@ pub fn MacPlayer.state(p: MacPlayer) -> PlayState needs { Av, mackit.base.Cf } {
 }
 
 pub fn MacPlayer.play(mut p: MacPlayer) needs { Av } {
+    if !(std.os.target() is .MacOs) { return }
     if p.closed { return }
     p.wants_play = true
     Av.play(p.player)
 }
 
 pub fn MacPlayer.pause(mut p: MacPlayer) needs { Av } {
+    if !(std.os.target() is .MacOs) { return }
     if p.closed { return }
     p.wants_play = false
     Av.pause(p.player)
 }
 
 pub fn MacPlayer.set_volume(p: MacPlayer, volume: f32) needs { Av } {
+    if !(std.os.target() is .MacOs) { return }
     if p.closed { return }
     Av.set_volume(p.player, volume)
 }
 
 pub fn MacPlayer.set_muted(p: MacPlayer, muted: bool) needs { Av } {
+    if !(std.os.target() is .MacOs) { return }
     if p.closed { return }
     Av.set_muted(p.player, if muted { 1 } else { 0 })
 }
 
 /// Returns the current playback position in seconds (0.0 if unknown/closed).
 pub fn MacPlayer.position_seconds(p: MacPlayer) -> f64 needs { Av } {
+    if !(std.os.target() is .MacOs) { return 0.0 }
     if p.closed { return 0.0 }
     Av.current_time(p.player).seconds()
 }
 
 /// Returns the current item's total duration in seconds (0.0 for live streams or unknown).
 pub fn MacPlayer.duration_seconds(p: MacPlayer) -> f64 needs { Av } {
+    if !(std.os.target() is .MacOs) { return 0.0 }
     if p.closed { return 0.0 }
     Av.item_duration(p.item).seconds()
 }
 
 /// Seeks playback to `seconds` (used for VOD and Series episode resume).
 pub fn MacPlayer.seek(p: MacPlayer, seconds: f64) needs { Av } {
+    if !(std.os.target() is .MacOs) { return }
     if p.closed || seconds < 0.0 { return }
     Av.seek_to_time(p.player, Moment.from_seconds(seconds))
 }
@@ -196,6 +206,7 @@ pub fn MacPlayer.seek(p: MacPlayer, seconds: f64) needs { Av } {
 /// Queries available audio (`AVMediaCharacteristicAudible`) and subtitle (`AVMediaCharacteristicLegible`)
 /// tracks from the active `AVPlayerItem`'s asset.
 pub fn MacPlayer.tracks(p: MacPlayer) -> TrackList needs { Av, mackit.base.Cf } {
+    if !(std.os.target() is .MacOs) { return TrackList {} }
     let out = TrackList {}
     if p.closed || Av.item_status(p.item) != 1 { return out }
     let pool = mackit.base.Cf.push()
@@ -207,12 +218,14 @@ pub fn MacPlayer.tracks(p: MacPlayer) -> TrackList needs { Av, mackit.base.Cf } 
 
 /// Selects an audio track by index in the `AVMediaCharacteristicAudible` group.
 pub fn MacPlayer.select_audio(p: MacPlayer, idx: u64) needs { Av, mackit.base.Cf } {
+    if !(std.os.target() is .MacOs) { return }
     if p.closed { return }
     select_group_track(p.item, "AVMediaCharacteristicAudible", .Some(idx))
 }
 
 /// Selects a subtitle track by index, or disables subtitles when `idx` is `.None`.
 pub fn MacPlayer.select_subtitle(p: MacPlayer, idx: Option<u64>) needs { Av, mackit.base.Cf } {
+    if !(std.os.target() is .MacOs) { return }
     if p.closed { return }
     select_group_track(p.item, "AVMediaCharacteristicLegible", idx)
 }
@@ -260,6 +273,7 @@ priv fn select_group_track(item: mackit.base.Ref, characteristic: str, idx: Opti
 }
 
 pub fn MacPlayer.close(mut p: MacPlayer) needs { Av, mackit.base.Cf } {
+    if !(std.os.target() is .MacOs) { return }
     if p.closed { return }
     p.closed = true
     p.wants_play = false

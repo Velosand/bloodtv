@@ -14,6 +14,11 @@ test "MacPlayer open, raw, tend, state, pause, play, volume, mute, and idempoten
     provide { Av, mackit.base.Cf } {
         // Empty URL returns None
         assert MacPlayer.open("", 1.0, false) is .None
+        // AVFoundation exists only on macOS; elsewhere MacPlayer.open always answers None.
+        if !(std.os.target() is .MacOs) {
+            assert MacPlayer.open("http://127.0.0.1:9/live.m3u8", 0.8, false) is .None
+            return
+        }
 
         // Valid URL initializes AVPlayer & AVPlayerItem and handles full control lifecycle
         let opened = MacPlayer.open("http://127.0.0.1:9/live.m3u8", 0.8, false)

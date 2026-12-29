@@ -79,6 +79,7 @@ pub struct AppMenu {
 
 /// Installs "About BloodTV" and "Check for Updates…" into the macOS application menu bar.
 pub fn AppMenu.install() -> AppMenu needs { AppMenuHost, mackit.base.Cf, mackit.base.Runtime } {
+    if !(std.os.target() is .MacOs) { return AppMenu { ear: mackit.base.ref_at(1), active: false } }
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
     let cls = mackit.base.class(c"BloodTvMenuTarget", mackit.base.Runtime.c_object()) { made =>
@@ -221,6 +222,7 @@ pub fn AppMenu.install() -> AppMenu needs { AppMenuHost, mackit.base.Cf, mackit.
 
 /// Drains any pending macOS menu bar commands.
 pub fn AppMenu.poll(m: AppMenu) -> Vec<MenuCmd> needs { mackit.base.Cf, mackit.base.Runtime } {
+    if !(std.os.target() is .MacOs) { return [] }
     let out: Vec<MenuCmd> = []
     if !m.active { return out }
     let mem = mackit.base.Runtime.memory(m.ear)
@@ -240,6 +242,6 @@ pub fn AppMenu.poll(m: AppMenu) -> Vec<MenuCmd> needs { mackit.base.Cf, mackit.b
 }
 
 pub fn AppMenu.close(m: AppMenu) needs { mackit.base.Cf } {
-    if !m.active { return }
+    if !(std.os.target() is .MacOs) || !m.active { return }
     mackit.base.Cf.release(m.ear)
 }

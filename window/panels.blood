@@ -19,6 +19,7 @@ priv const MODAL_OK: i64 = 1
 
 /// Prompts the user to select a local M3U / M3U8 playlist file.
 pub fn ask_playlist_file() -> Option<str> needs { mackit.base.Cf, Panels } {
+    if !(std.os.target() is .MacOs) { return .None }
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
     let panel = Panels.open(Panels.c_open())?
@@ -30,6 +31,7 @@ pub fn ask_playlist_file() -> Option<str> needs { mackit.base.Cf, Panels } {
 
 /// Prompts the user to choose a destination path for exporting a BloodTV JSON backup.
 pub fn ask_export_backup_file() -> Option<str> needs { mackit.base.Cf, Panels } {
+    if !(std.os.target() is .MacOs) { return .None }
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
     let panel = Panels.save(Panels.c_save())?
@@ -42,6 +44,7 @@ pub fn ask_export_backup_file() -> Option<str> needs { mackit.base.Cf, Panels } 
 
 /// Prompts the user to choose a BloodTV JSON backup file to import.
 pub fn ask_import_backup_file() -> Option<str> needs { mackit.base.Cf, Panels } {
+    if !(std.os.target() is .MacOs) { return .None }
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
     let panel = Panels.open(Panels.c_open())?

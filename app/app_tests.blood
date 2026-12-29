@@ -550,6 +550,8 @@ priv fn make_test_app(dir: str, version: str) -> str needs { std.sys.Fs, std.sys
 }
 
 test "install_update swaps in a verified app and leaves the old one alone on every failed check" {
+    // The updater swaps signed macOS app bundles (codesign, ditto); Linux builds update through their package.
+    if !(std.os.target() is .MacOs) { return }
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("bloodtv-update-")?
         defer { let _ = try dir.close() }
