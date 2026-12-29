@@ -1,4 +1,5 @@
 build/
+.blood/
 release.sh
 .DS_Store
 *.png

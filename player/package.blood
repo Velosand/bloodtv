@@ -1,6 +1,7 @@
 /// Native macOS video playback via AVFoundation.
 Package {
     name: "bloodtv.player"
+    version: "0.6.5"
     caps: []
     deps: [
         Dep { name: "mackit.base", source: .Git { url: "https://github.com/erik-kroon/mackit.git", tag: "v0.1.0", path: "base" }, allow_ffi: true }
