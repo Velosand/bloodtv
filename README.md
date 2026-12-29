@@ -2,9 +2,9 @@
 
 # BloodTV
 
-**A 3.4 MB native macOS & 4.4 MB Android TV IPTV player — powered by a shared [Blood](https://github.com/anomalyco/blood) core.**
+**A 3.4 MB native macOS, Linux & 4.4 MB Android TV IPTV player — powered by a shared [Blood](https://github.com/anomalyco/blood) core.**
 
-Built in [Blood](https://github.com/anomalyco/blood) with native `AVFoundation` / `Metal` / `NSURLSession` on macOS, plus a shared `libbloodtv_core.so` (621 KB ARM64) powering the Android TV Compose + Media3 ExoPlayer APK.
+Built in [Blood](https://github.com/anomalyco/blood) with native `AVFoundation` / `Metal` / `NSURLSession` on macOS, Vulkan + libcurl + a single persistent `mpv` on Linux, plus a shared `libbloodtv_core.so` (621 KB ARM64) powering the Android TV Compose + Media3 ExoPlayer APK.
 
 <p>
   <a href="https://github.com/isbkch/bloodtv/releases/latest"><img src="docs/images/download.svg" width="290" height="46" alt="Download BloodTV for macOS (Apple Silicon)"></a>
@@ -104,6 +104,25 @@ Or install it by hand:
 
 Later versions install from inside the app: choose **Check for Updates** in the sidebar (`Cmd+U`). BloodTV verifies the download's checksum, Developer ID signature, and notarization before replacing itself.
 
+### Linux (x86_64, Wayland or X11)
+
+Download `bloodtv_0.6.5_amd64.deb` or `BloodTV-0.6.5-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest).
+
+Debian / Ubuntu (pulls in `mpv`, libcurl and the Vulkan/font libraries):
+
+```sh
+sudo apt install ./bloodtv_0.6.5_amd64.deb
+```
+
+Any other distribution: install `mpv`, libcurl, a Vulkan driver (Mesa), Wayland or X11, xkbcommon, FreeType, HarfBuzz and Fontconfig, then unpack and run:
+
+```sh
+tar -xzf BloodTV-0.6.5-linux-x86_64.tar.gz
+./BloodTV/bloodtv
+```
+
+On Linux the guide, search, EPG and TV Guide are drawn by BloodTV; channels play in one long-lived **mpv** window with hardware decoding (`--hwdec=auto-safe`). Changing channel sends `loadfile` to the running mpv over its JSON IPC socket, so zapping starts no new process and opens no second upstream connection. mpv plays raw MPEG-TS, HLS and header-protected streams directly, so the localhost relay stays out of the playback path. Not on Linux yet: BloodTV's own OSD over the video, the floating PiP window (`P` keeps mpv's window on top instead), media keys, and in-app updates (update through your package). Library, cache and logos live in `$XDG_DATA_HOME/BloodTV` (default `~/.local/share/BloodTV`). Use `Ctrl` wherever this README says `Cmd`.
+
 ### Android TV (64-bit `arm64-v8a`, Android 9+ / API 28+)
 
 Compatible with **Nvidia Shield TV Pro**, **Google TV Streamer**, 64-bit Android TV boxes, and Android tablets/phones (includes `LEANBACK_LAUNCHER` banner, full D-Pad remote navigation, Media3 ExoPlayer native MPEG-TS/HLS/MKV playback, and the 621 KB Blood `libbloodtv_core.so` engine):
@@ -160,6 +179,17 @@ blood test
 open build/BloodTV.app
 ```
 
+### Linux
+
+On Debian/Ubuntu, `./scripts/setup_linux_deps` installs everything the Linux build needs (uses `sudo`): Clang ≥ 19 (Blood's Linux UI uses C23 `#embed`), the Wayland/X11, font and libcurl dev packages, `mpv`, `lintian`, and wgpu-native v29 into `/usr/local`. Then, with Blood `0.0.25` installed as above:
+
+```sh
+export BLOOD_CC=$(command -v clang-20)   # if the script printed this line
+blood test
+./scripts/coverage                       # same >= 90% gate as macOS
+./scripts/bundle_linux                   # build/BloodTV-<ver>-linux-x86_64.tar.gz and build/bloodtv_<ver>_amd64.deb
+```
+
 You can also pass a local `.m3u`/`.m3u8` file or playlist URL directly on the command line:
 
 ```sh
@@ -209,10 +239,10 @@ BloodTV is organized into 8 cleanly separated Blood packages plus the Android TV
 | [`core/`](core/) | Pure logic (zero FFI): M3U/M3U8 parser, Xtream Codes Live/VOD decoders, XMLTV EPG & gzip, fuzzy search, and 188-byte MPEG-TS → Live HLS segmenter |
 | [`core_ffi/`](core_ffi/) | Stateless C-ABI shared library (`libbloodtv_core.so`, 621 KB stripped ARM64) cross-compiled with `blood build --emit cdylib --target aarch64-linux-android` |
 | [`android/`](android/) | Android TV APK (Jetpack Compose 10-foot D-Pad UI + Media3 ExoPlayer + thin C JNI bridge to `libbloodtv_core.so`) |
-| [`sources/`](sources/) | macOS `NSURLSession` networking (one-shot HTTP GET + live chunked streaming with custom headers) |
+| [`sources/`](sources/) | Networking: macOS `NSURLSession`, Linux libcurl (`curl_shim.c`) — one-shot HTTP GET + live chunked streaming with custom headers |
 | [`relay/`](relay/) | Localhost-only secret-token HTTP server serving live segmented `.m3u8`/`.ts` and proxied HLS playlists |
-| [`player/`](player/) | Native macOS `AVFoundation` (`AVPlayer`, `AVPlayerItem`, display sleep prevention) |
-| [`window/`](window/) | AppKit bridge: `AVPlayerLayer` video plane under `UiMetalView`, `NSOpenPanel`, fullscreen toggle |
+| [`player/`](player/) | `Player`: macOS `AVFoundation` (`AVPlayer`, `AVPlayerItem`, display sleep prevention); Linux: one persistent `mpv` driven over JSON IPC (`mpv.blood`, `mpv_ipc.blood`) |
+| [`window/`](window/) | AppKit bridge: `AVPlayerLayer` video plane under `UiMetalView`, `NSOpenPanel`, fullscreen toggle; Linux: `zenity`/`kdialog` file pickers, XDG data folder |
 | [`app/`](app/) | Application state (`model.blood`), Metal GPU views (`view.blood`), macOS self-update (`update.blood`), main event loop & headless `look` (`run.blood`) |
 | [`program/`](program/) | Thin CLI & app entry point (`main.blood`) |
 

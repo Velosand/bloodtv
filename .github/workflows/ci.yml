@@ -49,6 +49,64 @@ jobs:
           fi
           echo "OK: only Apple system frameworks/libraries are linked."
 
+  linux:
+    name: Linux (Check, Test, Coverage & Packages)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Install Linux build dependencies (Clang 20, wgpu-native, mpv)
+        run: |
+          set -euo pipefail
+          ./scripts/setup_linux_deps
+          echo "BLOOD_CC=$(command -v clang-20)" >> "$GITHUB_ENV"
+
+      - name: Setup Blood
+        uses: ./.github/actions/setup-blood
+
+      - name: Check workspace
+        run: blood check
+
+      - name: Run tests & LLVM PGO coverage gate (>= 90%)
+        run: ./scripts/coverage
+
+      - name: Build tarball & .deb
+        run: ./scripts/bundle_linux
+
+      - name: Verify packages
+        run: |
+          set -euo pipefail
+          deb=$(ls build/bloodtv_*_amd64.deb)
+          dpkg-deb --info "$deb"
+          dpkg-deb --contents "$deb"
+          lintian --fail-on error "$deb"
+          x="$(mktemp -d)"
+          dpkg-deb -x "$deb" "$x"
+          readelf -d "$x/usr/bin/bloodtv" | grep -q 'RUNPATH.*\[/usr/lib/bloodtv\]'
+          echo "Linked libraries:"
+          LD_LIBRARY_PATH="$x/usr/lib/bloodtv" ldd "$x/usr/bin/bloodtv"
+          bad="$(LD_LIBRARY_PATH="$x/usr/lib/bloodtv" ldd "$x/usr/bin/bloodtv" | awk '/=>/ {print $3}' | grep -Ev "^(/lib/|/usr/lib/|$x/usr/lib/bloodtv/)" || true)"
+          if [[ -n "$bad" ]]; then
+            echo "::error::Unexpected libraries linked into BloodTV:"
+            echo "$bad"
+            exit 1
+          fi
+          t="$(mktemp -d)"
+          tar -xzf build/BloodTV-*-linux-x86_64.tar.gz -C "$t"
+          "$t/BloodTV/bloodtv" look guide "$t/guide.png"
+          test -s "$t/guide.png"
+
+      - name: Upload Linux packages
+        uses: actions/upload-artifact@v7
+        with:
+          name: bloodtv-linux
+          path: |
+            build/BloodTV-*-linux-x86_64.tar.gz
+            build/bloodtv_*_amd64.deb
+            build/SHA256SUMS-linux.txt
+
   android:
     name: Android TV (core_ffi & APK)
     runs-on: ubuntu-latest
