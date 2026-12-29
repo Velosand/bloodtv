@@ -72,4 +72,16 @@ test "cached guide rows and sidebar items never go stale" {
     assert matches_fresh_view(a, mut v)
     a.hear(.ShiftEpgWindow(2))
     assert matches_fresh_view(a, mut v)
+    a.hear(.SetLanguage("tr"))
+    assert matches_fresh_view(a, mut v)
+
+    // The list again, in each language, with a group and a channel that change form in Arabic
+    a.hear(.ToggleTvGuide)
+    chs[4].name = "قناة الأخبار"
+    chs[4].group = "أخبار"
+    a.set_channels("P", chs.clone())
+    for code in ["en", "ar", "tr", ""] {
+        a.hear(.SetLanguage(code.clone()))
+        assert matches_fresh_view(a, mut v)
+    }
 }

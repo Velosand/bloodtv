@@ -15,13 +15,13 @@ priv struct FetchResult {
     channels: Vec<bloodtv.core.Channel>
     series: Vec<bloodtv.core.SeriesItem> = []
     epg_url: Option<str>
-    error: str
+    error: Option<Text> = .None
     series_info: Option<bloodtv.core.SeriesInfo> = .None
 }
 
 priv struct EpgResult {
     epg: bloodtv.core.Epg
-    error: str
+    error: Option<Text> = .None
 }
 
 priv struct Screen {
@@ -31,6 +31,7 @@ priv struct Screen {
     route_picker: Option<bloodtv.window.RoutePicker> = .None
     media_keys: Option<bloodtv.window.MediaKeys> = .None
     app_menu: Option<bloodtv.window.AppMenu> = .None
+    menu_lang: Option<Lang> = .None
     about_configured: bool = false
     last_now_playing: str = ""
 }
@@ -54,6 +55,7 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
     let cache_path = std.path.join(support, "cache.db")
 
     let a = App.with_samples()
+    if script.is_empty() { a.system_lang = Lang.pick(bloodtv.window.preferred_languages().view_of()) }
     a.now_unix = std.time.wall_ns() / 1_000_000_000
     let saved_raw: Option<str> = try std.sys.Fs.read_text(lib_path)
     if saved_raw is .Some(raw) {
@@ -86,7 +88,7 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
                 let n = cached.channels.len()
                 let stale = cached.updated_unix <= 0 || (a.now_unix - cached.updated_unix) > CACHE_STALE_SECS
                 a.set_channels(cached.title, move cached.channels)
-                a.tell("Loaded ${n} cached channels")
+                a.tell(.CachedChannels(n))
                 if !cached.epg_url.is_empty() && a.library.epg_url.is_empty() {
                     a.library.epg_url = cached.epg_url
                 }
@@ -316,17 +318,17 @@ priv fn run_playlist_fetcher(
                                 title: title.clone()
                                 channels: chs
                                 epg_url: epg_u
-                                error: ""
+                                error: .None
                             }
                         }
-                        .Err(_) => FetchResult { title: title.clone(), channels: [], epg_url: .None, error: "Playlist is not valid UTF-8" }
+                        .Err(_) => FetchResult { title: title.clone(), channels: [], epg_url: .None, error: .Some(.PlaylistNotText) }
                     }
-                    .Err(e) => FetchResult { title: title.clone(), channels: [], epg_url: .None, error: "Failed to fetch playlist (${e.describe()})" }
+                    .Err(e) => FetchResult { title: title.clone(), channels: [], epg_url: .None, error: .Some(.PlaylistFailed(e)) }
                 }
             }
             .Xtream(title, cfg, cache_key) => {
                 let res = fetch_xtream_source(title, cfg, stop)
-                if res.error.is_empty() && !res.channels.is_empty() {
+                if res.error is .None && !res.channels.is_empty() {
                     let _ = save_playlist_cache(cache_path, cache_key, res.title, res.channels.view_of(), res.epg_url ?? "", now_unix)
                 }
                 res
@@ -354,9 +356,9 @@ priv fn fetch_xtream_source(
     let channels: Vec<bloodtv.core.Channel> = match live_res {
         .Ok(r) => match (try std.text.from_utf8_slice(r.body.view_of())) {
             .Ok(t) => bloodtv.core.parse_xtream_live(cfg, t, live_cats)
-            .Err(_) => return FetchResult { title: title.clone(), channels: [], epg_url: .None, error: "Xtream response is not valid UTF-8" }
+            .Err(_) => return FetchResult { title: title.clone(), channels: [], epg_url: .None, error: .Some(.XtreamNotText) }
         }
-        .Err(e) => return FetchResult { title: title.clone(), channels: [], epg_url: .None, error: "Xtream login failed (${e.describe()})" }
+        .Err(e) => return FetchResult { title: title.clone(), channels: [], epg_url: .None, error: .Some(.XtreamFailed(e)) }
     }
 
     // Also fetch VOD Movies categories & streams (best-effort)
@@ -396,7 +398,7 @@ priv fn fetch_xtream_source(
         channels: channels
         series: series
         epg_url: .Some(cfg.epg_url())
-        error: ""
+        error: .None
     }
 }
 
@@ -412,12 +414,12 @@ priv fn fetch_xtream_series_info(
                 title: ""
                 channels: []
                 epg_url: .None
-                error: ""
+                error: .None
                 series_info: .Some(bloodtv.core.parse_xtream_series_info(cfg, series_id, t))
             }
-            .Err(_) => FetchResult { title: "", channels: [], epg_url: .None, error: "Series info is not valid UTF-8" }
+            .Err(_) => FetchResult { title: "", channels: [], epg_url: .None, error: .Some(.SeriesNotText) }
         }
-        .Err(e) => FetchResult { title: "", channels: [], epg_url: .None, error: "Failed to fetch series info (${e})" }
+        .Err(e) => FetchResult { title: "", channels: [], epg_url: .None, error: .Some(.SeriesFailed(e)) }
     }
 }
 
@@ -436,16 +438,16 @@ priv fn run_epg_fetcher(
             std.time.sleep(std.time.millis(40))
             continue
         }
-        let raw: Result<Vec<u8>, str> = if loc.starts_with("http://") || loc.starts_with("https://") {
+        let raw: Result<Vec<u8>, Text> = if loc.starts_with("http://") || loc.starts_with("https://") {
             let opts = bloodtv.sources.RequestOpts { max_bytes: 67_108_864, timeout_secs: 45.0 }
             match (try bloodtv.sources.fetch_url(loc, opts, { => !stop.with({ c => c.load(.Acquire) }) })) {
                 .Ok(reply) => .Ok(reply.body)
-                .Err(e) => .Err("Failed to fetch EPG (${e})")
+                .Err(e) => .Err(.EpgFailed(e))
             }
         } else {
             match (try std.sys.Fs.read(loc)) {
                 .Ok(bytes) => .Ok(bytes)
-                .Err(_) => .Err("Could not read EPG file: ${loc}")
+                .Err(_) => .Err(.CannotReadEpg(loc.clone()))
             }
         }
         let now_unix = std.time.wall_ns() / 1_000_000_000
@@ -455,9 +457,9 @@ priv fn run_epg_fetcher(
                 if epg.total_programs > 0 {
                     let _ = save_epg_cache(cache_path, loc, epg, now_unix - 7200, now_unix)
                 }
-                EpgResult { epg, error: "" }
+                EpgResult { epg, error: .None }
             }
-            .Err(msg) => EpgResult { epg: bloodtv.core.Epg.empty(), error: msg }
+            .Err(msg) => EpgResult { epg: bloodtv.core.Epg.empty(), error: .Some(msg) }
         }
         inbox.with_mutex { mut out => out.push(item) }
     }
@@ -545,6 +547,10 @@ priv fn window_loop(
         if !headless && screen.app_menu is .None && r.window_handle(.Main) != 0 {
             screen.app_menu = .Some(bloodtv.window.AppMenu.install())
         }
+        if screen.app_menu is .Some(am) && screen.menu_lang != .Some(a.lang()) {
+            screen.menu_lang = .Some(a.lang())
+            am.retitle(menu_titles(a.lang()))
+        }
 
         if headless {
             if script_idx < script.len() {
@@ -596,22 +602,22 @@ priv fn window_loop(
             if res.series_info is .Some(sinfo) {
                 let ep_count = sinfo.episodes.len()
                 a.set_series_info(move sinfo)
-                a.tell("Loaded ${ep_count} episodes")
+                a.tell(.LoadedEpisodes(ep_count))
                 continue
             }
             a.loading_playlist = false
             a.loading_series_info = false
-            if !res.error.is_empty() {
-                a.tell(res.error)
+            if res.error is .Some(why) {
+                a.tell(why)
             } else {
                 let count = res.channels.len()
                 let ser_count = res.series.len()
                 a.set_channels(res.title, move res.channels)
                 a.set_series(move res.series)
                 if ser_count > 0 {
-                    a.tell("Loaded ${count} channels & ${ser_count} series")
+                    a.tell(.LoadedChannelsAndSeries(count, ser_count))
                 } else {
-                    a.tell("Loaded ${count} channels")
+                    a.tell(.LoadedChannels(count))
                 }
                 if res.epg_url is .Some(epg_u) && a.library.epg_url.is_empty() {
                     a.loading_epg = true
@@ -625,12 +631,12 @@ priv fn window_loop(
         for eres in move epg_arrived {
             changed = true
             a.loading_epg = false
-            if !eres.error.is_empty() {
-                a.tell(eres.error)
+            if eres.error is .Some(why) {
+                a.tell(why)
             } else {
                 let n = eres.epg.total_programs
                 a.epg = move eres.epg
-                a.tell("Loaded EPG (${n} programmes)")
+                a.tell(.LoadedEpg(n))
             }
         }
 
@@ -714,7 +720,7 @@ priv fn window_loop(
                         })
                     } else {
                         clear_playback(mut a, mut screen, relay)
-                        a.tell("Could not open stream URL")
+                        a.tell(.CannotOpenStream)
                     }
                 }
                 .StopPlayback => {
@@ -757,7 +763,7 @@ priv fn window_loop(
                     if !headless { bloodtv.window.hide_cursor_until_move() }
                 }
                 .OpenFilePanel => {
-                    if bloodtv.window.ask_playlist_file() is .Some(path) {
+                    if bloodtv.window.ask_playlist_file(a.t(.ChoosePlaylist), a.t(.OpenPlaylist)) is .Some(path) {
                         let label = short_label(path)
                         let _ = a.library.add_playlist(bloodtv.core.PlaylistSource { name: label.clone(), location: path.clone(), is_file: true })
                         a.loading_playlist = true
@@ -775,7 +781,7 @@ priv fn window_loop(
                             let _ = save_playlist_cache(cache_path, key, title, chs.view_of(), epg_u ?? "", a.now_unix)
                             let count = chs.len()
                             a.set_channels(title, move chs)
-                            a.tell("Loaded ${count} channels from file")
+                            a.tell(.LoadedFromFile(count))
                             if epg_u is .Some(eu) && a.library.epg_url.is_empty() {
                                 a.loading_epg = true
                                 a.pending.push(.LoadEpg(eu))
@@ -783,7 +789,7 @@ priv fn window_loop(
                         }
                         .None => {
                             a.loading_playlist = false
-                            a.tell("Could not read playlist file: ${path}")
+                            a.tell(.CannotReadPlaylist(path))
                         }
                     }
                 }
@@ -802,7 +808,7 @@ priv fn window_loop(
                             let n = cached.channels.len()
                             let stale = cached.updated_unix <= 0 || (a.now_unix - cached.updated_unix) > CACHE_STALE_SECS
                             a.set_channels(cached.title, move cached.channels)
-                            a.tell("Loaded ${n} cached channels")
+                            a.tell(.CachedChannels(n))
                             if stale {
                                 queue_playlist_fetch_effect(mut a, src)
                             }
@@ -859,7 +865,7 @@ priv fn window_loop(
                             }
                         }
                     } else {
-                        a.tell("Could not start LAN sync server")
+                        a.tell(.CannotStartSync)
                     }
                 }
                 .StopLanSync => {
@@ -885,34 +891,34 @@ priv fn window_loop(
                 }
                 .ExportBackupPanel => {
                     if !headless {
-                        if bloodtv.window.ask_export_backup_file() is .Some(path) {
+                        if bloodtv.window.ask_export_backup_file(a.t(.ExportPanel), a.t(.ExportPrompt)) is .Some(path) {
                             let json = bloodtv.core.export_backup_json(a.library, a.now_unix, false)
                             if (try std.sys.write_text(path, json)) is .Ok(_) {
-                                a.tell("Exported backup to ${short_label(path)}")
+                                a.tell(.ExportedTo(short_label(path)))
                             } else {
-                                a.tell("Failed to write backup file")
+                                a.tell(.ExportFailed)
                             }
                         }
                     }
                 }
                 .ImportBackupPanel => {
                     if !headless {
-                        if bloodtv.window.ask_import_backup_file() is .Some(path) {
+                        if bloodtv.window.ask_import_backup_file(a.t(.ImportPanel), a.t(.ImportPrompt)) is .Some(path) {
                             let read_bk: Option<str> = try std.sys.Fs.read_text(path)
                             if read_bk is .Some(raw) {
                                 if bloodtv.core.parse_backup_json(raw) is .Some(bundle) {
                                     let count = bloodtv.core.merge_backup(mut a.library, bundle, false)
                                     a.pending.push(.SaveLibrary)
-                                    a.tell("Imported ${count} playlists from backup")
+                                    a.tell(.ImportedPlaylists(count))
                                     if !a.library.playlists.is_empty() {
                                         let p = a.library.playlists[a.library.active_playlist].clone()
                                         a.pending.push(.LoadPlaylistCached(p))
                                     }
                                 } else {
-                                    a.tell("Invalid BloodTV backup JSON file")
+                                    a.tell(.BadBackup)
                                 }
                             } else {
-                                a.tell("Could not read backup file")
+                                a.tell(.CannotReadBackup)
                             }
                         }
                     }
@@ -971,18 +977,22 @@ priv fn window_loop(
             let rst = relay.status()
             match move a.watching {
                 .Some(w) => {
-                    let next_stage = match pst {
-                        .Loading => "Connecting..."
-                        .Playing => "Live"
-                        .Buffering => "Buffering..."
-                        .Paused => "Paused"
-                        .Failed(_) => "Failed"
+                    let next_stage: Stage = match pst {
+                        .Loading => .Connecting
+                        .Playing => .Live
+                        .Buffering => .Buffering
+                        .Paused => .Paused
+                        .Failed(_) => .Failed
                     }
-                    let next_err = match pst {
-                        .Failed(e) => e
-                        _ => rst.error.clone()
+                    let next_err: Option<Text> = match pst {
+                        .Failed(.Some(why)) => .Some(.FromSystem(why))
+                        .Failed(.None) => .Some(.PlaybackFailed)
+                        _ => match rst.error {
+                            .Some(e) => .Some(.StreamFailed(e))
+                            .None => .None
+                        }
                     }
-                    if next_stage == "Buffering..." {
+                    if next_stage == .Buffering {
                         w.buffering_ticks += 1
                         if w.buffering_ticks >= 85 && w.auto_retries < 2 {
                             w.buffering_ticks = 0
@@ -1004,7 +1014,7 @@ priv fn window_loop(
                         bloodtv.window.set_now_playing(w.channel.name, sub, !w.paused)
                     }
 
-                    if w.audio_tracks.is_empty() && next_stage == "Live" {
+                    if w.audio_tracks.is_empty() && next_stage == .Live {
                         let tl = screen.player[0].tracks()
                         if !tl.audio.is_empty() {
                             let auds: Vec<str> = []
@@ -1030,7 +1040,7 @@ priv fn window_loop(
                         }
                     }
 
-                    if w.channel.is_vod && next_stage == "Live" {
+                    if w.channel.is_vod && next_stage == .Live {
                         if !w.resume_applied {
                             w.resume_applied = true
                             let saved_pos = a.library.resume_position(w.channel.url)
@@ -1212,15 +1222,40 @@ priv fn close_screen(mut screen: Screen, relay: bloodtv.relay.Relay) needs { blo
     }
 }
 
+pub fn menu_titles(l: Lang) -> bloodtv.window.MenuTitles {
+    bloodtv.window.MenuTitles {
+        about: Text.AboutApp.say(l)
+        check_updates: Text.CheckForUpdatesMenu.say(l)
+        hide: Text.HideApp.say(l)
+        hide_others: Text.HideOthers.say(l)
+        show_all: Text.ShowAll.say(l)
+        quit: Text.QuitApp.say(l)
+        edit: Text.Edit.say(l)
+        undo: Text.Undo.say(l)
+        redo: Text.Redo.say(l)
+        cut: Text.Cut.say(l)
+        copy: Text.Copy.say(l)
+        paste: Text.Paste.say(l)
+        select_all: Text.SelectAll.say(l)
+        view: Text.View.say(l)
+        full_screen: Text.FullScreenMenu.say(l)
+        window: Text.Window.say(l)
+        minimize: Text.Minimize.say(l)
+        zoom: Text.Zoom.say(l)
+        close: Text.Close.say(l)
+    }
+}
+
 priv fn support_dir() -> str needs { std.sys.Env } {
     let home = std.sys.Env.var("HOME") ?? "."
     std.path.join(home, "Library/Application Support/BloodTV")
 }
 
-/// Renders a deterministic headless PNG screenshot of a BloodTV screen (`guide`, `player`, `dialog`, `epg`, `float`).
-pub fn render_look(page: str, out_path: str) -> bool needs { ui.WindowHost } {
+/// Renders a deterministic headless PNG screenshot of a BloodTV screen (`guide`, `player`, `dialog`, `epg`, `float`, `language`).
+pub fn render_look(page: str, out_path: str, lang: Lang) -> bool needs { ui.WindowHost } {
     let a = App.with_samples()
     a.headless_preview = true
+    a.system_lang = lang
     a.now_unix = 1_798_390_000
     let demo_m3u = """
 #EXTM3U
@@ -1256,13 +1291,13 @@ https://ntv1.akamaized.net/hls/live/2014075/NASA-NTV1-HLS/master.m3u8
 
     let win: Win = .Main
     match page {
-        "player" => {
+        "player" | "airplay" => {
             a.watching = .Some(Watching {
                 channel: a.channels[2].clone()
                 visible_index: 2
                 play_url: "http://127.0.0.1:52104/s/demo/1/live.m3u8"
                 route_badge: "TS -> HLS Relay"
-                stage: "Live"
+                stage: .Live
                 bytes_received: 1_842_000
                 segments_ready: 4
                 show_overlay: true
@@ -1271,6 +1306,7 @@ https://ntv1.akamaized.net/hls/live/2014075/NASA-NTV1-HLS/master.m3u8
                 audio_selected: 0
                 sub_tracks: ["English CC", "French"]
                 sub_selected: .Some(0)
+                on_airplay: page == "airplay"
             })
         }
         "tvguide" => {
@@ -1292,7 +1328,7 @@ https://ntv1.akamaized.net/hls/live/2014075/NASA-NTV1-HLS/master.m3u8
                 visible_index: 2
                 play_url: "http://127.0.0.1:52104/s/demo/1/live.m3u8"
                 route_badge: "TS -> HLS Relay"
-                stage: "Live"
+                stage: .Live
             })
         }
         "dialog" => {
@@ -1304,6 +1340,32 @@ https://ntv1.akamaized.net/hls/live/2014075/NASA-NTV1-HLS/master.m3u8
             a.app_version = "0.5.0"
             a.update_dialog_open = true
             a.update_stage = .Available(bloodtv.core.UpdateInfo { version: "0.6.1", zip_url: "https://demo/BloodTV.zip" })
+        }
+        "language" => {
+            a.language_dialog_open = true
+        }
+        "sync" => {
+            a.sync_dialog_open = true
+            a.sync_code = "A7K9M2"
+            a.sync_url = "http://192.168.1.42:54321/A7K9M2"
+        }
+        "series" => {
+            a.filter = .Series
+            a.set_series_info(bloodtv.core.SeriesInfo {
+                series_id: "1"
+                name: "Harbour Lights"
+                plot: "A coastal town keeps its secrets."
+                seasons: [1, 2]
+                episodes: [
+                    bloodtv.core.Episode { id: "1", season: 1, episode_num: 1, title: "Low Tide", url: "http://iptv.example/1.mp4" }
+                    bloodtv.core.Episode { id: "2", season: 1, episode_num: 2, title: "The Pier", url: "http://iptv.example/2.mp4" }
+                ]
+            })
+            a.library.set_resume_position("http://iptv.example/2.mp4", 754.0, 2700.0)
+        }
+        "notice" => {
+            a.set_channels("Empty", [])
+            a.tell(.PlaylistFailed(.Transport(1004)))
         }
         "epg" => {
             a.epg_dialog_open = true

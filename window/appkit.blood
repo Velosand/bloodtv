@@ -33,7 +33,23 @@ pub shareable extern service AppKit {
     @objc("styleMask") fn style_mask(window: mackit.base.Ref) -> u64
     @objc("setStyleMask:") fn set_style_mask(window: mackit.base.Ref, mask: u64)
     @objc("center") fn center(window: mackit.base.Ref)
+    @objc_class("NSLocale") priv fn c_locale() -> mackit.base.Ref
+    @objc("preferredLanguages") priv fn languages(c: mackit.base.Ref) -> Option<mackit.base.Ref>
+    @objc("count") priv fn count(list: mackit.base.Ref) -> u64
+    @objc("objectAtIndex:") priv fn at(list: mackit.base.Ref, index: u64) -> mackit.base.Ref
     @objc("toggleFullScreen:") fn toggle_fullscreen(window: mackit.base.Ref, sender: Option<mackit.base.Ref>)
+}
+
+/// The user's languages in order of preference, as codes such as `ar-EG`.
+pub fn preferred_languages() -> Vec<str> needs { AppKit, mackit.base.Cf } {
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let out: Vec<str> = []
+    let .Some(list) = AppKit.languages(AppKit.c_locale()) else { return out }
+    for i in 0..AppKit.count(list) {
+        if AppKit.at(list, i).text() is .Some(code) { out.push(code) }
+    }
+    out
 }
 
 pub fn is_fullscreen(host: u64) -> bool needs { AppKit } {

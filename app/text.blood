@@ -1,0 +1,622 @@
+/// Every sentence the macOS app shows, in English, Arabic and Turkish.
+///
+/// Channel names, groups and programme titles come from the provider and are never translated.
+namespace bloodtv
+
+@derive(Copy, Eq, Show)
+pub enum Lang { En, Ar, Tr }
+
+/// The language of a code such as `ar`, `ar-EG` or `tr_TR`.
+pub fn Lang.parse(code: str) -> Option<Lang> {
+    if code == "en" || code.starts_with("en-") || code.starts_with("en_") { return .Some(.En) }
+    if code == "ar" || code.starts_with("ar-") || code.starts_with("ar_") { return .Some(.Ar) }
+    if code == "tr" || code.starts_with("tr-") || code.starts_with("tr_") { return .Some(.Tr) }
+    .None
+}
+
+/// The first language we have in the user's ordered list, or English.
+pub fn Lang.pick(preferred: [str]) -> Lang {
+    for code in preferred {
+        if Lang.parse(code) is .Some(l) { return l }
+    }
+    .En
+}
+
+/// The language's name in that language, so its speakers can always find it.
+pub fn Lang.name(l: Lang) -> str {
+    match l {
+        .En => "English"
+        .Ar => "العربية"
+        .Tr => "Türkçe"
+    }
+}
+
+pub fn Lang.direction(l: Lang) -> ui.Direction {
+    if l == .Ar { .RightToLeft } else { .LeftToRight }
+}
+
+/// Keeps a name, address or key from reordering the Arabic sentence around it (U+2068 … U+2069).
+priv fn iso(s: str) -> str { "\u{2068}${s}\u{2069}" }
+
+/// Text for a box of the `l` interface where it may wrap. In a mirrored layout the UI toolkit right-aligns a wrapped right-to-left paragraph
+/// twice, pushing its lines out of the box, so such text goes in as a left-to-right paragraph
+/// (U+200E) holding one right-to-left run (U+2067 … U+2069). It reads the same and stays in place.
+pub fn paragraph(s: str, l: Lang) -> str {
+    if l != .Ar || !opens_right_to_left(s) { return s.clone() }
+    if !s.contains("\n") { return "\u{200E}\u{2067}${s}\u{2069}" }
+    let lines: Vec<str> = []
+    for line in s.split("\n") { lines.push(paragraph(line, l)) }
+    std.text.join(lines, "\n")
+}
+
+/// Whether the first letter of `s` is Arabic or Hebrew, or a right-to-left mark.
+priv fn opens_right_to_left(s: str) -> bool {
+    for c in s.chars() {
+        if c == 0x200F || (c >= 0x590 && c < 0x660) || (c >= 0x66E && c < 0x6F0) || (c >= 0x6FA && c < 0x900) { return true }
+        if (c >= 0xFB1D && c <= 0xFDFF) || (c >= 0xFE70 && c <= 0xFEFC) { return true }
+        if (c >= 0x41 && c <= 0x5A) || (c >= 0x61 && c <= 0x7A) || (c >= 0xC0 && c < 0x590) { return false }
+    }
+    false
+}
+
+priv fn pick(l: Lang, en: str, ar: str, tr: str) -> str {
+    match l {
+        .En => en.clone()
+        .Tr => tr.clone()
+        .Ar => {
+            // A line takes its direction from its first letter, so one that opens with a symbol or a
+            // Latin term needs a right-to-left mark (U+200F). Arabic letters start with 0xD8-0xDB.
+            let first = if ar.is_empty() { 0xD8 } else { ar.byte(0) }
+            if first >= 0xD8 && first <= 0xDB { ar.clone() } else { "\u{200F}${ar}" }
+        }
+    }
+}
+
+@derive(Eq, Show)
+pub enum Text {
+    // Sidebar and channel browser
+    AddFile
+    AddSource
+    SyncToTv
+    UpdateTo(str)
+    InstallingShort(str)
+    RelaunchToUpdate
+    CheckForUpdates
+    Playlists
+    Channels
+    TestStreams
+    AllChannels
+    Favorites
+    Movies
+    Series
+    MoviesIn(str)
+    SeriesIn(str)
+    AboutApp
+    LanguageIs(Lang)
+    LoadingEpg
+    EpgShows(u64)
+    LoadingPlaylist
+    ChannelCount(u64)
+    ListView
+    TvGuideKey
+    Refresh
+    SearchChannels
+    Clear
+    PlayingInPip(str)
+    ReturnToWindow
+    FetchingPlaylist
+    NoMatch(str)
+    NoChannels
+    KeyHints
+    Showing(u64, u64, u64, u64, u64)
+    Previous
+    Next
+    HoursBack
+    HoursAhead
+    Now
+    NoSchedule
+    NowPlaying(str)
+    NowAndNext(str, str)
+    ResumeAt(str)
+
+    // Series
+    BackToSeries
+    LoadingSeasons
+    SeasonsAndEpisodes(u64, u64)
+    Season(u64)
+    NoSeries
+    SeriesTag
+
+    // Player
+    Play
+    Pause
+    Expand
+    StreamError
+    VideoSurface
+    Buffered(str, u64, u64)
+    RetryStream
+    BackToGuide
+    PlayingOnAirPlay
+    PausedOnAirPlay
+    ChannelsKey
+    Fullscreen
+    PreviousChannel
+    NextChannel
+    Retry
+    AudioIs(str)
+    AudioKey
+    SubtitlesAre(str)
+    SubtitlesOff
+    Mute
+    Unmute
+    QuickZap
+    Connecting
+    Live
+    Buffering
+    Paused
+    Failed
+
+    // Dialogs
+    AddSourceTitle
+    XtreamHelp
+    PlaylistHelp
+    PlaylistName
+    Username
+    Password
+    Cancel
+    ConnectXtream
+    LoadPlaylist
+    SyncTitle
+    SyncHelp
+    PairingCode
+    SyncUrl
+    Stopped
+    Starting
+    SyncLocked
+    PreparingSync
+    ExportBackup
+    ImportBackup
+    Done
+    Ok
+    EpgTitle
+    EpgHelp
+    LoadEpg
+    Language
+    SystemLanguage(Lang)
+    Close
+
+    // Updates
+    AutoCheckOn
+    AutoCheckOff
+    WhatsNew
+    InstallUpdate
+    RelaunchNow
+    OpenGitHub
+    CheckAgain
+    DevBuild
+    DevBuildHelp
+    SoftwareUpdate
+    CheckingForUpdates
+    YouHave(str)
+    UpToDate
+    IsLatest(str)
+    IsOut(str)
+    NoMacDownloadYet(str)
+    IsAvailable(str)
+    KeepsYourData(str)
+    InstallingUpdate(str)
+    InstallingHelp
+    IsInstalled(str)
+    RelaunchHelp
+    CouldNotUpdate
+    InstalledNotice(str)
+    UpdateFolderReadOnly
+    GitHubLimited
+    GitHubUnreachable
+    GitHubOddReply
+    DownloadDamaged
+    DownloadNotSaved
+    UnpackFailed
+    SignatureFailed
+    WrongVersion
+    NoMacDownload
+    DownloadUnfinished
+
+    // About
+    Version(str, str)
+    AboutLine1
+    AboutLine2
+    AboutLine3
+    MaintainedBy
+    Copyright
+
+    // Notices
+    CachedChannels(u64)
+    LoadedEpisodes(u64)
+    LoadedChannelsAndSeries(u64, u64)
+    LoadedChannels(u64)
+    LoadedFromFile(u64)
+    LoadedEpg(u64)
+    FavoriteAdded
+    FavoriteRemoved
+    NoOtherAudio
+    NoSubtitles
+    NeedXtreamDetails
+    NeedPlaylistUrl
+    NeedEpgUrl
+    Refreshing(str)
+    RemovedPlaylist(str)
+    ReloadedSamples
+    LoadedSamples
+    NoXtreamForSeries
+    CannotOpenStream
+    CannotReadPlaylist(str)
+    CannotStartSync
+    ExportedTo(str)
+    ExportFailed
+    ImportedPlaylists(u64)
+    BadBackup
+    CannotReadBackup
+
+    // Loading and playback errors
+    PlaylistNotText
+    PlaylistFailed(bloodtv.sources.NetError)
+    XtreamNotText
+    XtreamFailed(bloodtv.sources.NetError)
+    SeriesNotText
+    SeriesFailed(bloodtv.sources.NetError)
+    EpgFailed(bloodtv.sources.NetError)
+    CannotReadEpg(str)
+    StreamFailed(bloodtv.sources.NetError)
+    PlaybackFailed
+    /// A message macOS already wrote in the user's language.
+    FromSystem(str)
+
+    // File panels
+    ChoosePlaylist
+    OpenPlaylist
+    ExportPanel
+    ExportPrompt
+    ImportPanel
+    ImportPrompt
+
+    // Menu bar
+    CheckForUpdatesMenu
+    HideApp
+    HideOthers
+    ShowAll
+    QuitApp
+    Edit
+    Undo
+    Redo
+    Cut
+    Copy
+    Paste
+    SelectAll
+    View
+    FullScreenMenu
+    Window
+    Minimize
+    Zoom
+}
+
+priv fn net_error(e: bloodtv.sources.NetError, l: Lang) -> str {
+    match e {
+        .BadUrl => pick(l, "Invalid URL", "رابط غير صالح", "Geçersiz adres")
+        .Offline => pick(l, "No internet connection", "لا يوجد اتصال بالإنترنت", "İnternet bağlantısı yok")
+        .TimedOut => pick(l, "Request timed out", "انتهت مهلة الطلب", "İstek zaman aşımına uğradı")
+        .HttpStatus(code) => "HTTP ${code}"
+        .TooLarge => pick(l, "Response too large", "حجم الرد كبير جدًا", "Yanıt çok büyük")
+        .Cancelled => pick(l, "Cancelled", "أُلغي الطلب", "İptal edildi")
+        .Transport(code) => {
+            let why = match code {
+                1003 => pick(l, "Host not found", "لم يُعثر على الخادم", "Sunucu bulunamadı")
+                1004 => pick(l, "Could not connect to server", "تعذّر الاتصال بالخادم", "Sunucuya bağlanılamadı")
+                1005 => pick(l, "Connection lost", "انقطع الاتصال", "Bağlantı koptu")
+                1022 => pick(l, "Blocked by App Transport Security", "حظره نظام أمان النقل (App Transport Security)", "App Transport Security tarafından engellendi")
+                1200 => pick(l, "TLS/SSL connection failed", "فشل اتصال TLS/SSL", "TLS/SSL bağlantısı kurulamadı")
+                1202 => pick(l, "Untrusted TLS certificate", "شهادة TLS غير موثوقة", "Güvenilmeyen TLS sertifikası")
+                _ => pick(l, "Network error", "خطأ في الشبكة", "Ağ hatası")
+            }
+            let id = "NSURLError -${code}"
+            if l == .Ar { "${why} (${iso(id)})" } else { "${why} (${id})" }
+        }
+    }
+}
+
+/// The sentence in language `l`.
+pub fn Text.say(t: Text, l: Lang) -> str {
+    match t {
+        .AddFile => pick(l, "+ File", "+ ملف", "+ Dosya")
+        .AddSource => pick(l, "+ Source", "+ مصدر", "+ Kaynak")
+        .SyncToTv => pick(l, "Sync to TV / Backup", "المزامنة مع التلفاز / نسخ احتياطي", "TV ile Eşitle / Yedekle")
+        .UpdateTo(v) => pick(l, "Update to ${v}", "التحديث إلى ${v}", "${v} sürümüne güncelle")
+        .InstallingShort(v) => pick(l, "Installing ${v}...", "جارٍ تثبيت ${v}...", "${v} yükleniyor...")
+        .RelaunchToUpdate => pick(l, "Relaunch to Update", "أعد التشغيل للتحديث", "Güncellemek için Yeniden Aç")
+        .CheckForUpdates => pick(l, "Check for Updates", "التحقق من التحديثات", "Güncellemeleri Denetle")
+        .Playlists => pick(l, "PLAYLISTS", "قوائم التشغيل", "OYNATMA LİSTELERİ")
+        .Channels => pick(l, "CHANNELS", "القنوات", "KANALLAR")
+        .TestStreams => pick(l, "Built-in Test Streams", "قنوات تجريبية مدمجة", "Yerleşik Test Yayınları")
+        .AllChannels => pick(l, "All Channels", "كل القنوات", "Tüm Kanallar")
+        .Favorites => pick(l, "Favorites", "المفضلة", "Favoriler")
+        .Movies => pick(l, "Movies (VOD)", "الأفلام (VOD)", "Filmler (VOD)")
+        .Series => pick(l, "Series", "المسلسلات", "Diziler")
+        .MoviesIn(g) => pick(l, "Movies · ${g}", "الأفلام · ${iso(g)}", "Filmler · ${g}")
+        .SeriesIn(g) => pick(l, "Series · ${g}", "المسلسلات · ${iso(g)}", "Diziler · ${g}")
+        .AboutApp => pick(l, "About BloodTV", "حول BloodTV", "BloodTV Hakkında")
+        .LanguageIs(cur) => {
+            let name = cur.name()
+            pick(l, "Language: ${name}", "اللغة: ${name}", "Dil: ${name}")
+        }
+        .LoadingEpg => pick(l, "Loading EPG...", "جارٍ تحميل EPG...", "EPG yükleniyor...")
+        .EpgShows(n) => pick(l, "EPG (${n} shows)", "EPG (عدد البرامج: ${n})", "EPG (${n} program)")
+        .LoadingPlaylist => pick(l, "Loading playlist...", "جارٍ تحميل قائمة التشغيل...", "Oynatma listesi yükleniyor...")
+        .ChannelCount(n) => pick(l, "${n} channels", "عدد القنوات: ${n}", "${n} kanal")
+        .ListView => pick(l, "List View", "عرض القائمة", "Liste Görünümü")
+        .TvGuideKey => pick(l, "TV Guide (G)", "دليل التلفاز (G)", "TV Rehberi (G)")
+        .Refresh => pick(l, "Refresh", "تحديث", "Yenile")
+        .SearchChannels => pick(l, "Search channels...", "ابحث في القنوات...", "Kanal ara...")
+        .Clear => pick(l, "Clear", "مسح", "Temizle")
+        .PlayingInPip(name) => pick(l, "Playing in Picture-in-Picture: ${name}", "يُعرض في نافذة عائمة (PiP): ${iso(name)}", "Resim içinde resim olarak oynatılıyor: ${name}")
+        .ReturnToWindow => pick(l, "Return to Window", "العودة إلى النافذة", "Pencereye Dön")
+        .FetchingPlaylist => pick(l, "Fetching playlist...", "جارٍ جلب قائمة التشغيل...", "Oynatma listesi alınıyor...")
+        .NoMatch(q) => pick(l, "No channels match \"${q}\"", "لا توجد قنوات تطابق \"${iso(q)}\"", "\"${q}\" ile eşleşen kanal yok")
+        .NoChannels => pick(l, "No channels here yet. Open an .m3u file or add an M3U / Xtream source.", "لا توجد قنوات هنا بعد. افتح ملف ${iso(".m3u")} أو أضف مصدر M3U / Xtream.", "Burada henüz kanal yok. Bir .m3u dosyası açın veya M3U / Xtream kaynağı ekleyin.")
+        .KeyHints => pick(
+            l,
+            "Cmd+O File  ·  Cmd+L M3U/Xtream  ·  Cmd+E EPG  ·  G TV Guide  ·  P PiP  ·  A Audio  ·  C Subtitles  ·  Up/Down Zap",
+            "${iso("Cmd+O")} ملف  ·  ${iso("Cmd+L")} ${iso("M3U/Xtream")}  ·  ${iso("Cmd+E")} ${iso("EPG")}  ·  ${iso("G")} دليل التلفاز  ·  ${iso("P")} ${iso("PiP")}  ·  ${iso("A")} الصوت  ·  ${iso("C")} الترجمة  ·  ${iso("↑↓")} تبديل القناة",
+            "Cmd+O Dosya  ·  Cmd+L M3U/Xtream  ·  Cmd+E EPG  ·  G TV Rehberi  ·  P PiP  ·  A Ses  ·  C Altyazı  ·  ↑↓ Kanal değiştir",
+        )
+        .Showing(from, to, total, page, pages) => pick(
+            l,
+            "Showing ${from}-${to} of ${total} (Page ${page} / ${pages})",
+            "عرض ${iso("${from}-${to}")} من ${total} (الصفحة ${page} من ${pages})",
+            "${total} kanaldan ${from}-${to} gösteriliyor (Sayfa ${page} / ${pages})",
+        )
+        .Previous => pick(l, "<- Prev", "→ السابق", "<- Önceki")
+        .Next => pick(l, "Next ->", "التالي ←", "Sonraki ->")
+        .HoursBack => pick(l, "-2h", "${iso("-2")} س", "-2 sa")
+        .HoursAhead => pick(l, "+2h", "${iso("+2")} س", "+2 sa")
+        .Now => pick(l, "Now", "الآن", "Şimdi")
+        .NoSchedule => pick(l, "No schedule data for this window", "لا يوجد جدول برامج لهذه الفترة", "Bu zaman aralığı için yayın akışı yok")
+        .NowPlaying(p) => pick(l, "Now: ${p}", "الآن: ${iso(p)}", "Şimdi: ${p}")
+        .NowAndNext(p, n) => pick(l, "Now: ${p}  ·  Next: ${n}", "الآن: ${iso(p)}  ·  التالي: ${iso(n)}", "Şimdi: ${p}  ·  Sırada: ${n}")
+        .ResumeAt(at) => pick(l, "Resume ${at}", "متابعة ${iso(at)}", "Devam et ${at}")
+
+        .BackToSeries => pick(l, "<- Back to Series", "→ العودة إلى المسلسلات", "<- Dizilere Dön")
+        .LoadingSeasons => pick(l, "Loading seasons & episodes...", "جارٍ تحميل المواسم والحلقات...", "Sezonlar ve bölümler yükleniyor...")
+        .SeasonsAndEpisodes(s, e) => pick(l, "${s} seasons · ${e} episodes", "المواسم: ${s} · الحلقات: ${e}", "${s} sezon · ${e} bölüm")
+        .Season(n) => pick(l, "Season ${n}", "الموسم ${n}", "${n}. Sezon")
+        .NoSeries => pick(l, "No series found. Connect an Xtream Codes source with Series.", "لم يُعثر على مسلسلات. أضف مصدر Xtream Codes يحتوي على مسلسلات.", "Dizi bulunamadı. Dizi içeren bir Xtream Codes kaynağı bağlayın.")
+        .SeriesTag => pick(l, "SERIES", "مسلسل", "DİZİ")
+
+        .Play => pick(l, "Play", "تشغيل", "Oynat")
+        .Pause => pick(l, "Pause", "إيقاف مؤقت", "Duraklat")
+        .Expand => pick(l, "Expand", "تكبير", "Büyüt")
+        .StreamError => pick(l, "Stream Error", "خطأ في البث", "Yayın Hatası")
+        .VideoSurface => pick(l, "Live Video Surface (AVPlayerLayer)", "سطح الفيديو المباشر (AVPlayerLayer)", "Canlı Video Yüzeyi (AVPlayerLayer)")
+        .Buffered(route, segments, kb) => pick(
+            l,
+            "${route} · ${segments} HLS segments buffered (${kb} KB)",
+            "${iso(route)} · مقاطع HLS المخزنة مؤقتًا: ${segments} (${iso("${kb} KB")})",
+            "${route} · ${segments} HLS parçası arabelleğe alındı (${kb} KB)",
+        )
+        .RetryStream => pick(l, "Retry Stream (R)", "إعادة محاولة البث (R)", "Yayını Yeniden Dene (R)")
+        .BackToGuide => pick(l, "<- Guide", "→ الدليل", "<- Rehber")
+        .PlayingOnAirPlay => pick(l, "Playing on AirPlay", "يُعرض عبر AirPlay", "AirPlay ile oynatılıyor")
+        .PausedOnAirPlay => pick(l, "Paused on AirPlay", "متوقف مؤقتًا على AirPlay", "AirPlay'de duraklatıldı")
+        .ChannelsKey => pick(l, "Channels (G)", "القنوات (G)", "Kanallar (G)")
+        .Fullscreen => pick(l, "Fullscreen", "ملء الشاشة", "Tam Ekran")
+        .PreviousChannel => pick(l, "Prev Ch", "القناة السابقة", "Önceki Kanal")
+        .NextChannel => pick(l, "Next Ch", "القناة التالية", "Sonraki Kanal")
+        .Retry => pick(l, "Retry", "إعادة المحاولة", "Yeniden Dene")
+        .AudioIs(name) => pick(l, "Audio: ${name}", "الصوت: ${iso(name)}", "Ses: ${name}")
+        .AudioKey => pick(l, "Audio (A)", "الصوت (A)", "Ses (A)")
+        .SubtitlesAre(name) => pick(l, "CC: ${name}", "الترجمة: ${iso(name)}", "Altyazı: ${name}")
+        .SubtitlesOff => pick(l, "CC: Off", "الترجمة: إيقاف", "Altyazı: Kapalı")
+        .Mute => pick(l, "Mute", "كتم الصوت", "Sesi Kapat")
+        .Unmute => pick(l, "Unmute", "إلغاء الكتم", "Sesi Aç")
+        .QuickZap => pick(l, "Quick Channel Zap", "تبديل سريع للقنوات", "Hızlı Kanal Değiştirme")
+        .Connecting => pick(l, "Connecting...", "جارٍ الاتصال...", "Bağlanıyor...")
+        .Live => pick(l, "Live", "مباشر", "Canlı")
+        .Buffering => pick(l, "Buffering...", "جارٍ التخزين المؤقت...", "Arabelleğe alınıyor...")
+        .Paused => pick(l, "Paused", "متوقف مؤقتًا", "Duraklatıldı")
+        .Failed => pick(l, "Failed", "فشل", "Başarısız")
+
+        .AddSourceTitle => pick(l, "Add IPTV Source", "إضافة مصدر IPTV", "IPTV Kaynağı Ekle")
+        .XtreamHelp => pick(
+            l,
+            "Sign in with your provider's Xtream Codes API server, username, and password (loads Live TV, Movies VOD & XMLTV EPG).",
+            "سجّل الدخول بخادم Xtream Codes API واسم المستخدم وكلمة المرور من مزوّد الخدمة (يحمّل القنوات المباشرة والأفلام ودليل XMLTV EPG).",
+            "Sağlayıcınızın Xtream Codes API sunucusu, kullanıcı adı ve parolasıyla oturum açın (Canlı TV, VOD filmler ve XMLTV EPG yüklenir).",
+        )
+        .PlaylistHelp => pick(
+            l,
+            "Paste an IPTV playlist URL (http:// or https://) or local .m3u path.",
+            "الصق رابط قائمة تشغيل IPTV (${iso("http://")} أو ${iso("https://")}) أو مسار ملف ${iso(".m3u")} على جهازك.",
+            "Bir IPTV oynatma listesi adresi (http:// veya https://) ya da yerel .m3u yolu yapıştırın.",
+        )
+        .PlaylistName => pick(l, "Playlist name (optional)", "اسم قائمة التشغيل (اختياري)", "Oynatma listesi adı (isteğe bağlı)")
+        .Username => pick(l, "Username", "اسم المستخدم", "Kullanıcı adı")
+        .Password => pick(l, "Password", "كلمة المرور", "Parola")
+        .Cancel => pick(l, "Cancel", "إلغاء", "Vazgeç")
+        .ConnectXtream => pick(l, "Connect Xtream", "الاتصال بـ Xtream", "Xtream'e Bağlan")
+        .LoadPlaylist => pick(l, "Load Playlist", "تحميل القائمة", "Listeyi Yükle")
+        .SyncTitle => pick(l, "Sync to Android TV & JSON Backup", "المزامنة مع Android TV ونسخة JSON احتياطية", "Android TV ile Eşitleme ve JSON Yedeği")
+        .SyncHelp => pick(
+            l,
+            "In BloodTV for Android TV, choose Sync from Mac / Backup and enter this address (same Wi-Fi). The backup is encrypted, and the server stops when you close this dialog.",
+            "في BloodTV على Android TV، اختر «المزامنة من Mac / نسخ احتياطي» وأدخل هذا العنوان (على شبكة Wi-Fi نفسها). النسخة مشفّرة، ويتوقف الخادم عند إغلاق هذه النافذة.",
+            "Android TV'deki BloodTV'de Mac'ten Eşitle / Yedek seçeneğini açıp bu adresi girin (aynı Wi-Fi). Yedek şifrelenir ve bu pencereyi kapattığınızda sunucu durur.",
+        )
+        .PairingCode => pick(l, "PAIRING CODE", "رمز الاقتران", "EŞLEŞTİRME KODU")
+        .SyncUrl => pick(l, "LAN SYNC URL", "عنوان المزامنة", "YEREL AĞ EŞİTLEME ADRESİ")
+        .Stopped => pick(l, "Stopped", "متوقف", "Durduruldu")
+        .Starting => pick(l, "Starting...", "جارٍ البدء...", "Başlatılıyor...")
+        .SyncLocked => pick(
+            l,
+            "Too many wrong codes, or an outdated TV app. Update BloodTV on your TV, then reopen this dialog for a new code.",
+            "رموز خاطئة كثيرة، أو تطبيق قديم على التلفاز. حدّث BloodTV على التلفاز، ثم أعد فتح هذه النافذة للحصول على رمز جديد.",
+            "Çok fazla yanlış kod girildi veya TV uygulaması eski. TV'nizdeki BloodTV'yi güncelleyin, sonra yeni kod için bu pencereyi yeniden açın.",
+        )
+        .PreparingSync => pick(l, "Preparing local server...", "جارٍ تجهيز خادم الشبكة المحلية...", "Yerel ağ sunucusu hazırlanıyor...")
+        .ExportBackup => pick(l, "Export JSON Backup", "تصدير نسخة JSON", "JSON Yedeğini Dışa Aktar")
+        .ImportBackup => pick(l, "Import JSON Backup", "استيراد نسخة JSON", "JSON Yedeğini İçe Aktar")
+        .Ok => pick(l, "OK", "حسنًا", "Tamam")
+        .Done => pick(l, "Done", "تم", "Bitti")
+        .EpgTitle => pick(l, "Load XMLTV EPG Guide", "تحميل دليل XMLTV EPG", "XMLTV EPG Rehberini Yükle")
+        .EpgHelp => pick(
+            l,
+            "Paste an XMLTV URL (.xml or .xml.gz) or local file path for Now & Next schedules.",
+            "الصق رابط XMLTV (${iso(".xml")} أو ${iso(".xml.gz")}) أو مسار ملف على جهازك لعرض البرنامج الحالي والتالي.",
+            "Şimdiki ve sıradaki programlar için bir XMLTV adresi (.xml veya .xml.gz) ya da yerel dosya yolu yapıştırın.",
+        )
+        .LoadEpg => pick(l, "Load EPG", "تحميل EPG", "EPG Yükle")
+        .Language => pick(l, "Language", "اللغة", "Dil")
+        .SystemLanguage(sys) => {
+            let name = sys.name()
+            pick(l, "System (${name})", "لغة النظام (${name})", "Sistem (${name})")
+        }
+        .Close => pick(l, "Close", "إغلاق", "Kapat")
+
+        .AutoCheckOn => pick(l, "Check at launch: On", "التحقق عند التشغيل: مفعّل", "Açılışta denetle: Açık")
+        .AutoCheckOff => pick(l, "Check at launch: Off", "التحقق عند التشغيل: معطّل", "Açılışta denetle: Kapalı")
+        .WhatsNew => pick(l, "What's New", "ما الجديد", "Yenilikler")
+        .InstallUpdate => pick(l, "Install Update", "تثبيت التحديث", "Güncellemeyi Yükle")
+        .RelaunchNow => pick(l, "Relaunch Now", "إعادة التشغيل الآن", "Şimdi Yeniden Aç")
+        .OpenGitHub => pick(l, "Open GitHub", "فتح GitHub", "GitHub'ı Aç")
+        .CheckAgain => pick(l, "Check Again", "التحقق مجددًا", "Yeniden Denetle")
+        .DevBuild => pick(l, "Development Build", "نسخة تطوير", "Geliştirme Sürümü")
+        .DevBuildHelp => pick(l, "Only the packaged BloodTV app can update itself. Releases are on GitHub.", "تطبيق BloodTV المحزّم وحده يستطيع تحديث نفسه. الإصدارات متاحة على GitHub.", "Yalnızca paketlenmiş BloodTV uygulaması kendini güncelleyebilir. Sürümler GitHub'da.")
+        .SoftwareUpdate => pick(l, "Software Update", "تحديث البرنامج", "Yazılım Güncelleme")
+        .CheckingForUpdates => pick(l, "Checking for Updates...", "جارٍ التحقق من التحديثات...", "Güncellemeler Denetleniyor...")
+        .YouHave(v) => pick(l, "You have BloodTV ${v}.", "لديك الإصدار ${v} من BloodTV.", "Kullandığınız sürüm: BloodTV ${v}.")
+        .UpToDate => pick(l, "BloodTV Is Up to Date", "BloodTV محدّث", "BloodTV Güncel")
+        .IsLatest(v) => pick(l, "BloodTV ${v} is the latest version.", "الإصدار ${v} من BloodTV هو الأحدث.", "BloodTV ${v} en son sürüm.")
+        .IsOut(v) => pick(l, "BloodTV ${v} Is Out", "صدر BloodTV ${v}", "BloodTV ${v} Yayınlandı")
+        .NoMacDownloadYet(v) => pick(l, "This release has no Mac download yet. You have ${v}.", "لا يتوفر هذا الإصدار لأجهزة Mac بعد. لديك الإصدار ${v}.", "Bu sürümün Mac için indirmesi henüz yok. Kullandığınız sürüm: ${v}.")
+        .IsAvailable(v) => pick(l, "BloodTV ${v} Is Available", "يتوفر BloodTV ${v}", "BloodTV ${v} Hazır")
+        .KeepsYourData(v) => pick(l, "You have ${v}. Your playlists and favorites stay as they are.", "لديك الإصدار ${v}. تبقى قوائم التشغيل والمفضلة كما هي.", "Kullandığınız sürüm: ${v}. Oynatma listeleriniz ve favorileriniz olduğu gibi kalır.")
+        .InstallingUpdate(v) => pick(l, "Installing BloodTV ${v}...", "جارٍ تثبيت BloodTV ${v}...", "BloodTV ${v} Yükleniyor...")
+        .InstallingHelp => pick(l, "Downloading and verifying the update. You can keep watching.", "جارٍ تنزيل التحديث والتحقق منه. يمكنك متابعة المشاهدة.", "Güncelleme indiriliyor ve doğrulanıyor. İzlemeye devam edebilirsiniz.")
+        .IsInstalled(v) => pick(l, "BloodTV ${v} Is Installed", "تم تثبيت BloodTV ${v}", "BloodTV ${v} Yüklendi")
+        .RelaunchHelp => pick(l, "Relaunch to start using it, or it will open next time.", "أعد التشغيل لبدء استخدامه، أو سيُفتح في المرة القادمة.", "Kullanmaya başlamak için yeniden açın; yoksa bir sonraki açılışta devreye girer.")
+        .CouldNotUpdate => pick(l, "Couldn't Update", "تعذّر التحديث", "Güncellenemedi")
+        .InstalledNotice(v) => pick(l, "BloodTV ${v} is installed. Relaunch to use it.", "تم تثبيت BloodTV ${v}. أعد التشغيل لاستخدامه.", "BloodTV ${v} yüklendi. Kullanmak için yeniden açın.")
+        .UpdateFolderReadOnly => pick(
+            l,
+            "BloodTV can't update itself from its current folder. Move it to Applications, or download the new version from GitHub.",
+            "لا يستطيع BloodTV تحديث نفسه من مجلده الحالي. انقله إلى مجلد التطبيقات، أو نزّل الإصدار الجديد من GitHub.",
+            "BloodTV bulunduğu klasörden kendini güncelleyemiyor. Uygulamalar klasörüne taşıyın veya yeni sürümü GitHub'dan indirin.",
+        )
+        .GitHubLimited => pick(l, "GitHub is limiting requests from this network. Try again in an hour.", "يحدّ GitHub من الطلبات الواردة من هذه الشبكة. حاول مجددًا بعد ساعة.", "GitHub bu ağdan gelen istekleri sınırlıyor. Bir saat sonra yeniden deneyin.")
+        .GitHubUnreachable => pick(l, "Couldn't reach GitHub. Check your connection and try again.", "تعذّر الوصول إلى GitHub. تحقق من اتصالك وحاول مجددًا.", "GitHub'a ulaşılamadı. Bağlantınızı denetleyip yeniden deneyin.")
+        .GitHubOddReply => pick(l, "GitHub sent an unexpected reply.", "أرسل GitHub ردًا غير متوقع.", "GitHub beklenmeyen bir yanıt gönderdi.")
+        .DownloadDamaged => pick(l, "The download was damaged. Nothing was changed. Try again.", "الملف المنزّل تالف. لم يتغير شيء. حاول مجددًا.", "İndirilen dosya bozuk. Hiçbir şey değiştirilmedi. Yeniden deneyin.")
+        .DownloadNotSaved => pick(l, "Couldn't save the download. Check your free disk space.", "تعذّر حفظ الملف المنزّل. تحقق من المساحة الحرة على القرص.", "İndirilen dosya kaydedilemedi. Boş disk alanınızı denetleyin.")
+        .UnpackFailed => pick(l, "Couldn't unpack the update. Nothing was changed.", "تعذّر فك ضغط التحديث. لم يتغير شيء.", "Güncelleme açılamadı. Hiçbir şey değiştirilmedi.")
+        .SignatureFailed => pick(l, "The update didn't pass its signature check, so it wasn't installed.", "لم يجتز التحديث فحص التوقيع، لذلك لم يُثبَّت.", "Güncelleme imza denetiminden geçemediği için yüklenmedi.")
+        .WrongVersion => pick(l, "The download isn't the expected version. Nothing was changed.", "الملف المنزّل ليس الإصدار المتوقع. لم يتغير شيء.", "İndirilen dosya beklenen sürüm değil. Hiçbir şey değiştirilmedi.")
+        .NoMacDownload => pick(l, "This release has no Mac download yet.", "لا يتوفر هذا الإصدار لأجهزة Mac بعد.", "Bu sürümün Mac için indirmesi henüz yok.")
+        .DownloadUnfinished => pick(l, "The download didn't finish. Check your connection and try again.", "لم يكتمل التنزيل. تحقق من اتصالك وحاول مجددًا.", "İndirme tamamlanmadı. Bağlantınızı denetleyip yeniden deneyin.")
+
+        .Version(v, build) => if build.is_empty() {
+            pick(l, "Version ${v}", "الإصدار ${iso(v)}", "Sürüm ${v}")
+        } else {
+            pick(l, "Version ${v} (${build})", "الإصدار ${iso("${v} (${build})")}", "Sürüm ${v} (${build})")
+        }
+        .AboutLine1 => pick(l, "Native macOS IPTV player built in Blood.", "مشغّل IPTV أصلي لنظام macOS مبني بلغة Blood.", "Blood ile yazılmış yerel macOS IPTV oynatıcısı.")
+        .AboutLine2 => pick(l, "Stream Live TV, Movies, Series, and EPG guides", "شاهد القنوات المباشرة والأفلام والمسلسلات ودليل البرامج", "Canlı TV, film, dizi ve EPG rehberlerini")
+        .AboutLine3 => pick(l, "with hardware AVFoundation playback.", "بتشغيل مُسرَّع عبر AVFoundation.", "donanım hızlandırmalı AVFoundation ile izleyin.")
+        .MaintainedBy => pick(l, "Developed and maintained by", "تطوير وصيانة", "Geliştiren ve sürdüren:")
+        .Copyright => pick(l, "Copyright © 2026 iLyas Bakouch", "حقوق النشر © 2026 iLyas Bakouch", "Telif Hakkı © 2026 iLyas Bakouch")
+
+        .CachedChannels(n) => pick(l, "Loaded ${n} cached channels", "تم تحميل القنوات المحفوظة: ${n}", "Önbellekten ${n} kanal yüklendi")
+        .LoadedEpisodes(n) => pick(l, "Loaded ${n} episodes", "تم تحميل الحلقات: ${n}", "${n} bölüm yüklendi")
+        .LoadedChannelsAndSeries(n, s) => pick(l, "Loaded ${n} channels & ${s} series", "تم التحميل. القنوات: ${n}، المسلسلات: ${s}", "${n} kanal ve ${s} dizi yüklendi")
+        .LoadedChannels(n) => pick(l, "Loaded ${n} channels", "تم تحميل القنوات: ${n}", "${n} kanal yüklendi")
+        .LoadedFromFile(n) => pick(l, "Loaded ${n} channels from file", "تم تحميل القنوات من الملف: ${n}", "Dosyadan ${n} kanal yüklendi")
+        .LoadedEpg(n) => pick(l, "Loaded EPG (${n} programmes)", "تم تحميل EPG (عدد البرامج: ${n})", "EPG yüklendi (${n} program)")
+        .FavoriteAdded => pick(l, "Added to Favorites", "تمت الإضافة إلى المفضلة", "Favorilere eklendi")
+        .FavoriteRemoved => pick(l, "Removed from Favorites", "تمت الإزالة من المفضلة", "Favorilerden çıkarıldı")
+        .NoOtherAudio => pick(l, "No alternate audio tracks", "لا توجد مسارات صوتية أخرى", "Başka ses parçası yok")
+        .NoSubtitles => pick(l, "No subtitle tracks available", "لا تتوفر ترجمة", "Altyazı yok")
+        .NeedXtreamDetails => pick(l, "Enter Xtream Server URL, Username, and Password", "أدخل رابط خادم Xtream واسم المستخدم وكلمة المرور", "Xtream sunucu adresini, kullanıcı adını ve parolayı girin")
+        .NeedPlaylistUrl => pick(l, "Enter an M3U / M3U8 URL or local file path", "أدخل رابط M3U / M3U8 أو مسار ملف على جهازك", "Bir M3U / M3U8 adresi veya yerel dosya yolu girin")
+        .NeedEpgUrl => pick(l, "Enter an XMLTV (.xml or .xml.gz) URL or file path", "أدخل رابط XMLTV (${iso(".xml")} أو ${iso(".xml.gz")}) أو مسار ملف", "Bir XMLTV (.xml veya .xml.gz) adresi ya da dosya yolu girin")
+        .Refreshing(name) => pick(l, "Refreshing ${name}...", "جارٍ تحديث ${iso(name)}...", "${name} yenileniyor...")
+        .RemovedPlaylist(name) => pick(l, "Removed playlist \"${name}\"", "أُزيلت قائمة التشغيل \"${iso(name)}\"", "\"${name}\" oynatma listesi kaldırıldı")
+        .ReloadedSamples => pick(l, "Reloaded built-in test streams", "أُعيد تحميل القنوات التجريبية المدمجة", "Yerleşik test yayınları yeniden yüklendi")
+        .LoadedSamples => pick(l, "Loaded built-in test HLS streams", "تم تحميل قنوات HLS التجريبية المدمجة", "Yerleşik HLS test yayınları yüklendi")
+        .NoXtreamForSeries => pick(l, "No active Xtream source for series details", "لا يوجد مصدر Xtream نشط لعرض تفاصيل المسلسل", "Dizi ayrıntıları için etkin bir Xtream kaynağı yok")
+        .CannotOpenStream => pick(l, "Could not open stream URL", "تعذّر فتح رابط البث", "Yayın adresi açılamadı")
+        .CannotReadPlaylist(path) => pick(l, "Could not read playlist file: ${path}", "تعذّرت قراءة ملف قائمة التشغيل: ${iso(path)}", "Oynatma listesi dosyası okunamadı: ${path}")
+        .CannotStartSync => pick(l, "Could not start LAN sync server", "تعذّر تشغيل خادم المزامنة على الشبكة المحلية", "Yerel ağ eşitleme sunucusu başlatılamadı")
+        .ExportedTo(name) => pick(l, "Exported backup to ${name}", "تم تصدير النسخة الاحتياطية إلى ${iso(name)}", "Yedek dışa aktarıldı: ${name}")
+        .ExportFailed => pick(l, "Failed to write backup file", "تعذّرت كتابة ملف النسخة الاحتياطية", "Yedek dosyası yazılamadı")
+        .ImportedPlaylists(n) => pick(l, "Imported ${n} playlists from backup", "قوائم التشغيل المستوردة من النسخة الاحتياطية: ${n}", "Yedekten ${n} oynatma listesi içe aktarıldı")
+        .BadBackup => pick(l, "Invalid BloodTV backup JSON file", "ملف نسخة BloodTV الاحتياطية (JSON) غير صالح", "Geçersiz BloodTV JSON yedek dosyası")
+        .CannotReadBackup => pick(l, "Could not read backup file", "تعذّرت قراءة ملف النسخة الاحتياطية", "Yedek dosyası okunamadı")
+
+        .PlaylistNotText => pick(l, "Playlist is not valid UTF-8", "قائمة التشغيل ليست نص UTF-8 صالحًا", "Oynatma listesi geçerli UTF-8 değil")
+        .PlaylistFailed(e) => {
+            let why = net_error(e, l)
+            pick(l, "Failed to fetch playlist (${why})", "تعذّر جلب قائمة التشغيل (${why})", "Oynatma listesi alınamadı (${why})")
+        }
+        .XtreamNotText => pick(l, "Xtream response is not valid UTF-8", "رد Xtream ليس نص UTF-8 صالحًا", "Xtream yanıtı geçerli UTF-8 değil")
+        .XtreamFailed(e) => {
+            let why = net_error(e, l)
+            pick(l, "Xtream login failed (${why})", "فشل تسجيل الدخول إلى Xtream (${why})", "Xtream oturumu açılamadı (${why})")
+        }
+        .SeriesNotText => pick(l, "Series info is not valid UTF-8", "معلومات المسلسل ليست نص UTF-8 صالحًا", "Dizi bilgisi geçerli UTF-8 değil")
+        .SeriesFailed(e) => {
+            let why = net_error(e, l)
+            pick(l, "Failed to fetch series info (${why})", "تعذّر جلب معلومات المسلسل (${why})", "Dizi bilgisi alınamadı (${why})")
+        }
+        .EpgFailed(e) => {
+            let why = net_error(e, l)
+            pick(l, "Failed to fetch EPG (${why})", "تعذّر جلب EPG (${why})", "EPG alınamadı (${why})")
+        }
+        .CannotReadEpg(path) => pick(l, "Could not read EPG file: ${path}", "تعذّرت قراءة ملف EPG: ${iso(path)}", "EPG dosyası okunamadı: ${path}")
+        .StreamFailed(e) => {
+            let why = net_error(e, l)
+            pick(l, "Could not play the stream (${why})", "تعذّر تشغيل البث (${why})", "Yayın oynatılamadı (${why})")
+        }
+        .PlaybackFailed => pick(l, "Playback failed", "فشل التشغيل", "Oynatma başarısız oldu")
+        .FromSystem(msg) => msg.clone()
+
+        .ChoosePlaylist => pick(l, "Choose an M3U or M3U8 IPTV playlist file", "اختر ملف قائمة تشغيل IPTV بصيغة M3U أو M3U8", "Bir M3U veya M3U8 IPTV oynatma listesi dosyası seçin")
+        .OpenPlaylist => pick(l, "Open Playlist", "فتح القائمة", "Listeyi Aç")
+        .ExportPanel => pick(l, "Export BloodTV playlists, favorites & EPG as JSON backup", "تصدير قوائم تشغيل BloodTV والمفضلة وEPG كنسخة JSON احتياطية", "BloodTV oynatma listelerini, favorileri ve EPG'yi JSON yedeği olarak dışa aktarın")
+        .ExportPrompt => pick(l, "Export Backup", "تصدير النسخة", "Yedeği Dışa Aktar")
+        .ImportPanel => pick(l, "Choose a BloodTV JSON backup file to import", "اختر ملف نسخة JSON احتياطية من BloodTV لاستيراده", "İçe aktarılacak BloodTV JSON yedek dosyasını seçin")
+        .ImportPrompt => pick(l, "Import Backup", "استيراد النسخة", "Yedeği İçe Aktar")
+
+        .CheckForUpdatesMenu => pick(l, "Check for Updates…", "التحقق من التحديثات…", "Güncellemeleri Denetle…")
+        .HideApp => pick(l, "Hide BloodTV", "إخفاء BloodTV", "BloodTV'yi Gizle")
+        .HideOthers => pick(l, "Hide Others", "إخفاء الآخرين", "Diğerlerini Gizle")
+        .ShowAll => pick(l, "Show All", "إظهار الكل", "Tümünü Göster")
+        .QuitApp => pick(l, "Quit BloodTV", "إنهاء BloodTV", "BloodTV'den Çık")
+        .Edit => pick(l, "Edit", "تحرير", "Düzen")
+        .Undo => pick(l, "Undo", "تراجع", "Geri Al")
+        .Redo => pick(l, "Redo", "إعادة", "Yinele")
+        .Cut => pick(l, "Cut", "قص", "Kes")
+        .Copy => pick(l, "Copy", "نسخ", "Kopyala")
+        .Paste => pick(l, "Paste", "لصق", "Yapıştır")
+        .SelectAll => pick(l, "Select All", "تحديد الكل", "Tümünü Seç")
+        .View => pick(l, "View", "عرض", "Görüntü")
+        .FullScreenMenu => pick(l, "Enter Full Screen", "دخول ملء الشاشة", "Tam Ekrana Geç")
+        .Window => pick(l, "Window", "نافذة", "Pencere")
+        .Minimize => pick(l, "Minimize", "تصغير", "Küçült")
+        .Zoom => pick(l, "Zoom", "تكبير/تصغير", "Büyüt")
+    }
+}
+
+/// Group names that `core` makes up are English in the data, because filters compare them. Provider names pass through.
+pub fn group_text(group: str, l: Lang) -> str {
+    if group == "All Channels" { return Text.AllChannels.say(l) }
+    if group.starts_with("Movies · ") { return Text.MoviesIn(group["Movies · ".len()..group.len()].clone()).say(l) }
+    if group.starts_with("Series · ") { return Text.SeriesIn(group["Series · ".len()..group.len()].clone()).say(l) }
+    group.clone()
+}

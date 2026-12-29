@@ -219,6 +219,71 @@ pub fn AppMenu.install() -> AppMenu needs { AppMenuHost, mackit.base.Cf, mackit.
     AppMenu { ear, active: true }
 }
 
+/// Words for the menu bar. BloodTV's own items and the ones the UI framework installs both take them.
+pub struct MenuTitles {
+    pub about: str
+    pub check_updates: str
+    pub hide: str
+    pub hide_others: str
+    pub show_all: str
+    pub quit: str
+    pub edit: str
+    pub undo: str
+    pub redo: str
+    pub cut: str
+    pub copy: str
+    pub paste: str
+    pub select_all: str
+    pub view: str
+    pub full_screen: str
+    pub window: str
+    pub minimize: str
+    pub zoom: str
+    pub close: str
+}
+
+/// Renames every menu item we know by its action. Items macOS adds keep the system's words.
+pub fn AppMenu.retitle(m: AppMenu, words: MenuTitles) needs { AppMenuHost, mackit.base.Cf, mackit.base.Runtime } {
+    if !m.active { return }
+    let pool = mackit.base.Cf.push()
+    defer mackit.base.Cf.pop(pool)
+    let .Some(app) = AppMenuHost.shared_app(AppMenuHost.c_app()) else { return }
+    let .Some(bar) = AppMenuHost.main_menu(app) else { return }
+    // Action, item title, and the title of the menu holding it when that menu has one of its own.
+    let known: Vec<(std.ffi.CStr, str, str)> = [
+        (MENU_SELECTORS[0], words.about.clone(), "")
+        (MENU_SELECTORS[1], words.check_updates.clone(), "")
+        (c"hide:", words.hide.clone(), "")
+        (c"hideOtherApplications:", words.hide_others.clone(), "")
+        (c"unhideAllApplications:", words.show_all.clone(), "")
+        (c"cmdQuit:", words.quit.clone(), "")
+        (c"terminate:", words.quit.clone(), "")
+        (c"undo:", words.undo.clone(), words.edit.clone())
+        (c"redo:", words.redo.clone(), "")
+        (c"cut:", words.cut.clone(), "")
+        (c"copy:", words.copy.clone(), "")
+        (c"paste:", words.paste.clone(), "")
+        (c"selectAll:", words.select_all.clone(), "")
+        (c"toggleFullScreen:", words.full_screen.clone(), words.view.clone())
+        (c"performMiniaturize:", words.minimize.clone(), words.window.clone())
+        (c"performZoom:", words.zoom.clone(), "")
+        (c"performClose:", words.close.clone(), "")
+    ]
+    for i in 0..AppMenuHost.item_count(bar) {
+        let .Some(top) = AppMenuHost.item_at(bar, i) else { continue }
+        let .Some(sub) = AppMenuHost.submenu(top) else { continue }
+        for j in 0..AppMenuHost.item_count(sub) {
+            let .Some(item) = AppMenuHost.item_at(sub, j) else { continue }
+            let .Some(act) = AppMenuHost.action(item) else { continue }
+            for (sel, title, menu) in known {
+                if mackit.base.Runtime.selector(sel) != act { continue }
+                AppMenuHost.set_title(item, mackit.base.pooled(title))
+                if !menu.is_empty() { AppMenuHost.set_title(sub, mackit.base.pooled(menu)) }
+            }
+        }
+    }
+}
+
 /// Drains any pending macOS menu bar commands.
 pub fn AppMenu.poll(m: AppMenu) -> Vec<MenuCmd> needs { mackit.base.Cf, mackit.base.Runtime } {
     let out: Vec<MenuCmd> = []

@@ -241,7 +241,6 @@ priv fn run_sources_suite() needs { std.sys.Net, std.sys.Clock, std.tasks.Tasks,
     assert bloodtv.sources.map_os_error(1001) == .TimedOut
     assert bloodtv.sources.map_os_error(1009) == .Offline
     assert bloodtv.sources.map_os_error(1022) == .Transport(1022)
-    assert bloodtv.sources.NetError.Transport(1022).describe().contains("App Transport Security")
 }
 
 priv fn http_raw(port: u16, method: str, path: str) -> str needs { std.sys.Net } {
@@ -470,7 +469,9 @@ priv fn run_window_suite() needs { ui.WindowHost, bloodtv.player.Av, bloodtv.win
 
     let menu = bloodtv.window.AppMenu.install()
     let _ = menu.poll()
+    menu.retitle(bloodtv.menu_titles(.Ar))
     menu.close()
+    let _ = bloodtv.window.preferred_languages()
 
     let mk = bloodtv.window.MediaKeys.open()
     let _ = mk.poll()
@@ -608,7 +609,7 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
     // Exercise update states, dialog text, and install refusals (the swap itself is covered by `blood test`)
     let upd = bloodtv.core.UpdateInfo { version: "0.6.1", zip_url: "https://gh/a.zip" }
     a.app_version = "0.5.0"
-    for stage in [bloodtv.UpdateStage.Idle, .Checking, .UpToDate, .Available(upd.clone()), .Installing(upd.clone()), .Ready("0.6.1"), .Failed("offline")] {
+    for stage in [bloodtv.UpdateStage.Idle, .Checking, .UpToDate, .Available(upd.clone()), .Installing(upd.clone()), .Ready("0.6.1"), .Failed(.GitHubUnreachable)] {
         a.set_update_stage(stage.clone())
         a.lock_sync()
         let _ = bloodtv.update_text(a)
@@ -624,19 +625,24 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
     let _ = bloodtv.core.is_newer_version("0.6.1", "0.5.0")
     let _ = bloodtv.core.parse_release_json("{\"tag_name\":\"v0.6.1\",\"html_url\":\"https://gh/r\",\"assets\":[{\"name\":\"BloodTV-0.6.1-macos-arm64.zip\",\"digest\":\"sha256:ab\"}]}")
 
-    // Exercise all headless UI views (`guide`, `tvguide`, `player`, `dialog`, `xtream`, `epg`, `float`)
+    // Exercise every headless UI view, taking the languages in turn
     let tmp = std.sys.Env.var("TMPDIR") ?? "/tmp"
-    let _ = bloodtv.render_look("guide", std.path.join(tmp, "cov_guide.png"))
-    let _ = bloodtv.render_look("tvguide", std.path.join(tmp, "cov_tvguide.png"))
     let _ = bloodtv.airplay_slot_id()
-    let _ = bloodtv.render_look("player", std.path.join(tmp, "cov_player.png"))
-    let _ = bloodtv.render_look("dialog", std.path.join(tmp, "cov_dialog.png"))
-    let _ = bloodtv.render_look("xtream", std.path.join(tmp, "cov_xtream.png"))
-    let _ = bloodtv.render_look("epg", std.path.join(tmp, "cov_epg.png"))
-    let _ = bloodtv.render_look("update", std.path.join(tmp, "cov_update.png"))
-    let _ = bloodtv.render_look("about", std.path.join(tmp, "cov_about.png"))
-    let _ = bloodtv.render_look("float", std.path.join(tmp, "cov_float.png"))
-    let _ = bloodtv.about_version_label("0.6.0", "1")
+    let langs = [bloodtv.Lang.En, .Ar, .Tr]
+    let pages = ["guide", "tvguide", "player", "airplay", "dialog", "xtream", "epg", "float", "update", "about", "language", "sync", "series", "notice"]
+    for i in 0..pages.len() {
+        let _ = bloodtv.render_look(pages[i], std.path.join(tmp, "cov_${pages[i]}.png"), langs[i % 3])
+    }
+    for l in langs {
+        assert bloodtv.Lang.pick([l.name(), ""]) == .En
+        let _ = bloodtv.group_text("Movies · Action", l)
+        let _ = bloodtv.paragraph("قناة 5\nTwo", l)
+    }
+    a.hear(.OpenLanguageDialog)
+    a.hear(.SetLanguage("ar"))
+    a.hear(.SetLanguage(""))
+    a.hear(.CloseLanguageDialog)
+    let _ = bloodtv.about_version_label("0.6.0", "1", .En)
     let _ = bloodtv.app_icon_rgba(32)
     a.hear(.OpenAbout)
     a.hear(.OpenExternalUrl(bloodtv.WEBSITE_URL.clone()))
