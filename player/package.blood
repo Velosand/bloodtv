@@ -1,8 +1,9 @@
-/// Native macOS video playback via AVFoundation.
+/// Video playback: AVFoundation on macOS, one long-lived mpv over JSON IPC on Linux.
 Package {
     name: "bloodtv.player"
     version: "0.6.97"
-    caps: []
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Scheduler]
+    test_caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio, .Tty]
     deps: [
         Dep { name: "mackit.base", source: .Git { url: "https://github.com/erik-kroon/mackit.git", tag: "v0.1.0", path: "base" }, allow_ffi: true }
     ]

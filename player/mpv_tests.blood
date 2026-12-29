@@ -1,0 +1,243 @@
+/// Live tests for the Linux mpv player. Each runs a real headless mpv (`--vo=null --ao=null`) on
+/// its own socket and returns early when `mpv` is not installed (CI installs it).
+namespace bloodtv.player
+
+priv fn have_mpv() -> bool needs { std.sys.Process } {
+    let cmd = std.sys.command("mpv")
+    cmd.args = ["--version"]
+    cmd.timeout_ns = 10_000_000_000
+    let done: Option<std.sys.Output> = try std.sys.Process.run(cmd)
+    done is .Some(_)
+}
+
+priv fn test_cfg(dir: str, name: str) -> MpvConfig {
+    MpvConfig { headless: true, socket_path: std.path.join(dir, name) }
+}
+
+/// Tends `p` until its state matches `want` (by variant), for at most `ms` milliseconds.
+priv fn wait_for(mut p: MpvPlayer, want: str, ms: u64) -> bool needs { std.sys.Host } {
+    let steps = ms / 20
+    for _ in 0..steps {
+        p.tend()
+        let st = p.state()
+        let name = match st {
+            .Loading => "Loading"
+            .Playing => "Playing"
+            .Buffering => "Buffering"
+            .Paused => "Paused"
+            .Failed(_) => "Failed"
+        }
+        if name == want { return true }
+        std.time.sleep(std.time.millis(20))
+    }
+    false
+}
+
+test "mpv plays a lavfi source headless and reports Playing then Paused" {
+    provide { std.sys.Host } {
+        if !(std.os.target() is .Linux) || !have_mpv() { return }
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-mpv-")?
+        defer { let _ = try dir.close() }
+        let opened = MpvPlayer.open("av://lavfi:testsrc=duration=30", "", "", 1.0, false, test_cfg(dir.path(), "a.sock"))
+        assert opened is .Ok(_)
+        if move opened is .Ok(p) {
+            assert wait_for(mut p, "Playing", 5000)
+            p.pause()
+            assert wait_for(mut p, "Paused", 2000)
+            assert p.position_seconds() > 0.0
+            p.quit()
+        }
+    }
+}
+
+test "missing mpv binary yields a readable error, not a crash" {
+    provide { std.sys.Host } {
+        if !(std.os.target() is .Linux) { return }
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-mpv-")?
+        defer { let _ = try dir.close() }
+        let cfg = MpvConfig { program: "/nonexistent/mpv", headless: true, socket_path: std.path.join(dir.path(), "m.sock") }
+        let opened = MpvPlayer.open("http://127.0.0.1:9/x.ts", "", "", 1.0, false, cfg)
+        assert opened is .Err(_)
+        if opened is .Err(why) { assert why == .MpvMissing }
+    }
+}
+
+test "killing mpv surfaces Failed(mpv closed) and the next open respawns" {
+    provide { std.sys.Host } {
+        if !(std.os.target() is .Linux) || !have_mpv() { return }
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-mpv-")?
+        defer { let _ = try dir.close() }
+        let cfg = test_cfg(dir.path(), "k.sock")
+        let first_pid: u64 = 0
+        if move MpvPlayer.open("av://lavfi:testsrc=duration=30", "", "", 1.0, false, cfg) is .Ok(p) {
+            assert wait_for(mut p, "Playing", 5000)
+            first_pid = p.pid()
+            assert first_pid != 0
+            let _ = try std.sys.Process.kill(first_pid, 15)
+            assert wait_for(mut p, "Failed", 3000)
+            assert p.state() == .Failed(.Some("mpv closed"))
+            p.close()
+        } else {
+            assert false
+        }
+        if move MpvPlayer.open("av://lavfi:testsrc=duration=30", "", "", 1.0, false, cfg) is .Ok(p) {
+            assert wait_for(mut p, "Playing", 5000)
+            assert p.pid() != first_pid
+            p.quit()
+        } else {
+            assert false
+        }
+    }
+}
+
+test "a dead URL surfaces Failed with mpv's reason" {
+    provide { std.sys.Host } {
+        if !(std.os.target() is .Linux) || !have_mpv() { return }
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-mpv-")?
+        defer { let _ = try dir.close() }
+        if move MpvPlayer.open("http://127.0.0.1:9/dead.ts", "", "", 1.0, false, test_cfg(dir.path(), "d.sock")) is .Ok(p) {
+            assert wait_for(mut p, "Failed", 10000)
+            if p.state() is .Failed(.Some(msg)) { assert !msg.is_empty() && msg != "mpv closed" }
+            p.quit()
+        } else {
+            assert false
+        }
+    }
+}
+
+test "rapid zapping keeps one mpv process and plays the last source" {
+    provide { std.sys.Host } {
+        if !(std.os.target() is .Linux) || !have_mpv() { return }
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-mpv-")?
+        defer { let _ = try dir.close() }
+        let cfg = test_cfg(dir.path(), "z.sock")
+        let pids: Vec<u64> = []
+        let sizes = ["160x120", "176x144", "320x240", "352x288", "640x480"]
+        let last = ""
+        for i in 0..sizes.len() {
+            let url = "av://lavfi:testsrc=size=${sizes[i]}:duration=30"
+            if move MpvPlayer.open(url, "", "", 1.0, false, cfg) is .Ok(p) {
+                p.tend()
+                if i + 1 == sizes.len() {
+                    assert wait_for(mut p, "Playing", 5000)
+                    assert p.current_path() == url
+                    last = url
+                    pids.push(p.pid())
+                    p.quit()
+                } else {
+                    pids.push(p.pid())
+                    p.close()
+                }
+            } else {
+                assert false
+            }
+        }
+        assert !last.is_empty()
+        assert pids.len() == 5
+        for id in pids { assert id == pids[0] }
+    }
+}
+
+test "quit ends the mpv process" {
+    provide { std.sys.Host } {
+        if !(std.os.target() is .Linux) || !have_mpv() { return }
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-mpv-")?
+        defer { let _ = try dir.close() }
+        if move MpvPlayer.open("av://lavfi:testsrc=duration=30", "", "", 1.0, false, test_cfg(dir.path(), "q.sock")) is .Ok(p) {
+            assert wait_for(mut p, "Playing", 5000)
+            let pid = p.pid()
+            assert pid != 0
+            // A burst of commands right before quit, as when leaving the player.
+            p.set_volume(0.3)
+            p.set_muted(true)
+            p.set_on_top(true)
+            p.seek(1.0)
+            p.select_subtitle(.None)
+            p.quit()
+            // Signal 0 only checks the process still exists.
+            let alive = true
+            for _ in 0..100u64 {
+                let probe: Option<()> = try std.sys.Process.kill(pid, 0)
+                if probe is .None { alive = false; break }
+                std.time.sleep(std.time.millis(20))
+            }
+            assert !alive
+        } else {
+            assert false
+        }
+    }
+}
+
+/// Accepts mpv's HTTP request and answers whether it carried `want`.
+priv fn mpv_request_has(listener: std.os.Fd, want: str) -> bool needs { std.sys.Net } {
+    let .Ok(client) = (try std.sys.Net.accept(listener)) else { return false }
+    let req = std.bytes.Bytes.with_capacity(4096)
+    let _ = try std.sys.Net.recv_upto(client, mut req, 4096)
+    let text = (try req.to_str()).ok() ?? ""
+    let _ = try std.sys.Net.send(client, std.bytes.of_str("HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
+    std.sys.Net.close_quiet(move client)
+    text.contains(want)
+}
+
+priv fn mpv_sends_header(dir: str, sock: str, user_agent: str, want: str) -> bool needs { std.sys.Host, std.tasks.Tasks } {
+    let .Ok(listener) = (try std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})) else { return false }
+    defer std.sys.Net.close_quiet(move listener)
+    let port = (try std.sys.Net.local_port(listener)).ok() ?? 0
+    let raw_fd = listener.borrow().raw_fd()
+    let seen = false
+    scope {
+        let srv = fork {
+            let fd = std.os.from_raw(raw_fd)
+            let ok = mpv_request_has(fd, want)
+            let _ = std.os.into_raw(move fd)
+            ok
+        }
+        if move MpvPlayer.open("http://127.0.0.1:${port}/live.ts", user_agent, "", 1.0, false, test_cfg(dir, sock)) is .Ok(p) {
+            seen = std.tasks.Task.join_ok(move srv)
+            p.quit()
+        } else {
+            let _ = std.tasks.Task.join_ok(move srv)
+        }
+    }
+    seen
+}
+
+test "mpv sends the channel's User-Agent intact, commas included" {
+    provide { std.sys.Host } {
+        if !(std.os.target() is .Linux) || !have_mpv() { return }
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-mpv-")?
+        defer { let _ = try dir.close() }
+        provide { std.tasks.PoolTasks } { assert mpv_sends_header(dir.path(), "h1.sock", "Mozilla/5.0 (X11, Linux) Test=1", "User-Agent: Mozilla/5.0 (X11, Linux) Test=1\r\n") }
+    }
+}
+
+test "mpv sends a desktop User-Agent when the channel names none" {
+    provide { std.sys.Host } {
+        if !(std.os.target() is .Linux) || !have_mpv() { return }
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-mpv-")?
+        defer { let _ = try dir.close() }
+        provide { std.tasks.PoolTasks } { assert mpv_sends_header(dir.path(), "h2.sock", "", "User-Agent: ${MPV_DEFAULT_USER_AGENT}\r\n") }
+    }
+}
+
+test "a channel mpv may not open stops the one still playing" {
+    provide { std.sys.Host } {
+        if !(std.os.target() is .Linux) || !have_mpv() { return }
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-mpv-")?
+        defer { let _ = try dir.close() }
+        let cfg = test_cfg(dir.path(), "s.sock")
+        let .Ok(p) = move MpvPlayer.open("av://lavfi:testsrc=duration=30", "", "", 1.0, false, cfg) else { assert false; return }
+        assert wait_for(mut p, "Playing", 5000)
+        let pid = p.pid()
+        // As on a channel change: the app hangs up first, and mpv plays on.
+        p.close()
+        assert MpvPlayer.open("ftp://x/y", "", "", 1.0, false, cfg) is .Err(.BadUrl)
+        let alive = true
+        for _ in 0..100u64 {
+            let probe: Option<()> = try std.sys.Process.kill(pid, 0)
+            if probe is .None { alive = false; break }
+            std.time.sleep(std.time.millis(20))
+        }
+        assert !alive
+    }
+}

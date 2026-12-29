@@ -185,8 +185,9 @@ test "headless render_look renders guide, player, dialog, empty, and notice UI s
 }
 
 test "run_playlist_fetcher fetches M3U over loopback and handles errors, plus support_dir and declare_shell" {
-    provide { std.sys.Host, std.tasks.PoolTasks, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
         assert support_dir().contains("BloodTV")
+        if std.os.target() is .Linux { assert !support_dir().contains("Library/Application Support") }
 
         let a = App.with_samples()
         let sh = ui.app.Shell.new<Win, Msg>()
@@ -257,7 +258,7 @@ test "run_playlist_fetcher fetches M3U over loopback and handles errors, plus su
 }
 
 test "run_gui_with executes full headless window loop with relay, player, EPG, PiP, and persistence" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
         let dir = std.r#test.TempDir.with_prefix("bloodtv-e2e-")?
         defer { let _ = try dir.close() }
         let epg_file = dir.join("epg.xml")?
@@ -407,7 +408,7 @@ test "v0.3.0 state transitions: Xtream dialog, playlist refresh/remove, TV Guide
 }
 
 test "SQLite channel & EPG cache persists playlists, paged queries, group counts, EPG windows, and instant startup" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
         let dir = std.r#test.TempDir.with_prefix("bloodtv-sqlite-cache-")?
         defer { let _ = try dir.close() }
         let db_path = dir.join("cache.db")?
@@ -550,6 +551,8 @@ priv fn make_test_app(dir: str, version: str) -> str needs { std.sys.Fs, std.sys
 }
 
 test "install_update swaps in a verified app and leaves the old one alone on every failed check" {
+    // The updater swaps signed macOS app bundles (codesign, ditto); Linux builds update through their package.
+    if !(std.os.target() is .MacOs) { return }
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("bloodtv-update-")?
         defer { let _ = try dir.close() }
@@ -582,7 +585,7 @@ test "install_update swaps in a verified app and leaves the old one alone on eve
 }
 
 test "check_for_update reports available, current, and rate-limited replies over loopback" {
-    provide { std.sys.Host, std.tasks.PoolTasks, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+    provide { std.sys.Host, std.tasks.PoolTasks, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
         let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
@@ -686,7 +689,18 @@ test "about dialog state, version formatting, app icon renderer, and headless re
     }
 }
 
+test "app_icon_png encodes the app icon as PNG for Linux desktop entries" {
+    assert app_icon_png(0) is .None
+    let png = app_icon_png(48)
+    assert png is .Some(_)
+    if png is .Some(bytes) {
+        assert bytes.len() > 8
+        assert bytes[0] == 0x89u8 && bytes[1] == 0x50u8 && bytes[2] == 0x4Eu8 && bytes[3] == 0x47u8
+    }
+}
+
 test "the AirPlay button's slot moves to the other side of the top bar in Arabic" {
+    if !(std.os.target() is .MacOs) { return }
     let a = App.with_samples()
     a.watching = .Some(Watching { channel: a.channels[0].clone(), visible_index: 0, play_url: "", route_badge: "HLS Direct" })
     let shell = ui.FakeShell {}

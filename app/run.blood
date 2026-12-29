@@ -2,7 +2,7 @@
 /// macOS media keys, Floating PiP, stall auto-recovery, and headless `look` renderer.
 namespace bloodtv
 
-pub bundle Runtime = { std.sys.Host, std.tasks.Tasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime }
+pub bundle Runtime = { std.sys.Host, std.tasks.Tasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime }
 
 priv enum FetchJob {
     M3uUrl(str, str, str)
@@ -25,7 +25,7 @@ priv struct EpgResult {
 }
 
 priv struct Screen {
-    player: Vec<bloodtv.player.MacPlayer> = []
+    player: Vec<bloodtv.player.Player> = []
     plane: Option<bloodtv.window.Plane> = .None
     plane_win: Win = .Main
     route_picker: Option<bloodtv.window.RoutePicker> = .None
@@ -48,6 +48,7 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
         .Some(dir) => dir.clone()
         .None => support_dir()
     }
+    if support_override is .None && !(std.os.target() is .MacOs) { bloodtv.window.make_private_dir(support) }
     let _ = try std.sys.Fs.make_dir_all(support)
     let logo_dir = std.path.join(support, "logos")
     let _ = try std.sys.Fs.make_dir_all(logo_dir)
@@ -67,7 +68,7 @@ pub fn run_gui_with(initial_playlist: Option<str>, move script: Vec<Msg>, suppor
     let me = running_app()
     a.app_version = me.version.clone()
     a.app_build = me.build.clone()
-    if script.is_empty() && a.library.auto_update_check { a.start_update_check() }
+    if script.is_empty() && shows_update_button() && a.library.auto_update_check { a.start_update_check() }
 
     if initial_playlist is .Some(loc) {
         let label = short_label(loc)
@@ -293,7 +294,7 @@ priv fn run_playlist_fetcher(
     inbox: Shared<Mutex<Vec<FetchResult>>>,
     cache_path: str,
     stop: Shared<Atomic<bool>>,
-) needs { bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock, std.sys.Fs } {
+) needs { bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock, std.sys.Fs } {
     loop {
         if stop.with({ c => c.load(.Acquire) }) { break }
         let next: Option<FetchJob> = jobs.with_mutex { mut q =>
@@ -343,7 +344,7 @@ priv fn fetch_xtream_source(
     title: str,
     cfg: bloodtv.core.XtreamConfig,
     stop: Shared<Atomic<bool>>,
-) -> FetchResult needs { bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } {
+) -> FetchResult needs { bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } {
     let opts = bloodtv.sources.RequestOpts { max_bytes: 67_108_864, timeout_secs: 30.0 }
     let live_cats: Map<str, str> = match (try bloodtv.sources.fetch_url(cfg.api_url("get_live_categories"), opts, { => !stop.with({ c => c.load(.Acquire) }) })) {
         .Ok(r) => match (try std.text.from_utf8_slice(r.body.view_of())) {
@@ -406,7 +407,7 @@ priv fn fetch_xtream_series_info(
     cfg: bloodtv.core.XtreamConfig,
     series_id: str,
     stop: Shared<Atomic<bool>>,
-) -> FetchResult needs { bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } {
+) -> FetchResult needs { bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } {
     let opts = bloodtv.sources.RequestOpts { max_bytes: 33_554_432, timeout_secs: 30.0 }
     match (try bloodtv.sources.fetch_url(cfg.series_info_url(series_id), opts, { => !stop.with({ c => c.load(.Acquire) }) })) {
         .Ok(r) => match (try std.text.from_utf8_slice(r.body.view_of())) {
@@ -428,7 +429,7 @@ priv fn run_epg_fetcher(
     inbox: Shared<Mutex<Vec<EpgResult>>>,
     cache_path: str,
     stop: Shared<Atomic<bool>>,
-) needs { bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock, std.sys.Fs } {
+) needs { bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock, std.sys.Fs } {
     loop {
         if stop.with({ c => c.load(.Acquire) }) { break }
         let next: Option<str> = jobs.with_mutex { mut q =>
@@ -470,7 +471,7 @@ priv fn run_logo_fetcher(
     inbox: Shared<Mutex<Vec<DecodedLogo>>>,
     cache_dir: str,
     stop: Shared<Atomic<bool>>,
-) needs { bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock, std.sys.Fs } {
+) needs { bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock, std.sys.Fs } {
     loop {
         if stop.with({ c => c.load(.Acquire) }) { break }
         let next: Option<str> = jobs.with_mutex { mut q =>
@@ -695,22 +696,33 @@ priv fn window_loop(
                     // A new AVPlayer starts on this Mac, so keep the one that is on an AirPlay device.
                     let keep = !screen.player.is_empty() && screen.player[0].is_external()
                     if !keep { close_player_only(mut screen, relay) }
-                    let (play_url, badge) = relay.prepare(ch)
-                    let playing = if keep {
-                        screen.player[0].swap(play_url)
+                    // Linux: mpv plays every stream kind and sends the headers itself, so the relay
+                    // stays out of the playback path.
+                    let (play_url, badge) = if std.os.target() is .MacOs { relay.prepare(ch) } else { (ch.url.clone(), "mpv Direct") }
+                    let failure: Option<Text> = .None
+                    if keep {
+                        if !screen.player[0].swap(play_url) { failure = .Some(.CannotOpenStream) }
                     } else {
-                        let opened = bloodtv.player.MacPlayer.open(play_url, a.library.volume, a.library.muted)
+                        let mpv_cfg = bloodtv.player.MpvConfig { headless, fallback_dir: std.path.parent(lib_path) ?? "" }
+                        let opened = bloodtv.player.Player.open(play_url, ch.user_agent, ch.referrer, a.library.volume, a.library.muted, mpv_cfg)
                         match move opened {
-                            .Some(p) => {
+                            .Ok(p) => {
                                 let target_win: Win = if a.floating { .Float } else { .Main }
-                                attach_plane(mut screen, mut r, target_win, p.raw())
+                                if p.raw() is .Some(raw) { attach_plane(mut screen, mut r, target_win, raw) }
+                                if a.floating { p.set_on_top(true) }
                                 screen.player.push(p)
-                                true
                             }
-                            .None => false
+                            .Err(why) => failure = .Some(match why {
+                                .BadUrl => .CannotOpenStream
+                                .MpvMissing => .MpvMissing
+                                .MpvFailed => .MpvFailed
+                            })
                         }
                     }
-                    if playing {
+                    if failure is .Some(why) {
+                        clear_playback(mut a, mut screen, relay)
+                        a.tell(why)
+                    } else {
                         a.plane_attached = screen.plane is .Some(_)
                         a.watching = .Some(Watching {
                             channel: ch
@@ -718,18 +730,17 @@ priv fn window_loop(
                             play_url: play_url
                             route_badge: badge
                         })
-                    } else {
-                        clear_playback(mut a, mut screen, relay)
-                        a.tell(.CannotOpenStream)
                     }
                 }
                 .StopPlayback => {
                     save_active_vod_resume(mut a, screen)
+                    // Only here does mpv go away: a channel change keeps it running.
+                    if !screen.player.is_empty() { screen.player[0].quit() }
                     clear_playback(mut a, mut screen, relay)
                 }
                 .TogglePause => {
                     if !screen.player.is_empty() {
-                        if screen.player[0].wants_play {
+                        if screen.player[0].wants_play() {
                             screen.player[0].pause()
                         } else {
                             screen.player[0].play()
@@ -749,13 +760,20 @@ priv fn window_loop(
                     if !screen.player.is_empty() { screen.player[0].select_subtitle(idx) }
                 }
                 .ToggleFullscreen => {
-                    let host = r.window_handle(.Main)
-                    if host != 0 { bloodtv.window.toggle_fullscreen(host) }
+                    if !(std.os.target() is .MacOs) && !screen.player.is_empty() {
+                        // Linux: the video is in mpv's window, so that is what goes fullscreen.
+                        screen.player[0].toggle_fullscreen()
+                    } else {
+                        let host = r.window_handle(.Main)
+                        if host != 0 { bloodtv.window.toggle_fullscreen(host) }
+                    }
                 }
                 .ToggleFloat(to_float) => {
                     let target: Win = if to_float { .Float } else { .Main }
                     if !screen.player.is_empty() {
-                        attach_plane(mut screen, mut r, target, screen.player[0].raw())
+                        // Linux: keep mpv's window above others instead of a floating video window.
+                        screen.player[0].set_on_top(to_float)
+                        if screen.player[0].raw() is .Some(raw) { attach_plane(mut screen, mut r, target, raw) }
                         a.plane_attached = screen.plane is .Some(_)
                     }
                 }
@@ -763,6 +781,10 @@ priv fn window_loop(
                     if !headless { bloodtv.window.hide_cursor_until_move() }
                 }
                 .OpenFilePanel => {
+                    if !bloodtv.window.has_file_picker() {
+                        a.tell(.NeedFilePicker)
+                        continue
+                    }
                     if bloodtv.window.ask_playlist_file(a.t(.ChoosePlaylist), a.t(.OpenPlaylist)) is .Some(path) {
                         let label = short_label(path)
                         let _ = a.library.add_playlist(bloodtv.core.PlaylistSource { name: label.clone(), location: path.clone(), is_file: true })
@@ -891,6 +913,10 @@ priv fn window_loop(
                 }
                 .ExportBackupPanel => {
                     if !headless {
+                        if !bloodtv.window.has_file_picker() {
+                            a.tell(.NeedFilePicker)
+                            continue
+                        }
                         if bloodtv.window.ask_export_backup_file(a.t(.ExportPanel), a.t(.ExportPrompt)) is .Some(path) {
                             let json = bloodtv.core.export_backup_json(a.library, a.now_unix, false)
                             if (try std.sys.write_text(path, json)) is .Ok(_) {
@@ -903,6 +929,10 @@ priv fn window_loop(
                 }
                 .ImportBackupPanel => {
                     if !headless {
+                        if !bloodtv.window.has_file_picker() {
+                            a.tell(.NeedFilePicker)
+                            continue
+                        }
                         if bloodtv.window.ask_import_backup_file(a.t(.ImportPanel), a.t(.ImportPrompt)) is .Some(path) {
                             let read_bk: Option<str> = try std.sys.Fs.read_text(path)
                             if read_bk is .Some(raw) {
@@ -955,10 +985,11 @@ priv fn window_loop(
         // Re-attach AVPlayerLayer if target window opened on this turn (e.g. first turn of Floating PiP)
         if !screen.player.is_empty() {
             let want_win: Win = if a.floating { .Float } else { .Main }
-            if screen.plane is .None || screen.plane_win != want_win {
+            // mpv has no plane to attach, and reporting a change here on every turn would never let the loop rest.
+            if screen.player[0].raw() is .Some(raw) && (screen.plane is .None || screen.plane_win != want_win) {
                 let host = r.window_handle(want_win)
                 if host != 0 {
-                    attach_plane(mut screen, mut r, want_win, screen.player[0].raw())
+                    attach_plane(mut screen, mut r, want_win, raw)
                     a.plane_attached = screen.plane is .Some(_)
                     changed = true
                 }
@@ -974,16 +1005,32 @@ priv fn window_loop(
         if !screen.player.is_empty() {
             screen.player[0].tend()
             let pst = screen.player[0].state()
+            // Linux: the user closed mpv's window (or mpv exited), so go back to the guide.
+            if pst == .Failed(.Some(bloodtv.player.MPV_CLOSED)) {
+                a.hear(.StopWatching)
+                changed = true
+            }
             let rst = relay.status()
             let lang = a.lang()
             match move a.watching {
                 .Some(w) => {
-                    let next_stage: Stage = match pst {
-                        .Loading => .Connecting
-                        .Playing => .Live
-                        .Buffering => .Buffering
-                        .Paused => .Paused
-                        .Failed(_) => .Failed
+                    // Linux: mpv stops when the provider closes a live connection, where the macOS relay
+                    // reconnects. Count that as a stall, so the auto-retry below reopens it.
+                    let dropped = screen.player[0].ended() && !w.channel.is_vod && w.channel.stream_kind() == .MpegTs
+                    let next_stage: Stage = if dropped { .Buffering } else {
+                        match pst {
+                            .Loading => .Connecting
+                            .Playing => .Live
+                            .Buffering => .Buffering
+                            .Paused => .Paused
+                            .Failed(_) => .Failed
+                        }
+                    }
+                    if dropped && w.buffering_ticks < 60 { w.buffering_ticks = 60 }
+                    // Linux: mpv's own window can pause too.
+                    if !(std.os.target() is .MacOs) && w.paused == screen.player[0].wants_play() {
+                        w.paused = !screen.player[0].wants_play()
+                        changed = true
                     }
                     let next_err: Option<Text> = match pst {
                         .Failed(.Some(why)) => .Some(.FromSystem(why))
@@ -1107,7 +1154,7 @@ priv fn attach_plane(
     mut r: ui.app.Runner<Win, Msg>,
     win: Win,
     player_ref: mackit.base.Ref,
-) needs { bloodtv.window.AppKit, bloodtv.window.Layers, mackit.base.Cf, mackit.base.Runtime } {
+) needs { bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.Layers, mackit.base.Cf, mackit.base.Runtime } {
     detach_plane(mut screen)
     let host = r.window_handle(win)
     if host != 0 {
@@ -1157,7 +1204,8 @@ priv fn declare_shell(a: App, mut sh: ui.app.Shell<Win, Msg>) {
     }
     sh.window_with(.Main, title, ui.app.WindowSpec { kind, theme: .Dark })
 
-    if a.floating && a.is_watching() {
+    // Linux keeps mpv's own window on top instead.
+    if a.floating && a.is_watching() && std.os.target() is .MacOs {
         let p_title = match a.watching { .Some(w) => w.channel.name.clone(), .None => "BloodTV PiP" }
         let fkind = ui.app.WindowKind.FloatingPanel {
             size: ui.Size { w: 460.0, h: 260.0 }
@@ -1191,7 +1239,7 @@ priv fn detach_plane(mut screen: Screen) needs { bloodtv.window.Layers, mackit.b
     }
 }
 
-priv fn clear_playback(mut a: App, mut screen: Screen, relay: bloodtv.relay.Relay) needs { bloodtv.player.Av, bloodtv.window.Layers, bloodtv.window.MediaDeck, mackit.base.Cf } {
+priv fn clear_playback(mut a: App, mut screen: Screen, relay: bloodtv.relay.Relay) needs { bloodtv.player.Av, bloodtv.window.Layers, bloodtv.window.MediaDeck, mackit.base.Cf, std.sys.Net } {
     close_player_only(mut screen, relay)
     a.watching = .None
     a.floating = false
@@ -1200,7 +1248,7 @@ priv fn clear_playback(mut a: App, mut screen: Screen, relay: bloodtv.relay.Rela
     screen.last_now_playing = ""
 }
 
-priv fn close_player_only(mut screen: Screen, relay: bloodtv.relay.Relay) needs { bloodtv.player.Av, bloodtv.window.Layers, mackit.base.Cf } {
+priv fn close_player_only(mut screen: Screen, relay: bloodtv.relay.Relay) needs { bloodtv.player.Av, bloodtv.window.Layers, mackit.base.Cf, std.sys.Net } {
     relay.set_remote(false)
     detach_plane(mut screen)
     while !screen.player.is_empty() {
@@ -1211,7 +1259,8 @@ priv fn close_player_only(mut screen: Screen, relay: bloodtv.relay.Relay) needs 
     relay.stop_stream()
 }
 
-priv fn close_screen(mut screen: Screen, relay: bloodtv.relay.Relay) needs { bloodtv.player.Av, bloodtv.window.Layers, bloodtv.window.MediaDeck, mackit.base.Cf } {
+priv fn close_screen(mut screen: Screen, relay: bloodtv.relay.Relay) needs { bloodtv.player.Av, bloodtv.window.Layers, bloodtv.window.MediaDeck, mackit.base.Cf, std.sys.Net, std.sys.Clock } {
+    if !screen.player.is_empty() { screen.player[0].quit() }
     close_player_only(mut screen, relay)
     if screen.media_keys is .Some(mk) {
         mk.close()
@@ -1249,7 +1298,8 @@ pub fn menu_titles(l: Lang) -> bloodtv.window.MenuTitles {
 
 priv fn support_dir() -> str needs { std.sys.Env } {
     let home = std.sys.Env.var("HOME") ?? "."
-    std.path.join(home, "Library/Application Support/BloodTV")
+    if std.os.target() is .MacOs { return std.path.join(home, "Library/Application Support/BloodTV") }
+    bloodtv.window.support_dir_for(std.sys.Env.var("XDG_DATA_HOME") ?? "", home)
 }
 
 /// Renders a deterministic headless PNG screenshot of a BloodTV screen (`guide`, `player`, `dialog`, `epg`, `float`, `language`).

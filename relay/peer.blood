@@ -8,12 +8,13 @@ pub shareable extern service Sock {
 }
 
 /// Bound idle reads and writes so a silent LAN client cannot pin a worker or shutdown.
-/// Darwin SOL_SOCKET, SO_RCVTIMEO and SO_SNDTIMEO take a 16-byte timeval.
+/// SOL_SOCKET, SO_RCVTIMEO and SO_SNDTIMEO take a 16-byte timeval; their numbers differ per system.
 priv fn bound_client_io(fd: std.os.Fd) -> bool needs { Sock } {
     let raw = fd.borrow().raw_fd()
     let timeout: [i64; 2] = [2, 0]
-    (try Sock.setsockopt(raw, 0xffff, 0x1006, timeout, 16)) is .Ok(_) &&
-        (try Sock.setsockopt(raw, 0xffff, 0x1005, timeout, 16)) is .Ok(_)
+    let (level, receive, send): (i32, i32, i32) = if std.os.target() is .MacOs { (0xffff, 0x1006, 0x1005) } else { (1, 20, 21) }
+    (try Sock.setsockopt(raw, level, receive, timeout, 16)) is .Ok(_) &&
+        (try Sock.setsockopt(raw, level, send, timeout, 16)) is .Ok(_)
 }
 
 priv fn local_peer(fd: std.os.Fd) -> bool needs { Sock, std.sys.Net } {
@@ -42,9 +43,12 @@ pub fn peer_ipv4(fd: std.os.Fd) -> Option<std.sys.Ipv4Addr> needs { Sock } {
     ipv4_of_sockaddr(buf, len)
 }
 
-/// Decodes a Darwin `sockaddr_in` (`sin_len`, `sin_family`, port, address).
+/// Decodes a `sockaddr_in`: port and address follow `sin_len` and `sin_family` on Darwin, and a
+/// two-byte little-endian `sin_family` on Linux.
 pub fn ipv4_of_sockaddr(buf: [u8], len: u32) -> Option<std.sys.Ipv4Addr> {
-    if len < 8 || buf.len() < 8 || buf[1] != 2u8 { return .None }
+    if len < 8 || buf.len() < 8 { return .None }
+    let is_v4 = if std.os.target() is .MacOs { buf[1] == 2u8 } else { buf[0] == 2u8 && buf[1] == 0u8 }
+    if !is_v4 { return .None }
     .Some(std.sys.Ipv4Addr.from_octets([buf[4], buf[5], buf[6], buf[7]]))
 }
 

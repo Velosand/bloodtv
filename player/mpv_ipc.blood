@@ -1,0 +1,192 @@
+/// Pure helpers for mpv's JSON IPC protocol (https://mpv.io/manual/stable/#json-ipc): building
+/// command lines, quoting option values, and decoding replies, events and `track-list`.
+/// The Linux player (`mpv.blood`) drives one long-lived mpv process through these.
+namespace bloodtv.player
+
+/// Sent to the stream when a channel names no User-Agent (mpv would otherwise say `libmpv`).
+pub const MPV_DEFAULT_USER_AGENT: str = "Mozilla/5.0 (X11; Linux x86_64)"
+
+/// One line read from mpv's IPC socket.
+@derive(Eq, Show)
+pub enum MpvMsg {
+    Reply { request_id: u64, ok: bool, error: str }
+    Property { name: str, value_json: str }
+    EndFile { reason: str, error: str }
+    Event { name: str }
+    Junk
+}
+
+/// mpv's `%<byte length>%<value>` quoting, so commas and `=` survive inside option values.
+pub fn mpv_quote(value: str) -> str {
+    "%${value.len()}%${value}"
+}
+
+/// `value` without control characters, so a playlist can't add its own lines to the HTTP request.
+priv fn header_text(value: str) -> str {
+    let out = ""
+    for c in value.chars() {
+        if c >= 0x20 && c != 0x7F { std.text.push_char(mut out, c) }
+    }
+    out
+}
+
+/// Per-file options for `loadfile`: headers, volume (0-100) and mute. Empty header values are left out.
+pub fn mpv_file_options(user_agent: str, referrer: str, volume: f32, muted: bool) -> str {
+    let parts: Vec<str> = []
+    if !user_agent.is_empty() { parts.push("user-agent=${mpv_quote(header_text(user_agent))}") }
+    if !referrer.is_empty() { parts.push("referrer=${mpv_quote(header_text(referrer))}") }
+    let pct = std.f64.round((volume * 100.0f32).to_f64()).to_i64()
+    parts.push("volume=${pct}")
+    parts.push(if muted { "mute=yes" } else { "mute=no" })
+    std.text.join(parts, ",")
+}
+
+/// `loadfile` arguments; mpv 0.38 added an insertion index before the options argument.
+pub fn mpv_loadfile_args(url: str, options: str, api_038: bool) -> Vec<str> {
+    let out: Vec<str> = ["loadfile", url.clone(), "replace"]
+    if api_038 { out.push("-1") }
+    out.push(options.clone())
+    out
+}
+
+/// A `{"command":[...],"request_id":N}` line with every argument as a JSON string.
+pub fn mpv_command_json(request_id: u64, args: [str]) -> str {
+    let items: Vec<str> = []
+    for a in args { items.push(std.json.encode(a)) }
+    command_line(request_id, items)
+}
+
+/// `set_property` with a value that is already JSON (`true`, `50`, `"no"`).
+pub fn mpv_set_json(request_id: u64, name: str, value_json: str) -> str {
+    let items: Vec<str> = [std.json.encode("set_property"), std.json.encode(name), value_json.clone()]
+    command_line(request_id, items)
+}
+
+/// `observe_property`, whose changes arrive later as `property-change` events tagged `observe_id`.
+pub fn mpv_observe_json(request_id: u64, observe_id: u64, name: str) -> str {
+    let items: Vec<str> = [std.json.encode("observe_property"), "${observe_id}", std.json.encode(name)]
+    command_line(request_id, items)
+}
+
+priv fn command_line(request_id: u64, items: Vec<str>) -> str {
+    let joined = std.text.join(items, ",")
+    "{\"command\":[${joined}],\"request_id\":${request_id}}\n"
+}
+
+/// Decodes one IPC line. Anything that isn't a JSON object mpv would send is `Junk`.
+pub fn parse_mpv_line(line: str) -> MpvMsg {
+    let .Ok(val) = (try std.json.Value.parse(line)) else { return .Junk }
+    if !val.is_object() { return .Junk }
+    if field(val, "event") is .Some(ev) {
+        let name = ev.as_str() ?? ""
+        if name == "property-change" {
+            let value_json = match field(val, "data") {
+                .Some(d) => d.encode()
+                .None => "null"
+            }
+            return .Property { name: text_field(val, "name"), value_json }
+        }
+        if name == "end-file" {
+            return .EndFile { reason: text_field(val, "reason"), error: text_field(val, "file_error") }
+        }
+        return .Event { name }
+    }
+    if field(val, "request_id") is .Some(id) {
+        let error = text_field(val, "error")
+        return .Reply { request_id: id.as_u64() ?? 0, ok: error == "success", error }
+    }
+    .Junk
+}
+
+/// `track-list` → audio and subtitle options, indexed by position within their type.
+pub fn decode_track_list(value_json: str) -> TrackList {
+    let out = TrackList {}
+    let .Ok(val) = (try std.json.Value.parse(value_json)) else { return out }
+    if !val.is_array() { return out }
+    for i in 0..val.len() {
+        let .Ok(t) = (try val.at(i)) else { continue }
+        let kind = text_field(t, "type")
+        let selected = match field(t, "selected") {
+            .Some(s) => s.as_bool() ?? false
+            .None => false
+        }
+        if kind == "audio" {
+            let n = out.audio.len()
+            out.audio.push(TrackOption { index: n, label: track_label(t, n), selected })
+        } else if kind == "sub" {
+            let n = out.subtitles.len()
+            out.subtitles.push(TrackOption { index: n, label: track_label(t, n), selected })
+        }
+    }
+    out
+}
+
+/// mpv's own `id` of the `index`-th track of `kind` (`audio` or `sub`) in `track-list`.
+pub fn mpv_track_id(value_json: str, kind: str, index: u64) -> Option<i64> {
+    let .Ok(val) = (try std.json.Value.parse(value_json)) else { return .None }
+    if !val.is_array() { return .None }
+    let seen: u64 = 0
+    for i in 0..val.len() {
+        let .Ok(t) = (try val.at(i)) else { continue }
+        if text_field(t, "type") != kind { continue }
+        if seen == index { return field(t, "id")?.as_i64() }
+        seen += 1
+    }
+    .None
+}
+
+/// Major and minor version from the first line of `mpv --version`; `(0, 0)` when unreadable.
+pub fn parse_mpv_version(text: str) -> (u32, u32) {
+    let lines = text.lines()
+    if lines.is_empty() { return (0u32, 0u32) }
+    for word in lines[0].split(" ") {
+        let start: u64 = if word.starts_with("v") { 1 } else { 0 }
+        let major = digits_at(word, start)
+        if major.is_empty() { continue }
+        let dot = start + major.len()
+        if dot >= word.len() || word.byte(dot) != 46u8 { continue }
+        let minor = digits_at(word, dot + 1)
+        if minor.is_empty() { continue }
+        let ma_opt: Option<u64> = try std.num.parse_u64(major)
+        let .Some(ma) = ma_opt else { continue }
+        let mi_opt: Option<u64> = try std.num.parse_u64(minor)
+        let .Some(mi) = mi_opt else { continue }
+        return (ma.to_u32(), mi.to_u32())
+    }
+    (0u32, 0u32)
+}
+
+/// mpv 0.38 and later take an index argument in `loadfile`.
+pub fn mpv_api_038(version: (u32, u32)) -> bool {
+    let (major, minor) = version
+    major > 0 || minor >= 38
+}
+
+/// A track's `title`, else its `lang`, else `Track N` (1-based within its type).
+priv fn track_label(t: std.json.Value, n: u64) -> str {
+    let title = text_field(t, "title")
+    if !title.is_empty() { return title }
+    let lang = text_field(t, "lang")
+    if !lang.is_empty() { return lang }
+    "Track ${n + 1}"
+}
+
+priv fn digits_at(s: str, from: u64) -> str {
+    let end = from
+    while end < s.len() && s.byte(end) >= 48u8 && s.byte(end) <= 57u8 { end += 1 }
+    s[from..end].clone()
+}
+
+priv fn field(val: std.json.Value, key: str) -> Option<std.json.Value> {
+    match try val.get(key) {
+        .Ok(v) => .Some(v)
+        .Err(_) => .None
+    }
+}
+
+priv fn text_field(val: std.json.Value, key: str) -> str {
+    match field(val, key) {
+        .Some(v) => v.as_str() ?? ""
+        .None => ""
+    }
+}

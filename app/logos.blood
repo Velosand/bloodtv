@@ -137,3 +137,11 @@ pub fn app_icon_rgba(size: u64) -> Vec<u8> {
     }
     out
 }
+
+/// The app icon (`app_icon_rgba`) as a PNG, for the Linux `.desktop` icon; `.None` for size 0.
+pub fn app_icon_png(size: u64) -> Option<Vec<u8>> {
+    if size == 0 { return .None }
+    let img = image.Image { w: size.to_u32(), h: size.to_u32(), pixels: app_icon_rgba(size) }
+    let png: Option<Vec<u8>> = try image.png_encode(img)
+    png
+}

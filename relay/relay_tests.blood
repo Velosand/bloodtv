@@ -124,7 +124,7 @@ test "relay prepare chooses direct vs HLS proxy vs TS segmenter cleanly" {
 
         let hls_ua = bloodtv.core.Channel { name: "UA HLS", url: "https://cdn.example/live.m3u8", user_agent: "VLC/3.0" }
         let (u2, b2) = relay.prepare(hls_ua)
-        let lan = detect_lan_ipv4()
+        let lan = if std.os.target() is .MacOs { detect_lan_ipv4() } else { "127.0.0.1" }
         assert u2.starts_with("http://${lan}:${relay.port}/") && u2.ends_with("/hls") && b2 == "HLS Relay"
 
         let ts = bloodtv.core.Channel { name: "Raw TS", url: "http://iptv.example/live/101.ts" }
@@ -153,10 +153,11 @@ test "relay serves other LAN devices only while remote playback is on" {
     }
 }
 
-test "relay decodes the peer address from a Darwin sockaddr_in" {
-    let sin: [u8] = [16u8, 2u8, 0x1Fu8, 0x90u8, 192u8, 168u8, 1u8, 50u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+test "relay decodes the peer address from this system's sockaddr_in" {
+    let mac = std.os.target() is .MacOs
+    let sin: [u8] = [if mac { 16u8 } else { 2u8 }, if mac { 2u8 } else { 0u8 }, 0x1Fu8, 0x90u8, 192u8, 168u8, 1u8, 50u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
     assert ipv4_of_sockaddr(sin, 16) is .Some(ip) && ip.text() == "192.168.1.50"
-    let v6_family: [u8] = [28u8, 30u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
+    let v6_family: [u8] = [if mac { 28u8 } else { 10u8 }, if mac { 30u8 } else { 0u8 }, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8]
     assert ipv4_of_sockaddr(v6_family, 28) is .None
     assert ipv4_of_sockaddr(sin, 4) is .None
 }
@@ -243,7 +244,7 @@ test "relay serves live.m3u8, seg-1.ts, HEAD, 404, 405 over loopback HTTP" {
 }
 
 test "relay full serve + run_pump + HLS proxy end-to-end over loopback" {
-    provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Sock, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+    provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Sock, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
         let up_listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move up_listener)
         let up_port = std.sys.Net.local_port(up_listener)?
@@ -619,7 +620,7 @@ priv fn wait_logged(log: Shared<Mutex<Vec<str>>>, line: str) -> bool needs { std
 }
 
 test "switching or stopping a channel hangs up its upstream connection and never reconnects it" {
-    provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Sock, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+    provide { std.sys.Net.Live, std.sys.Random.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Sock, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
         let up_listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
         defer std.sys.Net.close_quiet(move up_listener)
         let up = "http://127.0.0.1:${std.sys.Net.local_port(up_listener)?}"

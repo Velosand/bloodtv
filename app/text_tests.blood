@@ -38,7 +38,7 @@ test "errors are explained in the language on screen" {
     assert Text.PlaylistFailed(.HttpStatus(403)).say(.Tr) == "Oynatma listesi alınamadı (HTTP 403)"
     for l in [Lang.En, .Ar, .Tr] {
         for code in [1003u64, 1004, 1005, 1022, 1200, 1202, 1] {
-            assert Text.StreamFailed(.Transport(code)).say(l).contains("-${code}")
+            assert Text.StreamFailed(.Transport(code)).say(l).contains(if std.os.target() is .MacOs { "NSURLError -${code}" } else { "curl error ${code}" })
         }
         for e in [bloodtv.sources.NetError.BadUrl, .Offline, .TimedOut, .TooLarge, .Cancelled] {
             assert Text.EpgFailed(e.clone()).say(l) != Text.EpgFailed(.HttpStatus(500)).say(l)

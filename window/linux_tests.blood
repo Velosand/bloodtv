@@ -1,0 +1,35 @@
+/// Unit tests for the Linux file-picker command lines, locale and data folder.
+namespace bloodtv.window
+
+test "picker_argv prefers zenity, falls back to kdialog, else none" {
+    assert picker_argv(.Playlist, "Open", true, true) == .Some(["zenity", "--file-selection", "--title=Open", "--file-filter=M3U | *.m3u *.m3u8"])
+    assert picker_argv(.ExportBackup, "Save", false, true) == .Some(["kdialog", "--title", "Save", "--getsavefilename", "bloodtv-backup.json", "*.json"])
+    assert picker_argv(.ImportBackup, "x", false, false) == .None
+}
+
+test "support_dir_for follows XDG" {
+    assert support_dir_for("/x/data", "/home/u") == "/x/data/BloodTV"
+    assert support_dir_for("", "/home/u") == "/home/u/.local/share/BloodTV"
+}
+
+test "linux_languages follows gettext's order" {
+    assert linux_languages("", "", "", "ar_EG.UTF-8") == ["ar_EG"]
+    assert linux_languages("tr:en", "", "", "de_DE.UTF-8") == ["tr", "en", "de_DE"]
+    assert linux_languages("", "", "tr_TR.UTF-8", "en_US.UTF-8") == ["tr_TR"]
+    assert linux_languages("", "ar.UTF-8", "tr_TR", "en_US") == ["ar"]
+    assert linux_languages("tr", "C.UTF-8", "", "ar_EG").is_empty()
+    assert linux_languages("tr", "", "", "").is_empty()
+}
+
+test "make_private_dir keeps other users out of the library folder" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloodtv-private-")?
+        defer { let _ = try dir.close() }
+        let path = std.path.join(dir.path(), "a/BloodTV")
+        make_private_dir(path)
+        assert std.sys.Fs.exists(path)?
+        let cmd = std.sys.command("ls")
+        cmd.args = ["-ld", path]
+        assert std.sys.Process.run(cmd)?.stdout.starts_with("drwx------")
+    }
+}

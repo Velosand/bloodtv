@@ -1,0 +1,42 @@
+/// Unit tests for the pure mpv JSON IPC helpers used by the Linux player.
+namespace bloodtv.player
+
+test "mpv_quote and mpv_file_options keep commas and equals intact" {
+    assert mpv_quote("Mozilla/5.0 (X11, Linux)") == "%24%Mozilla/5.0 (X11, Linux)"
+    assert mpv_file_options("UA,1", "https://r/?a=b", 0.5, false)
+        == "user-agent=%4%UA,1,referrer=%14%https://r/?a=b,volume=50,mute=no"
+    assert mpv_file_options("", "", 1.0, true) == "volume=100,mute=yes"
+}
+
+test "mpv_loadfile_args follows the mpv 0.37 and 0.38 syntax" {
+    assert mpv_loadfile_args("http://h/x.ts", "volume=100", false) == ["loadfile", "http://h/x.ts", "replace", "volume=100"]
+    assert mpv_loadfile_args("http://h/x.ts", "volume=100", true) == ["loadfile", "http://h/x.ts", "replace", "-1", "volume=100"]
+    assert mpv_api_038(parse_mpv_version("mpv 0.37.0 Copyright © 2000-2023")) == false
+    assert mpv_api_038(parse_mpv_version("mpv v0.38.0-dirty Copyright")) == true
+    assert parse_mpv_version("garbage") == (0u32, 0u32)
+}
+
+test "mpv_command_json escapes and terminates the line" {
+    assert mpv_command_json(7, ["loadfile", "a\"b"]) == "{\"command\":[\"loadfile\",\"a\\\"b\"],\"request_id\":7}\n"
+    assert mpv_set_json(8, "pause", "true") == "{\"command\":[\"set_property\",\"pause\",true],\"request_id\":8}\n"
+    assert mpv_observe_json(9, 2, "time-pos") == "{\"command\":[\"observe_property\",2,\"time-pos\"],\"request_id\":9}\n"
+}
+
+test "parse_mpv_line decodes replies, property changes, end-file and junk" {
+    assert parse_mpv_line("{\"request_id\":3,\"error\":\"success\",\"data\":null}") == MpvMsg.Reply { request_id: 3, ok: true, error: "success" }
+    assert parse_mpv_line("{\"event\":\"property-change\",\"id\":1,\"name\":\"pause\",\"data\":true}") == MpvMsg.Property { name: "pause", value_json: "true" }
+    assert parse_mpv_line("{\"event\":\"property-change\",\"id\":1,\"name\":\"duration\"}") == MpvMsg.Property { name: "duration", value_json: "null" }
+    assert parse_mpv_line("{\"event\":\"end-file\",\"reason\":\"error\",\"file_error\":\"loading failed\"}") == MpvMsg.EndFile { reason: "error", error: "loading failed" }
+    assert parse_mpv_line("{\"event\":\"idle\"}") == MpvMsg.Event { name: "idle" }
+    assert parse_mpv_line("not json") == MpvMsg.Junk
+}
+
+test "decode_track_list and mpv_track_id pick labels and ids per type" {
+    let tl = "[{\"id\":1,\"type\":\"video\"},{\"id\":1,\"type\":\"audio\",\"lang\":\"eng\",\"selected\":true},{\"id\":2,\"type\":\"audio\",\"title\":\"Director\"},{\"id\":1,\"type\":\"sub\"}]"
+    let t = decode_track_list(tl)
+    assert t.audio == [TrackOption { index: 0, label: "eng", selected: true }, TrackOption { index: 1, label: "Director" }]
+    assert t.subtitles == [TrackOption { index: 0, label: "Track 1" }]
+    assert mpv_track_id(tl, "audio", 1) == .Some(2)
+    assert mpv_track_id(tl, "sub", 5) == .None
+    assert decode_track_list("oops") == TrackList {}
+}

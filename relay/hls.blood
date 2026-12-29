@@ -18,7 +18,7 @@ priv fn open_target(token: str, key: [u8], route: str) -> Option<str> {
     (try plain.to_str()).ok()
 }
 
-priv fn answer_hls_proxy(r: Relay, client: std.os.Fd, gen: u64, query: str, head_only: bool) needs { std.sys.Net, std.sys.Random, std.sys.Clock, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime } {
+priv fn answer_hls_proxy(r: Relay, client: std.os.Fd, gen: u64, query: str, head_only: bool) needs { std.sys.Net, std.sys.Random, std.sys.Clock, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
     let channel: Option<(str, str, str, str)> = r.state.with_mutex { st =>
         if st.gen != gen || st.is_ts || st.url.is_empty() { .None } else {
             .Some((if query.is_empty() { st.url.clone() } else { "" }, st.user_agent.clone(), st.referrer.clone(), st.host.clone()))

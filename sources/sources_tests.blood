@@ -11,7 +11,7 @@ priv fn serve_once(listener: std.os.Fd, response: str) needs { std.sys.Net } {
 }
 
 test "fetch_url handles 200 OK with custom headers, 404 HttpStatus, BadUrl, TooLarge, and Cancelled" {
-    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Net, mackit.base.Cf, mackit.base.Runtime } {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Net, Curl, mackit.base.Cf, mackit.base.Runtime } {
         let bad = try fetch_url("ftp://bad.example/file", RequestOpts {}, { => true })
         assert bad is .Err(.BadUrl)
 
@@ -64,7 +64,7 @@ test "fetch_url handles 200 OK with custom headers, 404 HttpStatus, BadUrl, TooL
 }
 
 test "stream_url streams live bytes, handles early stop, HTTP errors, and BadUrl" {
-    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Net, mackit.base.Cf, mackit.base.Runtime } {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Net, Curl, mackit.base.Cf, mackit.base.Runtime } {
         let bad = try stream_url("not-a-url", "", "", { => true }, { _ => true })
         assert bad is .Err(.BadUrl)
 
@@ -114,4 +114,81 @@ test "map_os_error maps NSURLError codes accurately" {
     assert map_os_error(0) == .Offline
     assert map_os_error(1022) == .Transport(1022)
     assert map_os_error(1202) == .Transport(1202)
+}
+
+test "map_curl_error maps libcurl codes onto NetError" {
+    assert map_curl_error(28) == NetError.TimedOut   // CURLE_OPERATION_TIMEDOUT
+    assert map_curl_error(6) == NetError.Transport(6) // CURLE_COULDNT_RESOLVE_HOST
+    assert map_curl_error(7) == NetError.Transport(7) // CURLE_COULDNT_CONNECT
+    assert map_curl_error(63) == NetError.TooLarge   // CURLE_FILESIZE_EXCEEDED
+    assert map_curl_error(42) == NetError.Cancelled  // CURLE_ABORTED_BY_CALLBACK
+    assert map_curl_error(35) == NetError.Transport(35)
+}
+
+/// Answers one request and fails the test unless it carried the `want` header line.
+priv fn serve_expecting(listener: std.os.Fd, want: str) needs { std.sys.Net } {
+    if (try std.sys.Net.accept(listener)) is .Ok(client) {
+        let req = std.bytes.Bytes.with_capacity(2048)
+        let _ = try std.sys.Net.recv_upto(client, mut req, 2048)
+        let text = (try req.to_str()).ok() ?? ""
+        assert text.contains(want)
+        let _ = try std.sys.Net.send(client, std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok"))
+        std.sys.Net.close_quiet(move client)
+    }
+}
+
+test "fetch_url sends a desktop User-Agent when the source names none" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Net, Curl, mackit.base.Cf, mackit.base.Runtime } {
+        if !(std.os.target() is .Linux) { return }
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let raw_fd = listener.borrow().raw_fd()
+        scope {
+            let srv = fork {
+                let fd = std.os.from_raw(raw_fd)
+                serve_expecting(fd, "User-Agent: ${DEFAULT_USER_AGENT}\r\n")
+                let _ = std.os.into_raw(move fd)
+            }
+            let res = try fetch_url("http://127.0.0.1:${port}/p.m3u", RequestOpts { timeout_secs: 5.0 }, { => true })
+            std.tasks.Task.join_ok(move srv)
+            assert res is .Ok(_)
+        }
+    }
+}
+
+/// Answers one request with `resp` after `wait_ms`.
+priv fn serve_after(listener: std.os.Fd, wait_ms: i64, resp: str) needs { std.sys.Net, std.sys.Clock } {
+    if (try std.sys.Net.accept(listener)) is .Ok(client) {
+        let req = std.bytes.Bytes.with_capacity(2048)
+        let _ = try std.sys.Net.recv_upto(client, mut req, 2048)
+        std.time.sleep(std.time.millis(wait_ms))
+        let _ = try std.sys.Net.send(client, std.bytes.of_str(resp))
+        std.sys.Net.close_quiet(move client)
+    }
+}
+
+test "stream_url follows a redirect to a slow server instead of failing with the 302" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Net, Curl, mackit.base.Cf, mackit.base.Runtime } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let raw_fd = listener.borrow().raw_fd()
+        scope {
+            let srv = fork {
+                let fd = std.os.from_raw(raw_fd)
+                serve_after(fd, 0, "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:${port}/edge.ts\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                serve_after(fd, 300, "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: 4\r\nConnection: close\r\n\r\nDATA")
+                let _ = std.os.into_raw(move fd)
+            }
+            let got = std.bytes.Bytes.new()
+            let res = try stream_url("http://127.0.0.1:${port}/live.ts", "", "", { => true }, { chunk =>
+                got.push_bytes(chunk)
+                true
+            })
+            std.tasks.Task.join_ok(move srv)
+            assert res is .Ok(_)
+            assert (try got.to_str()).ok() == .Some("DATA")
+        }
+    }
 }

@@ -1,0 +1,86 @@
+/// Unit tests for how MpvPlayer turns mpv's IPC lines into a play state (no mpv process needed).
+namespace bloodtv.player
+
+priv fn detached_player() -> MpvPlayer {
+    // No socket: these tests only feed lines in.
+    MpvPlayer { sock: -1 }
+}
+
+test "a loadfile that mpv rejects becomes Failed instead of staying Loading" {
+    let p = detached_player()
+    p.loadfile_id = 7
+    p.feed(std.bytes.of_str("{\"request_id\":6,\"error\":\"success\",\"data\":null}\n"))
+    assert p.state() == .Loading
+    p.feed(std.bytes.of_str("{\"request_id\":7,\"error\":\"invalid parameter\"}\n"))
+    assert p.state() == .Failed(.Some("invalid parameter"))
+}
+
+test "a file that plays to its end reports Paused, not Buffering" {
+    let p = detached_player()
+    p.feed(std.bytes.of_str("{\"event\":\"file-loaded\"}\n{\"event\":\"property-change\",\"name\":\"core-idle\",\"data\":false}\n"))
+    assert p.state() == .Playing
+    p.feed(std.bytes.of_str("{\"event\":\"end-file\",\"reason\":\"eof\"}\n{\"event\":\"property-change\",\"name\":\"core-idle\",\"data\":true}\n{\"event\":\"idle\"}\n"))
+    assert p.state() == .Paused && p.ended()
+    // A new file starts fresh.
+    p.feed(std.bytes.of_str("{\"event\":\"file-loaded\"}\n{\"event\":\"property-change\",\"name\":\"core-idle\",\"data\":false}\n"))
+    assert p.state() == .Playing
+}
+
+test "a line that is not UTF-8 is skipped without losing its neighbours" {
+    let p = detached_player()
+    let bytes: Vec<u8> = std.bytes.of_str("{\"event\":\"property-change\",\"name\":\"mpv-version\",\"data\":\"mpv 0.37.0\"}\n")
+    // A track title in Latin-1, as DVB streams send.
+    for b in [0x7Bu8, 0x22, 0x74, 0xE9, 0x22, 0x7D, 0x0A] { bytes.push(b) }
+    for b in std.bytes.of_str("{\"event\":\"file-loaded\"}\n") { bytes.push(b) }
+    p.feed(bytes)
+    assert p.version == "mpv 0.37.0"
+    assert p.loaded
+}
+
+test "a multibyte character split across two reads is kept whole" {
+    let p = detached_player()
+    let line: Vec<u8> = std.bytes.of_str("{\"event\":\"property-change\",\"name\":\"path\",\"data\":\"caf\u{e9}\"}\n")
+    // Split inside the two-byte é.
+    let cut = line.len() - 4
+    p.feed(line.slice(0, cut))
+    p.feed(line.slice(cut, line.len()))
+    assert p.current_path() == "caf\u{e9}"
+}
+
+test "a playlist can't hand mpv a filter graph, which could write files" {
+    assert mpv_may_open("http://h/x.ts", false) && mpv_may_open("https://h/x", false) && mpv_may_open("file:///x.ts", false)
+    assert !mpv_may_open("av://lavfi:testsrc,metadata=print:file=/home/u/.profile", false)
+    assert mpv_may_open("av://lavfi:testsrc", true)
+    for url in ["", "ftp://x", "edl://x", "memory://x", "appending:///home/u/x", "/etc/passwd", "--script=x"] { assert !mpv_may_open(url, true) }
+}
+
+test "mpv's own pause key flips wants_play, but not while our command is on its way" {
+    let p = detached_player()
+    let paused = "{\"event\":\"property-change\",\"name\":\"pause\",\"data\":true}\n"
+    let playing = "{\"event\":\"property-change\",\"name\":\"pause\",\"data\":false}\n"
+    p.feed(std.bytes.of_str(paused))
+    assert !p.wants_play
+    p.feed(std.bytes.of_str(playing))
+    assert p.wants_play
+    // We asked to play (request 9); the older "paused" must not undo that.
+    p.pause_id = 9
+    p.feed(std.bytes.of_str(paused))
+    assert p.wants_play
+    p.feed(std.bytes.of_str("{\"request_id\":9,\"error\":\"success\"}\n"))
+    p.feed(std.bytes.of_str(paused))
+    assert !p.wants_play
+}
+
+test "the mpv socket never lands in a shared folder" {
+    provide { std.sys.Host } {
+        let at = mpv_socket_path(MpvConfig { fallback_dir: "/home/u/.local/share/BloodTV" })
+        assert !at.starts_with("/tmp/")
+        assert mpv_socket_path(MpvConfig { socket_path: "/x/y.sock" }) == "/x/y.sock"
+        assert mpv_argv(MpvConfig {}, at).contains("--ytdl=no")
+    }
+}
+
+test "control characters in a header value can't add a request line" {
+    let opts = mpv_file_options("UA\r\nX-Evil: 1", "https://r/\n", 1.0, false)
+    assert opts == "user-agent=%11%UAX-Evil: 1,referrer=%10%https://r/,volume=100,mute=no"
+}

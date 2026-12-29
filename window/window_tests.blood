@@ -18,7 +18,7 @@ pub shareable extern service PickerTestHost {
 }
 
 test "AppKit helpers and native playback views handle an invalid window host" {
-    provide { AppKit, Layers, mackit.base.Cf, mackit.base.Runtime } {
+    provide { AppKit, LinuxShell, Layers, mackit.base.Cf, mackit.base.Runtime } {
         assert !is_fullscreen(0)
         toggle_fullscreen(0)
         configure_about_window(0)
@@ -36,6 +36,7 @@ test "AirPlay picker frame converts a top-left rect to AppKit coordinates" {
 }
 
 test "AirPlay picker attaches hidden, follows its slot, and detaches from its player" {
+    if !(std.os.target() is .MacOs) { return }
     provide { ui.WindowHost, AppKit, Layers, PickerTestHost, mackit.base.Cf } {
         let r = ui.app.Runner.open<PickerTestWin, PickerTestMsg>()
         defer r.close()
@@ -90,13 +91,16 @@ test "AirPlay picker attaches hidden, follows its slot, and detaches from its pl
 }
 
 test "preferred_languages lists the system's languages" {
-    provide { AppKit, mackit.base.Cf } {
+    provide { std.sys.Host, AppKit, mackit.base.Cf } {
         let codes = preferred_languages()
+        // A bare Linux container has no locale set, and that is fine.
+        if !(std.os.target() is .MacOs) { return }
         assert !codes.is_empty() && !codes[0].is_empty()
     }
 }
 
 test "AppMenu install, poll, and close" {
+    if !(std.os.target() is .MacOs) { return }
     provide { AppMenuHost, mackit.base.Cf, mackit.base.Runtime } {
         let menu = AppMenu.install()
         assert menu.poll().is_empty()

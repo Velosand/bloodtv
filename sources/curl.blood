@@ -1,0 +1,102 @@
+/// Linux networking through the system libcurl: one-shot HTTP GET and live byte streaming with
+/// the same `FetchReply` / `NetError` contract as the macOS NSURLSession path. The transfer runs in
+/// `curl_shim.c` on curl's multi interface; Blood pumps it and checks `keep_going` between pumps.
+namespace bloodtv.sources
+
+/// Sent when a source names no User-Agent (macOS sends its own default the same way); some
+/// panels and CDNs refuse requests without one.
+pub const DEFAULT_USER_AGENT: str = "Mozilla/5.0 (X11; Linux x86_64)"
+
+/// libcurl `CURLcode` → `NetError`. An unknown host or a refused connection keeps its code, as on
+/// macOS: it says the server is wrong or down, not that this computer is offline.
+pub fn map_curl_error(code: u32) -> NetError {
+    match code {
+        28 => .TimedOut
+        63 => .TooLarge
+        42 => .Cancelled
+        _ => .Transport(code.to_u64())
+    }
+}
+
+@target(os: "linux")
+pub shareable extern service Curl {
+    priv fn open(url: [u8], user_agent: [u8], referrer: [u8], connect_ms: u64, total_ms: u64, stall_s: u64, max_bytes: u64) -> u64 = "bloodtv_curl_open"
+    priv fn pump(h: u64, wait_ms: u64) -> u64 = "bloodtv_curl_pump"
+    priv fn result(h: u64) -> u64 = "bloodtv_curl_result"
+    priv fn status(h: u64) -> u64 = "bloodtv_curl_status"
+    priv fn pending(h: u64) -> u64 = "bloodtv_curl_pending"
+    priv fn take(h: u64, mut dst: [u8]) -> u64 = "bloodtv_curl_take"
+    priv fn info(h: u64, which: u64, mut dst: [u8]) -> u64 = "bloodtv_curl_info"
+    priv fn close(h: u64) = "bloodtv_curl_close"
+}
+
+/// How long one pump waits for socket activity before Blood checks `keep_going` again.
+priv const PUMP_MS: u64 = 25
+
+/// One-shot GET for playlists, EPG, logos, Xtream API and HLS proxying.
+priv fn curl_fetch(url: str, opts: RequestOpts, keep_going: () -> bool) -> FetchReply needs { Curl } fails { NetError } {
+    let total_ms = (opts.timeout_secs * 1000.0).to_u64()
+    let ua = if opts.user_agent.is_empty() { DEFAULT_USER_AGENT } else { opts.user_agent.clone() }
+    let h = Curl.open(std.bytes.of_str(url), std.bytes.of_str(ua), std.bytes.of_str(opts.referrer), 15_000, total_ms, 0, opts.max_bytes)
+    if h == 0 { fail .Offline }
+    defer Curl.close(h)
+    while Curl.pump(h, PUMP_MS) == 0 {
+        if !keep_going() { fail .Cancelled }
+    }
+    if !keep_going() { fail .Cancelled }
+    let code = Curl.result(h).to_u32()
+    if code != 0 { fail map_curl_error(code) }
+    let st = Curl.status(h)
+    if st < 200 || st > 299 { fail .HttpStatus(st.to_u16()) }
+    let body: Vec<u8> = Vec.filled(Curl.pending(h), 0u8)
+    let _ = Curl.take(h, mut body)
+    FetchReply {
+        status: st.to_u16()
+        final_url: info_text(h, 0) ?? url.clone()
+        content_type: info_text(h, 1) ?? ""
+        body
+    }
+}
+
+/// Live byte streaming (raw MPEG-TS) for the relay pump: chunks go to `on_chunk` as they arrive.
+/// Stops quietly when `keep_going` or `on_chunk` says so; a stall of 20 s fails as `TimedOut`.
+priv fn curl_stream(url: str, user_agent: str, referrer: str, keep_going: () -> bool, on_chunk: ([u8]) -> bool) needs { Curl } fails { NetError } {
+    let ua = if user_agent.is_empty() { DEFAULT_USER_AGENT } else { user_agent.clone() }
+    let h = Curl.open(std.bytes.of_str(url), std.bytes.of_str(ua), std.bytes.of_str(referrer), 20_000, 0, 20, 0)
+    if h == 0 { fail .Offline }
+    defer Curl.close(h)
+    let checked = false
+    loop {
+        let done = Curl.pump(h, PUMP_MS) != 0
+        if !keep_going() { return }
+        if !checked {
+            let st = Curl.status(h)
+            // While curl follows a redirect this is still the 3xx.
+            if st >= 200 && (st < 300 || st > 399 || done) {
+                checked = true
+                if st < 200 || st > 299 { fail .HttpStatus(st.to_u16()) }
+            }
+        }
+        let n = Curl.pending(h)
+        if n > 0 {
+            let chunk: Vec<u8> = Vec.filled(n, 0u8)
+            let _ = Curl.take(h, mut chunk)
+            if !on_chunk(chunk.view_of()) { return }
+        }
+        if done {
+            let code = Curl.result(h).to_u32()
+            if code != 0 { fail map_curl_error(code) }
+            return
+        }
+    }
+}
+
+priv fn info_text(h: u64, which: u64) -> Option<str> needs { Curl } {
+    let none: Vec<u8> = []
+    let n = Curl.info(h, which, mut none)
+    if n == 0 { return .None }
+    let buf: Vec<u8> = Vec.filled(n, 0u8)
+    let _ = Curl.info(h, which, mut buf)
+    let text: Option<str> = try std.text.from_utf8(buf)
+    text
+}

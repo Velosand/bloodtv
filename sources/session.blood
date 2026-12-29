@@ -73,7 +73,7 @@ pub shareable extern service Net {
     @c_symbol("bloodtv_net_ended") priv fn ended_cb() -> std.ffi.CFn<fn(Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>, Option<mackit.base.Ref>) -> ()>
 }
 
-pub bundle Native = { Net, mackit.base.Cf, mackit.base.Runtime }
+pub bundle Native = { Net, Curl, mackit.base.Cf, mackit.base.Runtime }
 
 /// Memory layout for our Objective-C delegate object (32 bytes):
 /// [0]  NSMutableData* buffer
@@ -154,8 +154,9 @@ priv fn build_request(url: str, user_agent: str, referrer: str) -> Option<mackit
 }
 
 /// Performs a one-shot HTTP/HTTPS GET request via macOS NSURLSession.
-pub fn fetch_url(url: str, opts: RequestOpts, keep_going: () -> bool) -> FetchReply needs { Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } fails { NetError } {
+pub fn fetch_url(url: str, opts: RequestOpts, keep_going: () -> bool) -> FetchReply needs { Net, Curl, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } fails { NetError } {
     if !url.starts_with("http://") && !url.starts_with("https://") { fail .BadUrl }
+    if !(std.os.target() is .MacOs) { return curl_fetch(url, opts, keep_going)? }
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
 
@@ -237,8 +238,9 @@ pub fn stream_url(
     referrer: str,
     keep_going: () -> bool,
     on_chunk: ([u8]) -> bool,
-) needs { Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } fails { NetError } {
+) needs { Net, Curl, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } fails { NetError } {
     if !url.starts_with("http://") && !url.starts_with("https://") { fail .BadUrl }
+    if !(std.os.target() is .MacOs) { return curl_stream(url, user_agent, referrer, keep_going, on_chunk)? }
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
 

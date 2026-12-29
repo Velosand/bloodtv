@@ -203,7 +203,7 @@ priv fn bind_keys(a: App, mut v: ui.View<Msg>) {
     v.key(.Char { ch: 'l' }, cmd, .OpenUrlDialog)
     v.key(.Char { ch: 'e' }, cmd, .OpenEpgDialog)
     v.key(.Char { ch: 's' }, cmd, .OpenSyncDialog)
-    v.key(.Char { ch: 'u' }, cmd, .OpenUpdateDialog)
+    if shows_update_button() { v.key(.Char { ch: 'u' }, cmd, .OpenUpdateDialog) }
     v.key(.Char { ch: 'r' }, cmd, .RefreshActive)
     v.key(.Char { ch: 'f' }, cmd, .ToggleFullscreen)
 
@@ -271,7 +271,9 @@ priv fn draw_sidebar(a: App, mut v: ui.View<Msg>) {
             .Ready(_) => (a.t(.RelaunchToUpdate), .Primary)
             _ => (a.t(.CheckForUpdates), .Ghost)
         }
-        ui.kit.button(mut v, "update", upd_label, ui.kit.ButtonStyle { kind: upd_kind, size: .Sm, fill: true }, .Dark, .OpenUpdateDialog)
+        if shows_update_button() {
+            ui.kit.button(mut v, "update", upd_label, ui.kit.ButtonStyle { kind: upd_kind, size: .Sm, fill: true }, .Dark, .OpenUpdateDialog)
+        }
 
         // Saved playlists section with Reload & Delete controls
         let sec_st = v.style(ui.Style { font: f_small(), color: .Some(c_muted()) })
@@ -768,7 +770,7 @@ priv fn build_channel_row(
             } else {
                 match ch.stream_kind() {
                     .Hls => ("HLS", ui.Color.from_rgb(0x3B82F6, 0.25))
-                    .MpegTs => ("TS -> HLS", ui.Color.from_rgb(0xC82342, 0.28))
+                    .MpegTs => (if std.os.target() is .MacOs { "TS -> HLS" } else { "TS" }, ui.Color.from_rgb(0xC82342, 0.28))
                     .Direct => ("MP4", ui.Color.from_rgb(0x10B981, 0.25))
                 }
             }
@@ -902,7 +904,9 @@ priv fn draw_player(a: App, w: Watching, mut v: ui.View<Msg>) {
                             }
                         }
                         // The native AirPlay button is placed over this slot (see `airplay_slot_id`).
-                        v.row(AIRPLAY_SLOT, ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 26.0 } }) { mut _v => {} }
+                        if std.os.target() is .MacOs {
+                            v.row(AIRPLAY_SLOT, ui.Box { w: .Fixed { pt: 30.0 }, h: .Fixed { pt: 26.0 } }) { mut _v => {} }
+                        }
                         ui.kit.button(mut v, "pip", "PiP (P)", ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .ToggleFloat)
                         ui.kit.button(mut v, "mini", a.t(.ChannelsKey), ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .ToggleMiniGuide)
                         ui.kit.button(mut v, "fs", a.t(.Fullscreen), ui.kit.ButtonStyle { kind: .Secondary, size: .Sm }, .Dark, .ToggleFullscreen)
@@ -1363,4 +1367,10 @@ pub fn format_duration_mmss(secs: f64) -> str {
     let ms = if m < 10 { "0${m}" } else { "${m}" }
     let ss = if s < 10 { "0${s}" } else { "${s}" }
     if h > 0 { "${h}:${ms}:${ss}" } else { "${ms}:${ss}" }
+}
+
+/// The in-app updater verifies Apple signatures, so only macOS builds offer it; Linux updates
+/// through its package.
+pub fn shows_update_button() -> bool {
+    std.os.target() is .MacOs
 }

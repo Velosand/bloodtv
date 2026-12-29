@@ -1,13 +1,22 @@
 /// BloodTV executable entry point.
 ///
 /// Usage:
-///   bloodtv                       Open the macOS IPTV app
+///   bloodtv                       Open the IPTV app
 ///   bloodtv <file.m3u | url>      Open and immediately load a playlist
 ///   bloodtv look <page> <out.png> [en|ar|tr]  Render a headless screenshot (`guide`, `player`, `dialog`)
+///   bloodtv icon <size> <out.png> Write the app icon as a PNG (Linux packaging)
 namespace bloodtv
 
 pub fn main() -> u8 needs { std.sys.Host } {
     let args = std.os.args()
+    if args.len() >= 3 && args[0] == "icon" {
+        // Linux packaging: writes the app icon as a PNG of the given size.
+        let size: Option<u64> = try std.num.parse_u64(args[1])
+        let png = app_icon_png(size ?? 0)
+        let .Some(bytes) = move png else { return 1 }
+        let wrote: Option<()> = try std.sys.Fs.write(args[2], bytes)
+        return if wrote is .Some(_) { 0 } else { 1 }
+    }
     if args.len() >= 3 && args[0] == "look" {
         let lang = if args.len() >= 4 { Lang.parse(args[3]) ?? Lang.En } else { Lang.En }
         let ok = provide { ui.WindowHost } { render_look(args[1], args[2], lang) }
@@ -18,7 +27,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
     } else {
         .None
     }
-    provide { std.tasks.PoolTasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
+    provide { std.tasks.PoolTasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
         run_gui(initial)
     }
 }

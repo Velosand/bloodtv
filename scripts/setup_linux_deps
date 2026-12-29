@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# Installs what the Linux build of BloodTV needs (Debian/Ubuntu, uses sudo):
+#   - Clang >= 19 with lld (Blood's Linux UI C sources use C23 #embed)
+#   - Wayland/X11, xkbcommon, FreeType, HarfBuzz, Fontconfig and libcurl dev packages
+#   - wgpu-native v29 in /usr/local/{include/webgpu,lib} (Blood's Linux renderer)
+#   - mpv (playback), a Vulkan driver, dpkg-dev and lintian (packaging)
+#
+# Usage: ./scripts/setup_linux_deps
+# Env:   CLANG_VERSION (default 20) is installed when the system clang is older than 19, from the
+#        distribution when it has that version (Ubuntu 24.04 does), else from apt.llvm.org.
+set -euo pipefail
+
+CLANG_VERSION="${CLANG_VERSION:-20}"
+WGPU_TAG="v29.0.1.1"
+WGPU_ZIP="wgpu-linux-x86_64-release.zip"
+WGPU_SHA256="95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a"
+
+if [[ "$(uname -sm)" != "Linux x86_64" ]]; then
+  echo "error: setup_linux_deps supports Linux x86_64 only" >&2
+  exit 1
+fi
+if ! command -v apt-get >/dev/null 2>&1; then
+  echo "error: setup_linux_deps needs apt-get (Debian/Ubuntu)" >&2
+  exit 1
+fi
+
+sudo apt-get update
+sudo apt-get install -y --no-install-recommends \
+  ca-certificates curl unzip lsb-release wget gnupg pkg-config \
+  libwayland-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev \
+  libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libcurl4-openssl-dev \
+  mesa-vulkan-drivers mpv dpkg-dev lintian
+
+clang_major() { "$1" --version 2>/dev/null | sed -n 's/.*clang version \([0-9][0-9]*\).*/\1/p' | head -n 1; }
+
+cc=""
+for cand in clang "clang-$CLANG_VERSION"; do
+  if command -v "$cand" >/dev/null 2>&1; then
+    major="$(clang_major "$cand")"
+    if [[ -n "$major" && "$major" -ge 19 ]]; then cc="$cand"; break; fi
+  fi
+done
+if [[ -z "$cc" ]]; then
+  if ! apt-cache show "clang-$CLANG_VERSION" >/dev/null 2>&1; then
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    curl -fsSL https://apt.llvm.org/llvm.sh -o "$tmp/llvm.sh"
+    sudo bash "$tmp/llvm.sh" "$CLANG_VERSION"
+  fi
+  # llvm (llvm-profdata) and libclang-rt (the profiling runtime) are for scripts/coverage.
+  sudo apt-get install -y --no-install-recommends "clang-$CLANG_VERSION" "lld-$CLANG_VERSION" \
+    "llvm-$CLANG_VERSION" "libclang-rt-$CLANG_VERSION-dev"
+  cc="clang-$CLANG_VERSION"
+fi
+
+if [[ ! -f /usr/local/lib/libwgpu_native.so || ! -f /usr/local/include/webgpu/webgpu.h ]]; then
+  tmp_w="$(mktemp -d)"
+  curl -fsSL --retry 3 "https://github.com/gfx-rs/wgpu-native/releases/download/$WGPU_TAG/$WGPU_ZIP" -o "$tmp_w/$WGPU_ZIP"
+  echo "$WGPU_SHA256  $tmp_w/$WGPU_ZIP" | sha256sum -c -
+  unzip -q "$tmp_w/$WGPU_ZIP" -d "$tmp_w/wgpu"
+  sudo install -d /usr/local/include/webgpu /usr/local/lib
+  sudo install -m 0644 "$tmp_w"/wgpu/include/webgpu/*.h /usr/local/include/webgpu/
+  sudo install -m 0755 "$tmp_w/wgpu/lib/libwgpu_native.so" /usr/local/lib/
+  sudo ldconfig
+  rm -rf "$tmp_w"
+fi
+
+echo
+echo "Linux build dependencies are ready."
+if [[ "$cc" != "clang" ]]; then
+  echo "Blood should use $cc:"
+  echo "  export BLOOD_CC=$(command -v "$cc")"
+fi

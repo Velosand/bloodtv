@@ -42,11 +42,12 @@ pub linear struct Relay {
     priv state: Shared<Mutex<ActiveChannel>>
 }
 
-/// Opens a LAN TCP listener on an ephemeral port and returns `(Relay, listener_fd)`.
+/// Opens a TCP listener on an ephemeral port (on the LAN for AirPlay on macOS, else localhost only) and returns `(Relay, listener_fd)`.
 pub fn Relay.open() -> (Relay, std.os.Fd) needs { std.sys.Net, std.sys.Random } fails { std.sys.IoError, std.os.Errno } {
     let secret = std.sys.Random.bytes(16)?
     let hls_key = std.sys.Random.bytes(32)?
-    let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.UNSPECIFIED, 0), std.sys.ListenOptions {})?
+    let bind = if std.os.target() is .MacOs { std.sys.Ipv4Addr.UNSPECIFIED } else { std.sys.Ipv4Addr.LOCALHOST }
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(bind, 0), std.sys.ListenOptions {})?
     let port = match (try std.sys.Net.local_port(listener)) {
         .Ok(p) => p
         .Err(why) => { std.sys.Net.close_quiet(move listener); fail why }
@@ -141,7 +142,8 @@ pub fn Relay.prepare(r: Relay, ch: bloodtv.core.Channel) -> (str, str) needs { s
     }
 
     let gen = r.active_gen.with { g => g.fetch_add(1, .AcqRel) + 1 }
-    let host = detect_lan_ipv4()
+    // Only AirPlay needs the LAN address, so elsewhere the relay stays on this machine.
+    let host = if std.os.target() is .MacOs { detect_lan_ipv4() } else { "127.0.0.1" }
     let is_ts = kind != .Hls
     r.state.with_mutex { mut st =>
         st = ActiveChannel {
@@ -184,7 +186,7 @@ pub fn Relay.status(r: Relay) -> RelayStatus {
 /// Runs the background MPEG-TS upstream pump loop until `r.is_stopping()`.
 /// Whenever `prepare` activates a new MPEG-TS channel, this loop connects via macOS `NSURLSession`,
 /// streams bytes into `TsSegmenter`, and immediately cancels when the user switches channels.
-pub fn Relay.run_pump(r: Relay) needs { bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } {
+pub fn Relay.run_pump(r: Relay) needs { bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime, std.sys.Clock } {
     loop {
         if r.is_stopping() { break }
 
@@ -251,7 +253,7 @@ priv fn send_relay_worker(ch: std.sync.Channel<Relay>, move r: Relay) {
 }
 
 /// Serve concurrent AVPlayer and AirPlay requests without blocking accept on upstream fetches.
-pub fn Relay.serve(r: Relay, listener: std.os.Fd) needs { std.sys.Net, std.sys.Random, std.sys.Clock, std.tasks.Tasks, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime, Sock } {
+pub fn Relay.serve(r: Relay, listener: std.os.Fd) needs { std.sys.Net, std.sys.Random, std.sys.Clock, std.tasks.Tasks, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime, Sock } {
     let client_ch = std.sync.Channel.new<i32>(32)
     let worker_relays = std.sync.Channel.new<Relay>(4)
     send_relay_worker(worker_relays, r.share())
@@ -304,7 +306,7 @@ pub fn Relay.serve(r: Relay, listener: std.os.Fd) needs { std.sys.Net, std.sys.R
 priv fn relay_http_worker(
     move clients: std.sync.Receiver<i32>,
     move relays: std.sync.Receiver<Relay>,
-) needs { std.sys.Net, std.sys.Random, std.sys.Clock, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime, Sock } {
+) needs { std.sys.Net, std.sys.Random, std.sys.Clock, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime, Sock } {
     defer std.sync.Receiver.release(move clients)
     defer std.sync.Receiver.release(move relays)
     let got: Option<Relay> = (try relays.recv()).ok()
@@ -360,7 +362,7 @@ priv fn Relay.read_route(r: Relay, client: std.os.Fd, local: bool) -> Option<(u6
     .Some((gen, parts[4].clone(), query, head_only))
 }
 
-priv fn Relay.handle_client(r: Relay, client: std.os.Fd) needs { std.sys.Net, std.sys.Random, std.sys.Clock, bloodtv.sources.Net, mackit.base.Cf, mackit.base.Runtime, Sock } {
+priv fn Relay.handle_client(r: Relay, client: std.os.Fd) needs { std.sys.Net, std.sys.Random, std.sys.Clock, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime, Sock } {
     let local = local_peer(client)
     let .Some((gen, tail, query, head_only)) = r.read_route(client, local) else { return }
     // Only a valid request can claim the startup grace period. Check the gate after

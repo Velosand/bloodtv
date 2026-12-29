@@ -1,4 +1,5 @@
-/// Native macOS NSOpenPanel & NSSavePanel helpers for playlists and JSON backups.
+/// File pickers for playlists and JSON backups: NSOpenPanel / NSSavePanel on macOS, zenity or
+/// kdialog on Linux (`linux.blood`).
 namespace bloodtv.window
 
 @target(os: "macos")
@@ -18,7 +19,8 @@ pub shareable extern service Panels {
 priv const MODAL_OK: i64 = 1
 
 /// Prompts the user to select a local M3U / M3U8 playlist file.
-pub fn ask_playlist_file(message: str, prompt: str) -> Option<str> needs { mackit.base.Cf, Panels } {
+pub fn ask_playlist_file(message: str, prompt: str) -> Option<str> needs { mackit.base.Cf, Panels, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if !(std.os.target() is .MacOs) { return linux_pick(.Playlist, message) }
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
     let panel = Panels.open(Panels.c_open())?
@@ -29,7 +31,8 @@ pub fn ask_playlist_file(message: str, prompt: str) -> Option<str> needs { macki
 }
 
 /// Prompts the user to choose a destination path for exporting a BloodTV JSON backup.
-pub fn ask_export_backup_file(message: str, prompt: str) -> Option<str> needs { mackit.base.Cf, Panels } {
+pub fn ask_export_backup_file(message: str, prompt: str) -> Option<str> needs { mackit.base.Cf, Panels, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if !(std.os.target() is .MacOs) { return linux_pick(.ExportBackup, message) }
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
     let panel = Panels.save(Panels.c_save())?
@@ -41,7 +44,8 @@ pub fn ask_export_backup_file(message: str, prompt: str) -> Option<str> needs { 
 }
 
 /// Prompts the user to choose a BloodTV JSON backup file to import.
-pub fn ask_import_backup_file(message: str, prompt: str) -> Option<str> needs { mackit.base.Cf, Panels } {
+pub fn ask_import_backup_file(message: str, prompt: str) -> Option<str> needs { mackit.base.Cf, Panels, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if !(std.os.target() is .MacOs) { return linux_pick(.ImportBackup, message) }
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
     let panel = Panels.open(Panels.c_open())?

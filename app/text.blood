@@ -1,4 +1,4 @@
-/// Every sentence the macOS app shows, in English, Arabic and Turkish.
+/// Every sentence the desktop app shows, in English, Arabic and Turkish.
 ///
 /// Channel names, groups and programme titles come from the provider and are never translated.
 namespace bloodtv
@@ -255,7 +255,10 @@ pub enum Text {
     LoadedSamples
     NoXtreamForSeries
     CannotOpenStream
+    MpvMissing
+    MpvFailed
     CannotReadPlaylist(str)
+    NeedFilePicker
     CannotStartSync
     ExportedTo(str)
     ExportFailed
@@ -274,7 +277,7 @@ pub enum Text {
     CannotReadEpg(str)
     StreamFailed(bloodtv.sources.NetError)
     PlaybackFailed
-    /// A message macOS already wrote in the user's language.
+    /// A message the system (macOS or mpv) wrote, shown as it is.
     FromSystem(str)
 
     // File panels
@@ -305,6 +308,18 @@ pub enum Text {
     Zoom
 }
 
+/// The NSURLError number for the same failure as libcurl's `code`, so both share one wording; 0 for others.
+priv fn nsurl_code_of_curl(code: u64) -> u64 {
+    match code {
+        6 => 1003
+        7 => 1004
+        18 | 52 | 55 | 56 => 1005
+        35 => 1200
+        60 => 1202
+        _ => 0
+    }
+}
+
 priv fn net_error(e: bloodtv.sources.NetError, l: Lang) -> str {
     match e {
         .BadUrl => pick(l, "Invalid URL", "رابط غير صالح", "Geçersiz adres")
@@ -314,7 +329,8 @@ priv fn net_error(e: bloodtv.sources.NetError, l: Lang) -> str {
         .TooLarge => pick(l, "Response too large", "حجم الرد كبير جدًا", "Yanıt çok büyük")
         .Cancelled => pick(l, "Cancelled", "أُلغي الطلب", "İptal edildi")
         .Transport(code) => {
-            let why = match code {
+            let mac = std.os.target() is .MacOs
+            let why = match if mac { code } else { nsurl_code_of_curl(code) } {
                 1003 => pick(l, "Host not found", "لم يُعثر على الخادم", "Sunucu bulunamadı")
                 1004 => pick(l, "Could not connect to server", "تعذّر الاتصال بالخادم", "Sunucuya bağlanılamadı")
                 1005 => pick(l, "Connection lost", "انقطع الاتصال", "Bağlantı koptu")
@@ -323,7 +339,7 @@ priv fn net_error(e: bloodtv.sources.NetError, l: Lang) -> str {
                 1202 => pick(l, "Untrusted TLS certificate", "شهادة TLS غير موثوقة", "Güvenilmeyen TLS sertifikası")
                 _ => pick(l, "Network error", "خطأ في الشبكة", "Ağ hatası")
             }
-            let id = "NSURLError -${code}"
+            let id = if mac { "NSURLError -${code}" } else { "curl error ${code}" }
             if l == .Ar { "${why} (${iso(id)})" } else { "${why} (${id})" }
         }
     }
@@ -356,7 +372,11 @@ pub fn Text.say(t: Text, l: Lang) -> str {
         .LoadingEpg => pick(l, "Loading EPG...", "جارٍ تحميل EPG...", "EPG yükleniyor...")
         .EpgShows(n) => pick(l, "EPG (${n} shows)", "EPG (عدد البرامج: ${n})", "EPG (${n} program)")
         .LoadingPlaylist => pick(l, "Loading playlist...", "جارٍ تحميل قائمة التشغيل...", "Oynatma listesi yükleniyor...")
-        .Engine => pick(l, "AVFoundation + local MPEG-TS -> HLS relay", "بتقنية AVFoundation ومُرحّل HLS محلي", "AVFoundation + yerel HLS aktarıcısı")
+        .Engine => if std.os.target() is .MacOs {
+            pick(l, "AVFoundation + local MPEG-TS -> HLS relay", "بتقنية AVFoundation ومُرحّل HLS محلي", "AVFoundation + yerel HLS aktarıcısı")
+        } else {
+            pick(l, "mpv playback", "التشغيل عبر mpv", "mpv ile oynatma")
+        }
         .ChannelCount(n) => pick(l, "${n} channels", "عدد القنوات: ${n}", "${n} kanal")
         .ListView => pick(l, "List View", "عرض القائمة", "Liste Görünümü")
         .TvGuideKey => pick(l, "TV Guide (G)", "دليل التلفاز (G)", "TV Rehberi (G)")
@@ -368,12 +388,21 @@ pub fn Text.say(t: Text, l: Lang) -> str {
         .FetchingPlaylist => pick(l, "Fetching playlist...", "جارٍ جلب قائمة التشغيل...", "Oynatma listesi alınıyor...")
         .NoMatch(q) => pick(l, "No channels match \"${q}\"", "لا توجد قنوات تطابق \"${iso(q)}\"", "\"${q}\" ile eşleşen kanal yok")
         .NoChannels => pick(l, "No channels here yet. Open an .m3u file or add an M3U / Xtream source.", "لا توجد قنوات هنا بعد. افتح ملف ${iso(".m3u")} أو أضف مصدر M3U / Xtream.", "Burada henüz kanal yok. Bir .m3u dosyası açın veya M3U / Xtream kaynağı ekleyin.")
-        .KeyHints => pick(
-            l,
-            "Cmd+O File  ·  Cmd+L M3U/Xtream  ·  Cmd+E EPG  ·  G TV Guide  ·  P PiP  ·  A Audio  ·  C Subtitles  ·  Up/Down Zap",
-            "${iso("Cmd+O")} ملف  ·  ${iso("Cmd+L")} ${iso("M3U/Xtream")}  ·  ${iso("Cmd+E")} ${iso("EPG")}  ·  ${iso("G")} دليل التلفاز  ·  ${iso("P")} ${iso("PiP")}  ·  ${iso("A")} الصوت  ·  ${iso("C")} الترجمة  ·  ${iso("↑↓")} تبديل القناة",
-            "Cmd+O Dosya  ·  Cmd+L M3U/Xtream  ·  Cmd+E EPG  ·  G TV Rehberi  ·  P PiP  ·  A Ses  ·  C Altyazı  ·  ↑↓ Kanal değiştir",
-        )
+        .KeyHints => if std.os.target() is .MacOs {
+            pick(
+                l,
+                "Cmd+O File  ·  Cmd+L M3U/Xtream  ·  Cmd+E EPG  ·  G TV Guide  ·  P PiP  ·  A Audio  ·  C Subtitles  ·  Up/Down Zap",
+                "${iso("Cmd+O")} ملف  ·  ${iso("Cmd+L")} ${iso("M3U/Xtream")}  ·  ${iso("Cmd+E")} ${iso("EPG")}  ·  ${iso("G")} دليل التلفاز  ·  ${iso("P")} ${iso("PiP")}  ·  ${iso("A")} الصوت  ·  ${iso("C")} الترجمة  ·  ${iso("↑↓")} تبديل القناة",
+                "Cmd+O Dosya  ·  Cmd+L M3U/Xtream  ·  Cmd+E EPG  ·  G TV Rehberi  ·  P PiP  ·  A Ses  ·  C Altyazı  ·  ↑↓ Kanal değiştir",
+            )
+        } else {
+            pick(
+                l,
+                "Ctrl+O File  ·  Ctrl+L M3U/Xtream  ·  Ctrl+E EPG  ·  G TV Guide  ·  P On Top  ·  A Audio  ·  C Subtitles  ·  Up/Down Zap",
+                "${iso("Ctrl+O")} ملف  ·  ${iso("Ctrl+L")} ${iso("M3U/Xtream")}  ·  ${iso("Ctrl+E")} ${iso("EPG")}  ·  ${iso("G")} دليل التلفاز  ·  ${iso("P")} في المقدمة  ·  ${iso("A")} الصوت  ·  ${iso("C")} الترجمة  ·  ${iso("↑↓")} تبديل القناة",
+                "Ctrl+O Dosya  ·  Ctrl+L M3U/Xtream  ·  Ctrl+E EPG  ·  G TV Rehberi  ·  P Üstte Tut  ·  A Ses  ·  C Altyazı  ·  ↑↓ Kanal değiştir",
+            )
+        }
         .Showing(from, to, total, page, pages) => pick(
             l,
             "Showing ${from}-${to} of ${total} (Page ${page} / ${pages})",
@@ -535,9 +564,17 @@ pub fn Text.say(t: Text, l: Lang) -> str {
         } else {
             pick(l, "Version ${v} (${build})", "الإصدار ${iso("${v} (${build})")}", "Sürüm ${v} (${build})")
         }
-        .AboutLine1 => pick(l, "Native macOS IPTV player built in Blood.", "مشغّل IPTV أصلي لنظام macOS مبني بلغة Blood.", "Blood ile yazılmış yerel macOS IPTV oynatıcısı.")
+        .AboutLine1 => if std.os.target() is .MacOs {
+            pick(l, "Native macOS IPTV player built in Blood.", "مشغّل IPTV أصلي لنظام macOS مبني بلغة Blood.", "Blood ile yazılmış yerel macOS IPTV oynatıcısı.")
+        } else {
+            pick(l, "Native Linux IPTV player built in Blood.", "مشغّل IPTV أصلي لنظام Linux مبني بلغة Blood.", "Blood ile yazılmış yerel Linux IPTV oynatıcısı.")
+        }
         .AboutLine2 => pick(l, "Stream Live TV, Movies, Series, and EPG guides", "شاهد القنوات المباشرة والأفلام والمسلسلات ودليل البرامج", "Canlı TV, film, dizi ve EPG rehberlerini")
-        .AboutLine3 => pick(l, "with hardware AVFoundation playback.", "بتشغيل مُسرَّع عبر AVFoundation.", "donanım hızlandırmalı AVFoundation ile izleyin.")
+        .AboutLine3 => if std.os.target() is .MacOs {
+            pick(l, "with hardware AVFoundation playback.", "بتشغيل مُسرَّع عبر AVFoundation.", "donanım hızlandırmalı AVFoundation ile izleyin.")
+        } else {
+            pick(l, "with hardware-decoded mpv playback.", "بتشغيل مُسرَّع عبر mpv.", "donanım hızlandırmalı mpv ile izleyin.")
+        }
         .MaintainedBy => pick(l, "Developed and maintained by", "تطوير وصيانة", "Geliştiren ve sürdüren:")
         .Copyright => pick(l, "Copyright © 2026 iLyas Bakouch", "حقوق النشر © 2026 iLyas Bakouch", "Telif Hakkı © 2026 iLyas Bakouch")
 
@@ -560,7 +597,10 @@ pub fn Text.say(t: Text, l: Lang) -> str {
         .LoadedSamples => pick(l, "Loaded built-in test HLS streams", "تم تحميل قنوات HLS التجريبية المدمجة", "Yerleşik HLS test yayınları yüklendi")
         .NoXtreamForSeries => pick(l, "No active Xtream source for series details", "لا يوجد مصدر Xtream نشط لعرض تفاصيل المسلسل", "Dizi ayrıntıları için etkin bir Xtream kaynağı yok")
         .CannotOpenStream => pick(l, "Could not open stream URL", "تعذّر فتح رابط البث", "Yayın adresi açılamadı")
+        .MpvMissing => pick(l, "Install mpv to play channels", "ثبّت mpv لتشغيل القنوات", "Kanalları oynatmak için mpv'yi yükleyin")
+        .MpvFailed => pick(l, "mpv did not start", "تعذّر تشغيل mpv", "mpv başlatılamadı")
         .CannotReadPlaylist(path) => pick(l, "Could not read playlist file: ${path}", "تعذّرت قراءة ملف قائمة التشغيل: ${iso(path)}", "Oynatma listesi dosyası okunamadı: ${path}")
+        .NeedFilePicker => pick(l, "Install zenity or kdialog to choose files, or type a path in + Source", "ثبّت zenity أو kdialog لاختيار الملفات، أو اكتب مسارًا في «+ مصدر»", "Dosya seçmek için zenity veya kdialog yükleyin ya da + Kaynak alanına bir yol yazın")
         .CannotStartSync => pick(l, "Could not start LAN sync server", "تعذّر تشغيل خادم المزامنة على الشبكة المحلية", "Yerel ağ eşitleme sunucusu başlatılamadı")
         .ExportedTo(name) => pick(l, "Exported backup to ${name}", "تم تصدير النسخة الاحتياطية إلى ${iso(name)}", "Yedek dışa aktarıldı: ${name}")
         .ExportFailed => pick(l, "Failed to write backup file", "تعذّرت كتابة ملف النسخة الاحتياطية", "Yedek dosyası yazılamadı")

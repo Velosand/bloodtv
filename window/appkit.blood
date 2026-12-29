@@ -40,8 +40,17 @@ pub shareable extern service AppKit {
     @objc("toggleFullScreen:") fn toggle_fullscreen(window: mackit.base.Ref, sender: Option<mackit.base.Ref>)
 }
 
+/// Blood's Linux window host (`pkg/ui/linux`), already linked into every Linux build.
+@target(os: "linux")
+pub shareable extern service LinuxShell {
+    priv fn toggle_fullscreen(host: u64) -> u64 = "blood_linux_toggle_fullscreen"
+}
+
 /// The user's languages in order of preference, as codes such as `ar-EG`.
-pub fn preferred_languages() -> Vec<str> needs { AppKit, mackit.base.Cf } {
+pub fn preferred_languages() -> Vec<str> needs { AppKit, mackit.base.Cf, std.sys.Env } {
+    if !(std.os.target() is .MacOs) {
+        return linux_languages(std.sys.Env.var("LANGUAGE") ?? "", std.sys.Env.var("LC_ALL") ?? "", std.sys.Env.var("LC_MESSAGES") ?? "", std.sys.Env.var("LANG") ?? "")
+    }
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
     let out: Vec<str> = []
@@ -53,11 +62,17 @@ pub fn preferred_languages() -> Vec<str> needs { AppKit, mackit.base.Cf } {
 }
 
 pub fn is_fullscreen(host: u64) -> bool needs { AppKit } {
+    if !(std.os.target() is .MacOs) { return false }
     let .Some(win) = AppKit.window_of(host) else { return false }
     (AppKit.style_mask(win) & FULLSCREEN_MASK) != 0
 }
 
-pub fn toggle_fullscreen(host: u64) needs { AppKit } {
+pub fn toggle_fullscreen(host: u64) needs { AppKit, LinuxShell } {
+    if std.os.target() is .Linux {
+        if host != 0 { let _ = LinuxShell.toggle_fullscreen(host) }
+        return
+    }
+    if !(std.os.target() is .MacOs) { return }
     if AppKit.window_of(host) is .Some(win) {
         AppKit.toggle_fullscreen(win, .None)
     }
@@ -66,6 +81,7 @@ pub fn toggle_fullscreen(host: u64) needs { AppKit } {
 /// Styles the About dialog window like a standard macOS About panel:
 /// non-resizable, minimize/zoom disabled (only red close button active), and centered.
 pub fn configure_about_window(host: u64) needs { AppKit } {
+    if !(std.os.target() is .MacOs) { return }
     let .Some(win) = AppKit.window_of(host) else { return }
     let mask = AppKit.style_mask(win)
     let stripped = mask & ~(MINIATURIZABLE_MASK | RESIZABLE_MASK)

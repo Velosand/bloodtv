@@ -16,7 +16,19 @@ blood build bloodtv.cov.main --release --opt 0 --pgo=generate="$tmp" -o "$tmp/bl
 
 echo "3/3 Running coverage harness & analyzing LLVM profile..."
 LLVM_PROFILE_FILE="$tmp/cov.profraw" "$tmp/bloodtv_cov"
-xcrun llvm-profdata show --all-functions --counts "$tmp/cov.profraw" > "$tmp/counts.txt"
+# macOS: Xcode's llvm-profdata. Linux: the one matching BLOOD_CC (clang-NN -> llvm-profdata-NN),
+# else an unversioned or the newest versioned llvm-profdata on PATH.
+profdata() {
+  if command -v xcrun >/dev/null 2>&1; then xcrun llvm-profdata "$@"; return; fi
+  ver=$(basename "${BLOOD_CC:-clang}" | sed -n 's/^clang-\([0-9][0-9]*\)$/\1/p')
+  if [ -n "$ver" ] && command -v "llvm-profdata-$ver" >/dev/null 2>&1; then "llvm-profdata-$ver" "$@"; return; fi
+  if command -v llvm-profdata >/dev/null 2>&1; then llvm-profdata "$@"; return; fi
+  newest=$(ls /usr/bin/llvm-profdata-* 2>/dev/null | sort -V | tail -n 1)
+  if [ -n "$newest" ]; then "$newest" "$@"; return; fi
+  echo "error: llvm-profdata not found (install llvm, or Xcode on macOS)" >&2
+  exit 1
+}
+profdata show --all-functions --counts "$tmp/cov.profraw" > "$tmp/counts.txt"
 
 python3 - "$tmp/counts.txt" <<'PY'
 import re, sys
