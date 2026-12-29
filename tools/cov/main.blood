@@ -500,6 +500,8 @@ priv fn run_linux_window_suite() {
     let _ = bloodtv.shortcut_hint()
     let _ = bloodtv.about_platform_lines()
     let _ = bloodtv.shows_update_button()
+    let _ = bloodtv.app_icon_png(0)
+    let _ = bloodtv.app_icon_png(48)
 }
 
 priv fn run_player_suite() needs { bloodtv.player.Av, mackit.base.Cf } {

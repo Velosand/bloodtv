@@ -688,3 +688,13 @@ test "about dialog state, version formatting, app icon renderer, and headless re
         assert std.sys.Fs.exists(out_png)?
     }
 }
+
+test "app_icon_png encodes the app icon as PNG for Linux desktop entries" {
+    assert app_icon_png(0) is .None
+    let png = app_icon_png(48)
+    assert png is .Some(_)
+    if png is .Some(bytes) {
+        assert bytes.len() > 8
+        assert bytes[0] == 0x89u8 && bytes[1] == 0x50u8 && bytes[2] == 0x4Eu8 && bytes[3] == 0x47u8
+    }
+}
