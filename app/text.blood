@@ -83,6 +83,7 @@ pub enum Text {
     RelaunchToUpdate
     CheckForUpdates
     Playlists
+    FileTag
     Channels
     TestStreams
     AllChannels
@@ -389,6 +390,7 @@ pub fn Text.say(t: Text, l: Lang) -> str {
         .SeasonsAndEpisodes(s, e) => pick(l, "${s} seasons · ${e} episodes", "المواسم: ${s} · الحلقات: ${e}", "${s} sezon · ${e} bölüm")
         .Season(n) => pick(l, "Season ${n}", "الموسم ${n}", "${n}. Sezon")
         .NoSeries => pick(l, "No series found. Connect an Xtream Codes source with Series.", "لم يُعثر على مسلسلات. أضف مصدر Xtream Codes يحتوي على مسلسلات.", "Dizi bulunamadı. Dizi içeren bir Xtream Codes kaynağı bağlayın.")
+        .FileTag => pick(l, "FILE", "ملف", "DOSYA")
         .SeriesTag => pick(l, "SERIES", "مسلسل", "DİZİ")
 
         .Play => pick(l, "Play", "تشغيل", "Oynat")

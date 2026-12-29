@@ -281,7 +281,7 @@ priv fn draw_sidebar(a: App, mut v: ui.View<Msg>) {
             for i in 0..a.library.playlists.len() {
                 let p = a.library.playlists[i]
                 let active = !a.samples && a.active_playlist_name == p.name
-                let tag = if p.is_xtream { "XTR" } else if p.is_file { "FILE" } else { "URL" }
+                let tag = if p.is_xtream { "XTR" } else if p.is_file { a.t(.FileTag) } else { "URL" }
                 v.row("pl_row_${i}", ui.Box { align: .Center, gap: 4.0 }) { mut v =>
                     v.col("pl_hit_${i}", ui.Box { w: .Fill }) { mut v =>
                         sidebar_item(mut v, a.lang(), "pl_${i}", p.name, tag, active, .SelectPlaylist(i))
@@ -352,7 +352,7 @@ priv fn build_sidebar_item(mut v: ui.View<Msg>, l: Lang, key: str, label: str, b
         })
         v.text_box("lbl", paragraph(label, l), .Fill, .Hug, lbl_st)
         if !badge.is_empty() {
-            let b_st = v.style(ui.Style { font: f_mono(), color: .Some(c_muted()) })
+            let b_st = v.style(ui.Style { font: f_badge(l), color: .Some(c_muted()) })
             v.text("cnt", badge, b_st)
         }
     }
