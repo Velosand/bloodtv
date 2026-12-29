@@ -47,8 +47,9 @@ if [[ -z "$cc" ]]; then
     curl -fsSL https://apt.llvm.org/llvm.sh -o "$tmp/llvm.sh"
     sudo bash "$tmp/llvm.sh" "$CLANG_VERSION"
   fi
-  # llvm: llvm-profdata, for scripts/coverage.
-  sudo apt-get install -y --no-install-recommends "clang-$CLANG_VERSION" "lld-$CLANG_VERSION" "llvm-$CLANG_VERSION"
+  # llvm (llvm-profdata) and libclang-rt (the profiling runtime) are for scripts/coverage.
+  sudo apt-get install -y --no-install-recommends "clang-$CLANG_VERSION" "lld-$CLANG_VERSION" \
+    "llvm-$CLANG_VERSION" "libclang-rt-$CLANG_VERSION-dev"
   cc="clang-$CLANG_VERSION"
 fi
 
