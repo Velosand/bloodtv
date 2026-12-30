@@ -52,30 +52,45 @@ def render_icon(size: int) -> bytes:
             t = max(0.0, min(1.0, (v - 100.0) / 824.0))
             r, g, b = 240.0 - 64.0 * t, 36.0 - 26.0 * t, 63.0 - 25.0 * t
 
-            # The screen: a 616 x 452 rounded rectangle, corner radius 120
+            # The mouth is the screen: a 616 x 452 rounded rectangle, corner radius 120, deep red below
             qx, qy = abs(u - 512.0) - 188.0, abs(v - 512.0) - 106.0
-            screen = math.hypot(max(qx, 0.0), max(qy, 0.0)) + min(max(qx, qy), 0.0) - 120.0
-            k = cover(screen)
-            r, g, b = r + (18.0 - r) * k, g + (5.0 - g) * k, b + (9.0 - b) * k
+            screen = cover(math.hypot(max(qx, 0.0), max(qy, 0.0)) + min(max(qx, qy), 0.0) - 120.0)
+            t = max(0.0, min(1.0, (v - 286.0) / 452.0))
+            mr, mg, mb = 8.0 + 50.0 * t, 2.0 + 5.0 * t, 4.0 + 15.0 * t
 
-            # Two fangs hanging from the screen's top edge: each is where two circles overlap,
-            # 184 wide at y = 286 and pointed at y = 536
-            fx, fy = abs(abs(u - 512.0) - 144.0), v - 286.0
-            k = cover(math.hypot(fx + 293.674, fy) - 385.674) * cover(-fy)
-            t = max(0.0, min(1.0, fy / 250.0))
-            r, g, b = r + (255.0 - 14.0 * t - r) * k, g + (255.0 - 29.0 * t - g) * k, b + (255.0 - 41.0 * t - b) * k
+            # Two fangs, each where two circles overlap: 192 wide at y = 250, behind the screen's
+            # top edge, and pointed at y = 626
+            fx = u - (378.0 if u < 512.0 else 646.0)
+            fang = cover(math.hypot(abs(fx) + 688.333, v - 250.0) - 784.333)
+            if fang > 0.0:
+                # Bone, in the shadow of the edge at the top
+                if v < 333.0:
+                    t = max(0.0, (v - 286.0) / 47.0)
+                    fr, fg, fb = 60.0 + 120.0 * t, 40.0 + 130.0 * t, 44.0 + 126.0 * t
+                elif v < 390.0:
+                    t = (v - 333.0) / 57.0
+                    fr, fg, fb = 180.0 + 70.0 * t, 170.0 + 74.0 * t, 170.0 + 70.0 * t
+                else:
+                    t = min(1.0, (v - 390.0) / 236.0)
+                    fr, fg, fb = 250.0 - 9.0 * t, 244.0 - 18.0 * t, 240.0 - 26.0 * t
 
-            # A drop below the right fang: a circle of radius 50 at (656, 650), pointed at y = 562
-            dx, dy = abs(u - 656.0), 650.0 - v
-            side = dy * 0.822900 - dx * 0.568182
-            if side < 0.0:
-                drop = math.hypot(dx, dy) - 50.0
-            elif side > 72.4152:
-                drop = math.hypot(dx, dy - 88.0)
-            else:
-                drop = dx * 0.822900 + dy * 0.568182 - 50.0
-            k = cover(drop)
-            r, g, b = r + (255.0 - r) * k, g + (48.0 - g) * k, b + (73.0 - b) * k
+                # Blood below a wavy line through (-120, 454), (-44, 412), (2, 476), (46, 430), (120, 454)
+                if fx < -44.0:
+                    x0, y0, w, h = -120.0, 454.0, 76.0, -42.0
+                elif fx < 2.0:
+                    x0, y0, w, h = -44.0, 412.0, 46.0, 64.0
+                elif fx < 46.0:
+                    x0, y0, w, h = 2.0, 476.0, 44.0, -46.0
+                else:
+                    x0, y0, w, h = 46.0, 430.0, 74.0, 24.0
+                t = max(0.0, min(1.0, (fx - x0) / w))
+                line = y0 + h * t * t * (3.0 - 2.0 * t)
+                slope = h * 6.0 * t * (1.0 - t) / w
+                k = cover((line - v) / math.hypot(1.0, slope))
+                t = max(0.0, min(1.0, (v - 434.0) / 180.0))
+                fr, fg, fb = fr + (255.0 - 38.0 * t - fr) * k, fg + (48.0 - 33.0 * t - fg) * k, fb + (73.0 - 27.0 * t - fb) * k
+                mr, mg, mb = mr + (fr - mr) * fang, mg + (fg - mg) * fang, mb + (fb - mb) * fang
+            r, g, b = r + (mr - r) * screen, g + (mg - g) * screen, b + (mb - b) * screen
 
             idx = (y * size + x) * 4
             buf[idx : idx + 4] = bytes((int(r), int(g), int(b), int(alpha * 255.0)))
