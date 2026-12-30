@@ -1,25 +1,42 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The app icon's screen with fangs (same shapes as scripts/make_icon, on its 1024-unit grid) and the name, set in Montserrat ExtraBold -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
     android:width="320dp"
     android:height="180dp"
     android:viewportWidth="320"
     android:viewportHeight="180">
-    <path
-        android:fillColor="#0D0F14"
-        android:pathData="M0,0h320v180h-320z" />
-    <path
-        android:fillColor="#1A0B0E"
-        android:pathData="M0,0h160v180h-160z" />
-    <path
-        android:fillColor="#DC2626"
-        android:pathData="M56,42h96c11,0 20,9 20,20v56c0,11 -9,20 -20,20h-96c-11,0 -20,-9 -20,-20v-56c0,-11 9,-20 20,-20z" />
+    <path android:pathData="M0,0h320v180h-320z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="linear"
+                android:startX="0"
+                android:startY="0"
+                android:endX="0"
+                android:endY="180"
+                android:startColor="#F0243F"
+                android:endColor="#B00A26" />
+        </aapt:attr>
+    </path>
+    <group
+        android:scaleX="0.17"
+        android:scaleY="0.17"
+        android:translateX="-16.27"
+        android:translateY="2.96">
+        <path
+            android:fillColor="#120509"
+            android:pathData="M324,286H700A120,120 0 0 1 820,406V618A120,120 0 0 1 700,738H324A120,120 0 0 1 204,618V406A120,120 0 0 1 324,286Z" />
+        <path
+            android:fillColor="#FBF2EB"
+            android:pathData="M276,286H460A385.674,385.674 0 0 1 368,536A385.674,385.674 0 0 1 276,286Z" />
+        <path
+            android:fillColor="#FBF2EB"
+            android:pathData="M564,286H748A385.674,385.674 0 0 1 656,536A385.674,385.674 0 0 1 564,286Z" />
+        <path
+            android:fillColor="#FF3049"
+            android:pathData="M656,562L697.1,621.6A50,50 0 1 1 614.9,621.6Z" />
+    </group>
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M90,66l42,24l-42,24z" />
-    <path
-        android:fillColor="#F8FAFC"
-        android:pathData="M192,76h92v12h-92z" />
-    <path
-        android:fillColor="#DC2626"
-        android:pathData="M192,98h58v8h-58z" />
+        android:pathData="M161 89.5C163.2 88.3 164.4 86.4 164.4 84C164.4 80.1 161.2 77.4 154.5 77.4H141.6V102.6H155.3C162 102.6 165.6 100 165.6 95.7C165.6 92.6 163.9 90.5 161 89.5ZM153.6 82.5C156 82.5 157.2 83.4 157.2 85C157.2 86.6 156 87.4 153.6 87.4H148.7V82.5ZM154.7 97.5H148.7V92.3H154.7C157.1 92.3 158.4 93.2 158.4 94.9C158.4 96.6 157.1 97.5 154.7 97.5ZM169 102.6H175.8V75.9H169ZM190.1 102.9C196.5 102.9 201.1 98.7 201.1 92.8C201.1 86.9 196.5 82.8 190.1 82.8C183.7 82.8 179.1 86.9 179.1 92.8C179.1 98.7 183.7 102.9 190.1 102.9ZM190.1 97.5C187.8 97.5 186 95.8 186 92.8C186 89.9 187.8 88.2 190.1 88.2C192.4 88.2 194.2 89.9 194.2 92.8C194.2 95.8 192.4 97.5 190.1 97.5ZM214 102.9C220.5 102.9 225.1 98.7 225.1 92.8C225.1 86.9 220.5 82.8 214 82.8C207.7 82.8 203 86.9 203 92.8C203 98.7 207.7 102.9 214 102.9ZM214 97.5C211.7 97.5 209.9 95.8 209.9 92.8C209.9 89.9 211.7 88.2 214 88.2C216.4 88.2 218.1 89.9 218.1 92.8C218.1 95.8 216.4 97.5 214 97.5ZM242.1 75.9V84.8C240.8 83.4 239 82.8 236.7 82.8C231.4 82.8 227.1 86.6 227.1 92.8C227.1 99 231.4 102.9 236.7 102.9C239.2 102.9 241.2 102.2 242.4 100.7V102.6H249V75.9ZM238.2 97.5C235.8 97.5 234.1 95.8 234.1 92.8C234.1 89.9 235.8 88.2 238.2 88.2C240.5 88.2 242.2 89.9 242.2 92.8C242.2 95.8 240.5 97.5 238.2 97.5ZM259 102.6H266.2V83.1H273.9V77.4H251.3V83.1H259ZM295 77.4 288.1 93.8 281.2 77.4H273.5L284.3 102.6H291.3L302.1 77.4Z" />
 </vector>

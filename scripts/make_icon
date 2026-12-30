@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generates assets/BloodTV.icns and program/assets/BloodTV.ico — a crisp crimson-on-obsidian squircle app icon using zero external deps."""
+"""Generates assets/BloodTV.icns and program/assets/BloodTV.ico — the app icon, a TV screen with fangs, using zero external deps."""
 import math
 import os
 import struct
@@ -29,71 +29,56 @@ def write_png(path: str, w: int, h: int, rgba: bytes) -> None:
 
 
 def render_icon(size: int) -> bytes:
+    """Draws the icon on a 1024-unit grid. `app_icon_rgba` in app/logos.blood repeats this, and the
+    Android vectors (ic_launcher_*.xml, tv_banner.xml) use the same shapes, so change them together."""
     buf = bytearray(size * size * 4)
-    half = size * 0.5
-    # macOS Big Sur / Sequoia squircle margin (~9.7% inset on each side)
-    r_box = size * 0.402
-    n_exp = 5.0
+    unit = 1024.0 / size
 
-    # Play triangle vertices in normalized [-1, 1] coords
-    ax, ay = -0.22, -0.34
-    bx, by = -0.22, 0.34
-    cx, cy = 0.42, 0.0
-
-    def edge(px, py, x1, y1, x2, y2):
-        return (px - x1) * (y2 - y1) - (py - y1) * (x2 - x1)
+    def cover(dist: float) -> float:
+        """Share of the pixel inside a shape whose edge is `dist` units away (negative is inside)."""
+        return max(0.0, min(1.0, 0.5 - dist / unit))
 
     for y in range(size):
-        ny = (y + 0.5 - half) / half  # [-1, 1]
+        v = (y + 0.5) * unit
         for x in range(size):
-            nx = (x + 0.5 - half) / half
-            # Superellipse (squircle) distance
-            sx = abs(nx * half) / r_box
-            sy = abs(ny * half) / r_box
-            d = (sx ** n_exp + sy ** n_exp) ** (1.0 / n_exp)
-            aa = max(0.0, min(1.0, (1.0 - d) * (size * 0.18)))
-            if aa <= 0.0:
+            u = (x + 0.5) * unit
+            # macOS squircle: a superellipse 412 units in radius
+            sq = ((abs(u - 512.0) / 412.0) ** 5 + (abs(v - 512.0) / 412.0) ** 5) ** 0.2
+            alpha = cover((sq - 1.0) * 412.0)
+            if alpha <= 0.0:
                 continue
 
-            # Deep obsidian gradient background + subtle crimson radial glow
-            glow = max(0.0, 1.0 - math.hypot(nx - 0.05, ny + 0.05) * 1.05)
-            bg_r = 16.0 + 18.0 * (1.0 - (ny + 1.0) * 0.5) + glow * 42.0
-            bg_g = 15.0 + 10.0 * (1.0 - (ny + 1.0) * 0.5) + glow * 8.0
-            bg_b = 22.0 + 14.0 * (1.0 - (ny + 1.0) * 0.5) + glow * 16.0
+            # Red field, lighter at the top
+            t = max(0.0, min(1.0, (v - 100.0) / 824.0))
+            r, g, b = 240.0 - 64.0 * t, 36.0 - 26.0 * t, 63.0 - 25.0 * t
 
-            # Subtle inner rim highlight
-            rim = max(0.0, min(1.0, (d - 0.945) * 28.0)) * (1.0 - max(0.0, (d - 0.99) * 80.0))
-            bg_r += rim * 46.0
-            bg_g += rim * 24.0
-            bg_b += rim * 32.0
+            # The screen: a 616 x 452 rounded rectangle, corner radius 120
+            qx, qy = abs(u - 512.0) - 188.0, abs(v - 512.0) - 106.0
+            screen = math.hypot(max(qx, 0.0), max(qy, 0.0)) + min(max(qx, qy), 0.0) - 120.0
+            k = cover(screen)
+            r, g, b = r + (18.0 - r) * k, g + (5.0 - g) * k, b + (9.0 - b) * k
 
-            # Broadcast ring arcs on the right side
-            rad = math.hypot(nx + 0.06, ny)
-            ang = math.atan2(ny, nx + 0.06)
-            if abs(ang) < 0.72:
-                for ring_r in (0.52, 0.68):
-                    ring_d = abs(rad - ring_r)
-                    if ring_d < 0.032:
-                        k = max(0.0, 1.0 - ring_d / 0.032) * 0.55
-                        bg_r = bg_r * (1.0 - k) + 230.0 * k
-                        bg_g = bg_g * (1.0 - k) + 56.0 * k
-                        bg_b = bg_b * (1.0 - k) + 88.0 * k
+            # Two fangs hanging from the screen's top edge: each is where two circles overlap,
+            # 184 wide at y = 286 and pointed at y = 536
+            fx, fy = abs(abs(u - 512.0) - 144.0), v - 286.0
+            k = cover(math.hypot(fx + 293.674, fy) - 385.674) * cover(-fy)
+            t = max(0.0, min(1.0, fy / 250.0))
+            r, g, b = r + (255.0 - 14.0 * t - r) * k, g + (255.0 - 29.0 * t - g) * k, b + (255.0 - 41.0 * t - b) * k
 
-            # Crimson-to-rose glossy play emblem
-            e1 = edge(nx, ny, ax, ay, bx, by)
-            e2 = edge(nx, ny, bx, by, cx, cy)
-            e3 = edge(nx, ny, cx, cy, ax, ay)
-            if e1 <= 0.0 and e2 <= 0.0 and e3 <= 0.0:
-                t = max(0.0, min(1.0, (nx + 0.25) / 0.70))
-                bg_r = 200.0 + 38.0 * t
-                bg_g = 28.0 + 28.0 * (1.0 - abs(ny))
-                bg_b = 62.0 + 26.0 * t
+            # A drop below the right fang: a circle of radius 50 at (656, 650), pointed at y = 562
+            dx, dy = abs(u - 656.0), 650.0 - v
+            side = dy * 0.822900 - dx * 0.568182
+            if side < 0.0:
+                drop = math.hypot(dx, dy) - 50.0
+            elif side > 72.4152:
+                drop = math.hypot(dx, dy - 88.0)
+            else:
+                drop = dx * 0.822900 + dy * 0.568182 - 50.0
+            k = cover(drop)
+            r, g, b = r + (255.0 - r) * k, g + (48.0 - g) * k, b + (73.0 - b) * k
 
             idx = (y * size + x) * 4
-            buf[idx] = max(0, min(255, int(bg_r)))
-            buf[idx + 1] = max(0, min(255, int(bg_g)))
-            buf[idx + 2] = max(0, min(255, int(bg_b)))
-            buf[idx + 3] = max(0, min(255, int(aa * 255.0)))
+            buf[idx : idx + 4] = bytes((int(r), int(g), int(b), int(alpha * 255.0)))
     return bytes(buf)
 
 
