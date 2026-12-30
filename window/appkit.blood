@@ -47,7 +47,8 @@ pub shareable extern service LinuxShell {
 }
 
 /// The user's languages in order of preference, as codes such as `ar-EG`.
-pub fn preferred_languages() -> Vec<str> needs { AppKit, mackit.base.Cf, std.sys.Env } {
+pub fn preferred_languages() -> Vec<str> needs { AppKit, WinShell, mackit.base.Cf, std.sys.Env } {
+    if std.os.target() is .Windows { return windows_languages() }
     if !(std.os.target() is .MacOs) {
         return linux_languages(std.sys.Env.var("LANGUAGE") ?? "", std.sys.Env.var("LC_ALL") ?? "", std.sys.Env.var("LC_MESSAGES") ?? "", std.sys.Env.var("LANG") ?? "")
     }
@@ -67,7 +68,11 @@ pub fn is_fullscreen(host: u64) -> bool needs { AppKit } {
     (AppKit.style_mask(win) & FULLSCREEN_MASK) != 0
 }
 
-pub fn toggle_fullscreen(host: u64) needs { AppKit, LinuxShell } {
+pub fn toggle_fullscreen(host: u64) needs { AppKit, LinuxShell, WinShell } {
+    if std.os.target() is .Windows {
+        if host != 0 { let _ = WinShell.toggle_fullscreen(host) }
+        return
+    }
     if std.os.target() is .Linux {
         if host != 0 { let _ = LinuxShell.toggle_fullscreen(host) }
         return

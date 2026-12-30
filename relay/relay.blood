@@ -15,6 +15,8 @@ pub struct RelayStatus {
     pub segments_ready: u64 = 0
     pub error: Option<bloodtv.sources.NetError> = .None
     pub connected: bool = false
+    /// The picture's MPEG-TS stream type (`core`'s `STREAM_TYPE_*`), once the stream has named it.
+    pub video_codec: Option<u8> = .None
 }
 
 priv struct ActiveChannel {
@@ -126,18 +128,21 @@ pub fn Relay.stop_stream(r: Relay) {
     }
 }
 
-/// Prepares a channel for AVPlayer and returns the URL AVPlayer should open.
-/// - Clean HTTPS HLS / Direct MP4 without custom headers -> plays directly in AVPlayer.
-/// - HLS with custom headers or HTTP -> proxied through the relay at the Mac's LAN address.
+/// Prepares a channel for the player and returns the URL it should open, with a badge naming the route.
+/// - Clean HTTPS HLS / Direct MP4 without custom headers -> played directly.
+/// - Films on Windows -> played directly over HTTP too, and Matroska as well as MP4.
+/// - HLS with custom headers or HTTP -> proxied through the relay (on macOS, at the Mac's LAN address).
 /// - Raw MPEG-TS -> live segmented into HLS (`live.m3u8` + `seg-N.ts`).
 pub fn Relay.prepare(r: Relay, ch: bloodtv.core.Channel) -> (str, str) needs { std.sys.Net } {
     let kind = ch.stream_kind()
     let has_headers = !ch.user_agent.is_empty() || !ch.referrer.is_empty()
     let is_https = ch.url.starts_with("https://")
 
-    if (kind == .Hls || kind == .Direct) && !has_headers && is_https {
+    let matroska = std.os.target() is .Windows && bloodtv.core.is_matroska_url(ch.url)
+    let film = matroska || (std.os.target() is .Windows && kind == .Direct)
+    if film || ((kind == .Hls || kind == .Direct) && !has_headers && is_https) {
         r.stop_stream()
-        let badge = if kind == .Hls { "HLS Direct" } else { "MP4 Direct" }
+        let badge = if matroska { "MKV Direct" } else if kind == .Hls { "HLS Direct" } else { "MP4 Direct" }
         return (ch.url.clone(), badge)
     }
 
@@ -179,6 +184,7 @@ pub fn Relay.status(r: Relay) -> RelayStatus {
             segments_ready: st.segmenter.segments.len()
             error: st.error.clone()
             connected: st.connected
+            video_codec: if st.segmenter.video_pid is .Some(_) { .Some(st.segmenter.video_codec) } else { .None }
         }
     }
 }
@@ -345,7 +351,7 @@ pub fn Relay.serve_local_only(r: Relay, listener: std.os.Fd) needs { std.sys.Net
     }
 }
 
-priv fn Relay.read_route(r: Relay, client: std.os.Fd, local: bool) -> Option<(u64, str, str, bool)> needs { std.sys.Net } {
+priv fn Relay.read_route(r: Relay, client: std.os.Fd, local: bool) -> Option<(u64, str, str, bool)> needs { std.sys.Net, std.sys.Clock } {
     let (method, target) = read_request_line(client)?
     if method != "GET" && method != "HEAD" {
         if local || r.remote_allowed() { send_http(client, 405, "text/plain", [], false) }
@@ -420,10 +426,11 @@ priv fn Relay.answer_ts_route(r: Relay, client: std.os.Fd, gen: u64, tail: str, 
     send_http(client, 404, "text/plain", [], head_only)
 }
 
-priv fn read_request_line(client: std.os.Fd) -> Option<(str, str)> needs { std.sys.Net } {
+priv fn read_request_line(client: std.os.Fd) -> Option<(str, str)> needs { std.sys.Net, std.sys.Clock } {
     let buf = std.bytes.Bytes.with_capacity(1024)
     let tries: u64 = 0
     while tries < 8 {
+        if std.os.target() is .Windows && !sends_within(client, 2000) { break }
         let n = (try std.sys.Net.recv_upto(client, mut buf, 4096)).ok() ?? 0
         if n == 0 { break }
         if (try std.text.from_utf8_slice(buf.view_of())) is .Ok(text) {

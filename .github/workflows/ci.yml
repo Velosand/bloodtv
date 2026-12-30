@@ -107,6 +107,50 @@ jobs:
             build/bloodtv_*_amd64.deb
             build/SHA256SUMS-linux.txt
 
+  windows:
+    name: Windows (Check, Test & Package)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Keep LF line endings
+        run: git config --global core.autocrlf false
+
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Setup Blood
+        uses: ./.github/actions/setup-blood
+
+      - name: Check workspace
+        run: blood check
+
+      - name: Run tests
+        run: blood test
+
+      - name: Build the portable zip
+        run: ./scripts/bundle_windows
+
+      - name: Verify the zip
+        run: |
+          set -euo pipefail
+          t="$(mktemp -d)"
+          /c/Windows/System32/tar.exe -xf build/BloodTV-*-windows-x86_64.zip -C "$(cygpath -w "$t")"
+          for lang in en ar; do
+            "$t/BloodTV/BloodTV.exe" look guide "$t/guide-$lang.png" "$lang"
+            test -s "$t/guide-$lang.png"
+          done
+
+      - name: Upload the zip
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: bloodtv-windows
+          path: |
+            build/BloodTV-*-windows-x86_64.zip
+            build/SHA256SUMS-windows.txt
+
   android:
     name: Android TV (core_ffi & APK)
     runs-on: ubuntu-latest

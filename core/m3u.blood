@@ -37,6 +37,11 @@ pub fn stream_kind_of_url(url: str) -> StreamKind {
     .MpegTs
 }
 
+/// Whether `url` names a Matroska film. Media Foundation plays those as they are; AVPlayer does not.
+pub fn is_matroska_url(url: str) -> bool {
+    ascii_lower(strip_query_and_frag(url)).ends_with(".mkv")
+}
+
 /// Extracts an XMLTV EPG URL from an `#EXTM3U` header (`url-tvg="..."` or `x-tvg-url="..."`), if present.
 pub fn parse_m3u_epg_url(raw: str) -> Option<str> {
     let lines = Lines { pos: utf8_bom_len(raw) }

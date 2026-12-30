@@ -18,7 +18,7 @@ pub shareable extern service PickerTestHost {
 }
 
 test "AppKit helpers and native playback views handle an invalid window host" {
-    provide { AppKit, LinuxShell, Layers, mackit.base.Cf, mackit.base.Runtime } {
+    provide { AppKit, LinuxShell, WinShell, Layers, mackit.base.Cf, mackit.base.Runtime } {
         assert !is_fullscreen(0)
         toggle_fullscreen(0)
         configure_about_window(0)
@@ -91,10 +91,10 @@ test "AirPlay picker attaches hidden, follows its slot, and detaches from its pl
 }
 
 test "preferred_languages lists the system's languages" {
-    provide { std.sys.Host, AppKit, mackit.base.Cf } {
+    provide { std.sys.Host, AppKit, WinShell, mackit.base.Cf } {
         let codes = preferred_languages()
         // A bare Linux container has no locale set, and that is fine.
-        if !(std.os.target() is .MacOs) { return }
+        if std.os.target() is .Linux { return }
         assert !codes.is_empty() && !codes[0].is_empty()
     }
 }
@@ -120,7 +120,7 @@ test "AppMenu install, poll, and close" {
 }
 
 test "MediaKeys open, poll, set_now_playing, hide_cursor_until_move, and close" {
-    provide { MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
+    provide { MediaDeck, WinShell, mackit.base.Cf, mackit.base.Runtime } {
         let mk = MediaKeys.open()
         assert mk.poll().is_empty()
         set_now_playing("Sky Sports F1 4K", "Formula 1 Grand Prix Live", true)
@@ -128,5 +128,28 @@ test "MediaKeys open, poll, set_now_playing, hide_cursor_until_move, and close" 
         set_now_playing("", "", false)
         hide_cursor_until_move()
         mk.close()
+    }
+}
+
+test "Windows language list splits into codes" {
+    assert split_languages("ar-EG;en-US") == ["ar-EG", "en-US"]
+    assert split_languages("tr-TR;") == ["tr-TR"]
+    assert split_languages("").is_empty()
+}
+
+test "filled_text reads what a C function wrote" {
+    let buf = std.bytes.of_str("C:\\tv.m3u\0\0")
+    assert filled_text(buf, 9) == .Some("C:\\tv.m3u")
+    assert filled_text(buf, 0) is .None
+    assert filled_text(buf, 99) is .None
+}
+
+test "Windows helpers do nothing on other systems" {
+    provide { WinShell } {
+        assert video_window(0) == 0
+        if std.os.target() is .Windows { return }
+        assert !windows_open("https://example.com")
+        assert video_window(1) == 0
+        settle_float(1, 1)
     }
 }

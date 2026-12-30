@@ -97,7 +97,7 @@ pub fn linux_pick(kind: PickKind, title: str) -> Option<str> needs { std.sys.Pro
 
 /// Whether the file dialogs can open; on Linux they need `zenity` or `kdialog`.
 pub fn has_file_picker() -> bool needs { std.sys.Env, std.sys.Fs } {
-    std.os.target() is .MacOs || on_path("zenity") || on_path("kdialog")
+    !(std.os.target() is .Linux) || on_path("zenity") || on_path("kdialog")
 }
 
 priv fn on_path(program: str) -> bool needs { std.sys.Env, std.sys.Fs } {

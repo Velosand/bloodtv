@@ -74,7 +74,7 @@ test "MacPlayer keeps its AVPlayer across item swaps and rejects swaps after clo
 }
 
 test "Player dispatches to the platform player and rejects unsupported URLs" {
-    provide { std.sys.Host, Av, mackit.base.Cf } {
+    provide { std.sys.Host, Av, Mf, mackit.base.Cf } {
         assert Player.open("ftp://x/y", "", "", 1.0, false, MpvConfig { headless: true }) is .Err(_)
         if !(std.os.target() is .Linux) || !have_mpv() { return }
         let dir = std.r#test.TempDir.with_prefix("bloodtv-mpv-")?
@@ -105,6 +105,62 @@ test "Player dispatches to the platform player and rejects unsupported URLs" {
             let _ = p.position_seconds()
             let _ = p.duration_seconds()
             p.quit()
+            p.close()
+        }
+    }
+}
+
+test "Media Foundation states map to playback states" {
+    assert win_play_state(0, true) == .Loading
+    assert win_play_state(1, true) == .Playing
+    assert win_play_state(2, true) == .Buffering
+    // The engine pauses by itself while it starts; only the user's pause counts as one.
+    assert win_play_state(3, true) == .Buffering
+    assert win_play_state(3, false) == .Paused
+    assert win_play_state(5, true) == .Paused
+}
+
+test "shim_text keeps what fits and refuses the rest" {
+    let buf = std.bytes.of_str("English\0\0\0")
+    assert shim_text(buf, 7) == .Some("English")
+    assert shim_text(buf, 0) is .None
+    assert shim_text(buf, 11) is .None
+    assert shim_text([0xffu8, 0xfeu8], 2) is .None
+}
+
+test "WinPlayer refuses other systems and unsupported URLs" {
+    provide { Mf } {
+        assert WinPlayer.open("ftp://x/y", 1.0, false) is .Err(.BadUrl)
+        if !(std.os.target() is .Windows) { assert WinPlayer.open("http://127.0.0.1:1/x.mp4", 1.0, false) is .Err(.BadUrl) }
+    }
+}
+
+test "WinPlayer reports a stream it cannot reach and closes cleanly" {
+    provide { std.sys.Host, Mf } {
+        if !(std.os.target() is .Windows) { return }
+        let opened = WinPlayer.open("http://127.0.0.1:1/live.m3u8", 0.5, true)
+        assert opened is .Ok(_)
+        if move opened is .Ok(p) {
+            assert p.wants_play
+            for _ in 0..500u64 {
+                p.tend()
+                if p.state() is .Failed(_) { break }
+                std.time.sleep(std.time.millis(20))
+            }
+            assert p.state() is .Failed(.Some(_))
+            assert !p.show_in(0) || p.duration_seconds() == 0.0
+            p.pause()
+            assert !p.wants_play
+            p.play()
+            p.set_volume(0.2)
+            p.set_muted(false)
+            p.seek(3.0)
+            assert p.position_seconds() >= 0.0
+            assert !p.ended()
+            assert p.tracks().audio.is_empty()
+            p.select_audio(0)
+            p.close()
+            assert p.state() == .Paused
             p.close()
         }
     }

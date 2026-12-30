@@ -26,6 +26,7 @@ priv fn wait_for(mut p: MpvPlayer, want: str, ms: u64) -> bool needs { std.sys.H
             .Buffering => "Buffering"
             .Paused => "Paused"
             .Failed(_) => "Failed"
+            .NoDecoder => "NoDecoder"
         }
         if name == want { return true }
         std.time.sleep(std.time.millis(20))

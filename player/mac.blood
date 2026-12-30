@@ -30,6 +30,8 @@ pub enum PlayState {
     Paused
     /// The system's explanation, already in the user's language, when it has one.
     Failed(Option<str>)
+    /// Windows has no decoder for the picture.
+    NoDecoder
 }
 
 @derive(Eq, Show)

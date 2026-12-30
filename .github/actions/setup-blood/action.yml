@@ -48,13 +48,16 @@ runs:
           "Darwin arm64") host="macos-arm64" ;;
           "Linux x86_64") host="linux-x86_64" ;;
           "Linux aarch64") host="linux-arm64" ;;
+          MINGW64_NT*" x86_64") host="windows-x86_64" ;;
           *)
             echo "::error::Unsupported runner platform for Blood: $platform"
             exit 1
             ;;
         esac
 
-        archive="blood-${BLOOD_VERSION}-${host}.tar.gz"
+        ext="tar.gz"
+        if [[ "$host" == windows-* ]]; then ext="zip"; fi
+        archive="blood-${BLOOD_VERSION}-${host}.${ext}"
         base="https://github.com/anomalyco/blood/releases/download/v${BLOOD_VERSION}"
 
         tmp="$(mktemp -d)"
@@ -76,7 +79,19 @@ runs:
 
         dest="$HOME/.blood/toolchains/v${BLOOD_VERSION}"
         rm -rf "$HOME/.blood"
-        mkdir -p "$dest" "$HOME/.blood/bin"
+        mkdir -p "$dest"
+        if [[ "$host" == windows-* ]]; then
+          # Git Bash has no unzip. Windows' own tar reads zip files.
+          /c/Windows/System32/tar.exe -xf "$(cygpath -w "$tmp/$archive")" -C "$(cygpath -w "$dest")"
+          mv "$dest/bin" "$dest/share" "$HOME/.blood/"
+          if [[ ! -x "$HOME/.blood/bin/blood.exe" || ! -s "$HOME/.blood/share/blood/std-store/sysroot.k2" ]]; then
+            echo "::error::Expected bin/blood.exe and share/blood/std-store/sysroot.k2 in archive"
+            exit 1
+          fi
+          exit 0
+        fi
+
+        mkdir -p "$HOME/.blood/bin"
         tar -xzf "$tmp/$archive" -C "$dest"
 
         if [[ ! -x "$dest/blood" || ! -s "$dest/std-store/sysroot.k2" ]]; then
@@ -93,13 +108,17 @@ runs:
     - name: Add Blood to PATH
       shell: bash
       run: |
-        echo "$HOME/.blood/bin" >> "$GITHUB_PATH"
+        bin="$HOME/.blood/bin"
+        if command -v cygpath >/dev/null 2>&1; then bin="$(cygpath -w "$bin")"; fi
+        echo "$bin" >> "$GITHUB_PATH"
         "$HOME/.blood/bin/blood" --version
 
     - name: Cache Blood build & package cache
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
       with:
-        path: ~/.cache/blood
+        path: |
+          ~/.cache/blood
+          ~/AppData/Local/blood/cache
         key: blood-cache-${{ runner.os }}-${{ runner.arch }}-v${{ steps.toolchain.outputs.version }}-${{ hashFiles('package.lock') }}
         restore-keys: |
           blood-cache-${{ runner.os }}-${{ runner.arch }}-v${{ steps.toolchain.outputs.version }}-

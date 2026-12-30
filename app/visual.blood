@@ -1,0 +1,276 @@
+/// Right-to-left text in display order, for Windows, where the UI toolkit draws every line from left to
+/// right and doesn't know Arabic's joined letters or direction marks.
+///
+/// The letters go in as they stand on the screen, first glyph on the left, each in its joined form.
+/// Lines have to be broken before that, because a line's words are reordered within the line.
+namespace bloodtv
+
+/// `s` as the toolkit has to be given it on this system, on one line.
+pub fn on_screen(s: str) -> str {
+    if std.os.target() is .Windows { display_order(s) } else { s.clone() }
+}
+
+/// `s` in display order. Line breaks in it stay.
+pub fn display_order(s: str) -> str { display_lines(s, 0.0, { _w => 0.0 }) }
+
+/// `s` in display order, broken into lines no wider than `max_w` as `width_of` measures them
+/// (0 or less: only broken where `s` is).
+pub fn display_lines(s: str, max_w: f32, width_of: |str| -> f32) -> str {
+    if !needs_ordering(s) { return s.clone() }
+    let lines: Vec<str> = []
+    for para in s.split("\n") {
+        let letters: Vec<u32> = []
+        for c in para.chars() {
+            let code: u32 = c
+            letters.push(code)
+        }
+        let n = letters.len()
+        let levels: Vec<u8> = Vec.filled(n, 0u8)
+        let base: u8 = if reads_right_to_left(letters, 0, n) { 1u8 } else { 0u8 }
+        set_levels(mut levels, letters, 0, n, base)
+        join_letters(mut letters)
+        if max_w <= 0.0 {
+            lines.push(ordered_line(letters, levels, 0, n))
+            continue
+        }
+        let space = width_of(" ")
+        let from: u64 = 0
+        let used: f32 = 0.0
+        let at: u64 = 0
+        while at < n {
+            let end = at
+            while end < n && letters[end] != 0x20 { end += 1 }
+            let w = width_of(ordered_line(letters, levels, at, end))
+            if at > from && used + space + w > max_w {
+                lines.push(ordered_line(letters, levels, from, at - 1))
+                from = at
+                used = w
+            } else {
+                used = if at == from { w } else { used + space + w }
+            }
+            at = end + 1
+        }
+        lines.push(ordered_line(letters, levels, from, n))
+    }
+    std.text.join(lines, "\n")
+}
+
+/// Whether `s` holds right-to-left letters or direction marks. Latin text needs nothing done.
+priv fn needs_ordering(s: str) -> bool {
+    for c in s.chars() {
+        if c < 0x590 { continue }
+        if is_direction_mark(c) { return true }
+        let k = ui.tokens.bidi_class(c)
+        if k == ui.tokens.BIDI_R || k == ui.tokens.BIDI_AL || k == ui.tokens.BIDI_AN { return true }
+    }
+    false
+}
+
+/// Marks that only steer the order; they have no picture.
+priv fn is_direction_mark(c: u32) -> bool {
+    c == 0x200E || c == 0x200F || c == 0x061C || (c >= 0x202A && c <= 0x202E) || (c >= 0x2066 && c <= 0x2069)
+}
+
+/// Whether the first letter of `letters[lo..hi]` is a right-to-left one, leaving out isolated parts.
+priv fn reads_right_to_left(letters: [u32], lo: u64, hi: u64) -> bool {
+    let i = lo
+    while i < hi {
+        if opens_isolate(letters[i]) { i = isolate_end(letters, i, hi) + 1; continue }
+        let k = ui.tokens.bidi_class(letters[i])
+        if k == ui.tokens.BIDI_R || k == ui.tokens.BIDI_AL { return true }
+        if k == ui.tokens.BIDI_L { return false }
+        i += 1
+    }
+    false
+}
+
+/// LRI, RLI and FSI.
+priv fn opens_isolate(c: u32) -> bool { c >= 0x2066 && c <= 0x2068 }
+
+/// Where the isolate opened at `at` closes, or `hi` when it never does.
+priv fn isolate_end(letters: [u32], at: u64, hi: u64) -> u64 {
+    let depth: u64 = 0
+    for i in at..hi {
+        if opens_isolate(letters[i]) { depth += 1 }
+        if letters[i] == 0x2069 {
+            depth -= 1
+            if depth == 0 { return i }
+        }
+    }
+    hi
+}
+
+/// Works out the embedding level of `letters[lo..hi]` in a paragraph or isolate of level `base`. Odd
+/// levels read from right to left. An isolate counts as one neutral symbol for the text around it.
+priv fn set_levels(mut levels: Vec<u8>, letters: [u32], lo: u64, hi: u64, base: u8) {
+    let own: Vec<u64> = []
+    let found: Vec<u8> = []
+    let i = lo
+    while i < hi {
+        let c = letters[i]
+        own.push(i)
+        if opens_isolate(c) {
+            found.push(ui.tokens.bidi_pack_class(ui.tokens.BIDI_ON, false))
+            let end = isolate_end(letters, i, hi)
+            let rtl = c == 0x2067 || (c == 0x2068 && reads_right_to_left(letters, i + 1, end))
+            // Deeper than anything the toolkit's rules can give the text around it. Isolates nested past
+            // any real sentence stay at the last level.
+            let step: u8 = if (base & 1u8 != 0u8) == rtl { 2u8 } else { 1u8 }
+            let inner = if base >= 100u8 { base } else { base + step }
+            set_levels(mut levels, letters, i + 1, end, inner)
+            if end < hi {
+                own.push(end)
+                found.push(ui.tokens.bidi_pack_class(ui.tokens.BIDI_ON, false))
+            }
+            i = end + 1
+            continue
+        }
+        found.push(ui.tokens.bidi_pack_class(ui.tokens.bidi_class(c), false))
+        i += 1
+    }
+    let odd: u8 = base & 1u8
+    ui.tokens.bidi_resolve_implicit_in_place(mut found, odd == 1u8)
+    for k in 0..own.len() {
+        levels[own[k]] = base - odd + found[k]
+    }
+}
+
+/// `letters[lo..hi]` as it stands on the screen, from left to right.
+priv fn ordered_line(letters: [u32], levels: [u8], lo: u64, hi: u64) -> str {
+    let out = ""
+    let last: u32 = 0
+    let runs: Vec<ui.tokens.BidiRun> = []
+    ui.tokens.bidi_coalesce_and_reorder(levels[lo..hi], mut runs)
+    for r in runs {
+        let from = lo + r.start
+        let to = from + r.len
+        if !r.is_rtl() {
+            for i in from..to { put(mut out, mut last, letters[i]) }
+            continue
+        }
+        let end = to
+        while end > from {
+            // A vowel mark is drawn on the letter before it, so the two stay in this order.
+            let at = end - 1
+            while at > from && ui.tokens.bidi_class(letters[at]) == ui.tokens.BIDI_NSM { at -= 1 }
+            for i in at..end { put(mut out, mut last, mirrored(letters[i])) }
+            end = at
+        }
+    }
+    out
+}
+
+/// Adds the glyph for `c`; `last` is the letter before it on the screen.
+priv fn put(mut out: str, mut last: u32, c: u32) {
+    if c == 0 || is_direction_mark(c) { return }
+    // The word reads alef, lam. Drawn from the left it is lam, alef, which fonts fuse into the glyph for
+    // the opposite order. A zero-width non-joiner keeps the two apart.
+    if last >= 0xFEDD && last <= 0xFEE0 && ends_with_alef(c) { out.push_scalar(0x200C) }
+    out.push_scalar(c)
+    if ui.tokens.bidi_class(c) != ui.tokens.BIDI_NSM { last = c }
+}
+
+/// The alefs joined to the letter before them.
+priv fn ends_with_alef(c: u32) -> bool { c == 0xFE82 || c == 0xFE84 || c == 0xFE88 || c == 0xFE8E }
+
+/// Brackets open the other way in right-to-left text.
+priv fn mirrored(c: u32) -> u32 {
+    match c {
+        0x28 => 0x29
+        0x29 => 0x28
+        0x3C => 0x3E
+        0x3E => 0x3C
+        0x5B => 0x5D
+        0x5D => 0x5B
+        0x7B => 0x7D
+        0x7D => 0x7B
+        0xAB => 0xBB
+        0xBB => 0xAB
+        0x2039 => 0x203A
+        0x203A => 0x2039
+        _ => c
+    }
+}
+
+/// The joined forms of U+0621 to U+064A: the first one's code, then how many there are. Two forms
+/// (alone, end) join only the letter before; four (alone, end, start, middle) join both sides.
+priv const ARABIC_FORMS: [(u32, u8); 42] = [
+    (0xFE80, 1), (0xFE81, 2), (0xFE83, 2), (0xFE85, 2), (0xFE87, 2), (0xFE89, 4), (0xFE8D, 2),
+    (0xFE8F, 4), (0xFE93, 2), (0xFE95, 4), (0xFE99, 4), (0xFE9D, 4), (0xFEA1, 4), (0xFEA5, 4),
+    (0xFEA9, 2), (0xFEAB, 2), (0xFEAD, 2), (0xFEAF, 2), (0xFEB1, 4), (0xFEB5, 4), (0xFEB9, 4),
+    (0xFEBD, 4), (0xFEC1, 4), (0xFEC5, 4), (0xFEC9, 4), (0xFECD, 4), (0, 0), (0, 0), (0, 0), (0, 0),
+    (0, 0), (0x0640, 5), (0xFED1, 4), (0xFED5, 4), (0xFED9, 4), (0xFEDD, 4), (0xFEE1, 4), (0xFEE5, 4),
+    (0xFEE9, 4), (0xFEED, 2), (0xFEEF, 2), (0xFEF1, 4),
+]
+
+/// The same for the letters Persian, Urdu and Kurdish add.
+priv fn added_letter_forms(c: u32) -> (u32, u8) {
+    match c {
+        0x0679 => (0xFB66, 4)
+        0x067E => (0xFB56, 4)
+        0x0686 => (0xFB7A, 4)
+        0x0688 => (0xFB88, 2)
+        0x0691 => (0xFB8C, 2)
+        0x0698 => (0xFB8A, 2)
+        0x06A4 => (0xFB6A, 4)
+        0x06A9 => (0xFB8E, 4)
+        0x06AF => (0xFB92, 4)
+        0x06BA => (0xFB9E, 2)
+        0x06BE => (0xFBAA, 4)
+        0x06C1 => (0xFBA6, 4)
+        0x06CC => (0xFBFC, 4)
+        0x06D2 => (0xFBAE, 2)
+        // A zero-width joiner makes its neighbours join, like the stretch mark U+0640.
+        0x200D => (0x200D, 5)
+        _ => (0, 0)
+    }
+}
+
+/// First joined form of `c` and how many it has; 0 for what doesn't join, 5 for what joins without changing.
+priv fn forms_of(c: u32) -> (u32, u8) {
+    if c >= 0x0621 && c <= 0x064A { ARABIC_FORMS[(c - 0x0621).to_u64()] } else { added_letter_forms(c) }
+}
+
+/// Replaces every Arabic letter with the form its neighbours give it. The second half of a lam-alef pair,
+/// which is one glyph, becomes 0.
+priv fn join_letters(mut letters: Vec<u32>) {
+    let n = letters.len()
+    // Whether the letter before this one reaches out to it.
+    let reached = false
+    let i: u64 = 0
+    while i < n {
+        let c = letters[i]
+        let (first, count) = forms_of(c)
+        // Vowel marks sit on a letter without breaking the line of the script.
+        if count == 0 && (ui.tokens.bidi_class(c) == ui.tokens.BIDI_NSM || c == 0x200E || c == 0x200F) { i += 1; continue }
+        let joined = reached && count >= 2
+        if c == 0x0644 && i + 1 < n && lam_alef(letters[i + 1]) != 0 {
+            letters[i] = lam_alef(letters[i + 1]) + (if joined { 1 } else { 0 })
+            letters[i + 1] = 0
+            reached = false
+            i += 2
+            continue
+        }
+        reached = count >= 4
+        if count == 4 {
+            let after = i + 1
+            while after < n && forms_of(letters[after]).1 == 0 && ui.tokens.bidi_class(letters[after]) == ui.tokens.BIDI_NSM { after += 1 }
+            let reaches = after < n && forms_of(letters[after]).1 >= 2
+            letters[i] = first + (if joined { 1 } else { 0 }) + (if reaches { 2 } else { 0 })
+        } else if count == 1 || count == 2 {
+            letters[i] = first + (if joined { 1 } else { 0 })
+        }
+        i += 1
+    }
+}
+
+/// The glyph for lam followed by the alef `c`, or 0.
+priv fn lam_alef(c: u32) -> u32 {
+    match c {
+        0x0622 => 0xFEF5
+        0x0623 => 0xFEF7
+        0x0625 => 0xFEF9
+        0x0627 => 0xFEFB
+        _ => 0
+    }
+}

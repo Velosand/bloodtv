@@ -9,7 +9,9 @@ pub shareable extern service Sock {
 
 /// Bound idle reads and writes so a silent LAN client cannot pin a worker or shutdown.
 /// SOL_SOCKET, SO_RCVTIMEO and SO_SNDTIMEO take a 16-byte timeval; their numbers differ per system.
+/// Windows has no such socket options within reach; `read_request_line` waits with `sends_within` there.
 priv fn bound_client_io(fd: std.os.Fd) -> bool needs { Sock } {
+    if std.os.target() is .Windows { return true }
     let raw = fd.borrow().raw_fd()
     let timeout: [i64; 2] = [2, 0]
     let (level, receive, send): (i32, i32, i32) = if std.os.target() is .MacOs { (0xffff, 0x1006, 0x1005) } else { (1, 20, 21) }
@@ -17,7 +19,20 @@ priv fn bound_client_io(fd: std.os.Fd) -> bool needs { Sock } {
         (try Sock.setsockopt(raw, level, send, timeout, 16)) is .Ok(_)
 }
 
+/// Whether the client has sent something, waiting for it at most `ms`.
+priv fn sends_within(fd: std.os.Fd, ms: i64) -> bool needs { std.sys.Net, std.sys.Clock } {
+    let waited: i64 = 0
+    while waited <= ms {
+        if ((try std.sys.Net.readable(fd)).ok() ?? 0) > 0 { return true }
+        std.time.sleep(std.time.millis(2))
+        waited += 2
+    }
+    false
+}
+
 priv fn local_peer(fd: std.os.Fd) -> bool needs { Sock, std.sys.Net } {
+    // The Windows relay listens on 127.0.0.1 only, so no other device can reach it.
+    if std.os.target() is .Windows { return true }
     let .Some(peer) = peer_ipv4(fd) else { return false }
     if peer.octets()[0] == 127u8 { return true }
     is_own_address(peer, (try std.sys.Net.local_addrs()).ok() ?? [])

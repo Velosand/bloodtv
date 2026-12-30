@@ -122,6 +122,11 @@ test "relay prepare chooses direct vs HLS proxy vs TS segmenter cleanly" {
         let (u_mp4, b_mp4) = relay.prepare(mp4_direct)
         assert u_mp4 == "https://cdn.example/movie.mp4" && b_mp4 == "MP4 Direct"
 
+        // Media Foundation opens films itself, over plain HTTP and as Matroska too.
+        let mkv = bloodtv.core.Channel { name: "Film", url: "http://iptv.example/movie/u/p/7.mkv" }
+        let (u_mkv, b_mkv) = relay.prepare(mkv)
+        if std.os.target() is .Windows { assert u_mkv == mkv.url && b_mkv == "MKV Direct" } else { assert u_mkv.ends_with("/live.m3u8") }
+
         let hls_ua = bloodtv.core.Channel { name: "UA HLS", url: "https://cdn.example/live.m3u8", user_agent: "VLC/3.0" }
         let (u2, b2) = relay.prepare(hls_ua)
         let lan = if std.os.target() is .MacOs { detect_lan_ipv4() } else { "127.0.0.1" }
@@ -197,6 +202,7 @@ test "relay serves live.m3u8, seg-1.ts, HEAD, 404, 405 over loopback HTTP" {
         relay.inject_ts(gen, make_test_ts_stream().view_of())
         let st = relay.status()
         assert st.connected && st.segments_ready == 1 && st.bytes_received == 752
+        assert st.video_codec == .Some(bloodtv.core.STREAM_TYPE_H264)
 
         let path_start = (try m3u8_url.find("/s/")).ok() ?? 0
         let m3u8_path = m3u8_url[path_start..].clone()
@@ -589,7 +595,12 @@ priv fn run_live_upstream(raw_fd: i32, log: Shared<Mutex<Vec<str>>>, stop: Share
         for (raw, path) in move held {
             let c = std.os.from_raw(raw)
             let more = std.bytes.Bytes.new()
-            if (try std.sys.Net.recv_upto(c, mut more, 64)) is .Ok(0) {
+            // Windows hangs up with a reset rather than an orderly close.
+            let hung_up = match (try std.sys.Net.recv_upto(c, mut more, 64)) {
+                .Ok(n) => n == 0
+                .Err(why) => !(why.kind is .WouldBlock)
+            }
+            if hung_up {
                 log.with_mutex { mut l => l.push("close ${path}") }
                 std.sys.Net.close_quiet(move c)
             } else {

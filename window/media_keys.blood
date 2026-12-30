@@ -139,8 +139,9 @@ pub fn set_now_playing(title: str, subtitle: str, playing: bool) needs { MediaDe
     MediaDeck.set_state(info, if playing { 1 } else { 2 }) // 1=Playing, 2=Paused
 }
 
-/// Hides the macOS pointer until the mouse moves again (used during fullscreen/OSD auto-hide).
-pub fn hide_cursor_until_move() needs { MediaDeck } {
+/// Hides the pointer until the mouse moves again (used during fullscreen/OSD auto-hide). Linux: no-op.
+pub fn hide_cursor_until_move() needs { MediaDeck, WinShell } {
+    if std.os.target() is .Windows { WinShell.hide_cursor(); return }
     if !(std.os.target() is .MacOs) { return }
     MediaDeck.hide_cursor(MediaDeck.c_cursor(), 1)
 }

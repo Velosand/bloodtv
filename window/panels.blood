@@ -1,5 +1,5 @@
 /// File pickers for playlists and JSON backups: NSOpenPanel / NSSavePanel on macOS, zenity or
-/// kdialog on Linux (`linux.blood`).
+/// kdialog on Linux (`linux.blood`), the system dialogs on Windows (`windows.blood`).
 namespace bloodtv.window
 
 @target(os: "macos")
@@ -19,7 +19,8 @@ pub shareable extern service Panels {
 priv const MODAL_OK: i64 = 1
 
 /// Prompts the user to select a local M3U / M3U8 playlist file.
-pub fn ask_playlist_file(message: str, prompt: str) -> Option<str> needs { mackit.base.Cf, Panels, std.sys.Process, std.sys.Env, std.sys.Fs } {
+pub fn ask_playlist_file(message: str, prompt: str) -> Option<str> needs { mackit.base.Cf, Panels, WinShell, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if std.os.target() is .Windows { return windows_pick(.Playlist, message) }
     if !(std.os.target() is .MacOs) { return linux_pick(.Playlist, message) }
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
@@ -31,7 +32,8 @@ pub fn ask_playlist_file(message: str, prompt: str) -> Option<str> needs { macki
 }
 
 /// Prompts the user to choose a destination path for exporting a BloodTV JSON backup.
-pub fn ask_export_backup_file(message: str, prompt: str) -> Option<str> needs { mackit.base.Cf, Panels, std.sys.Process, std.sys.Env, std.sys.Fs } {
+pub fn ask_export_backup_file(message: str, prompt: str) -> Option<str> needs { mackit.base.Cf, Panels, WinShell, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if std.os.target() is .Windows { return windows_pick(.ExportBackup, message) }
     if !(std.os.target() is .MacOs) { return linux_pick(.ExportBackup, message) }
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)
@@ -44,7 +46,8 @@ pub fn ask_export_backup_file(message: str, prompt: str) -> Option<str> needs { 
 }
 
 /// Prompts the user to choose a BloodTV JSON backup file to import.
-pub fn ask_import_backup_file(message: str, prompt: str) -> Option<str> needs { mackit.base.Cf, Panels, std.sys.Process, std.sys.Env, std.sys.Fs } {
+pub fn ask_import_backup_file(message: str, prompt: str) -> Option<str> needs { mackit.base.Cf, Panels, WinShell, std.sys.Process, std.sys.Env, std.sys.Fs } {
+    if std.os.target() is .Windows { return windows_pick(.ImportBackup, message) }
     if !(std.os.target() is .MacOs) { return linux_pick(.ImportBackup, message) }
     let pool = mackit.base.Cf.push()
     defer mackit.base.Cf.pop(pool)

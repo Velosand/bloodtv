@@ -72,6 +72,7 @@ test "parse M3U edge cases: UTF-8 BOM, unquoted attrs, pending directives, bare 
     assert stream_kind_of_url("HTTPS://CDN.EXAMPLE/INDEX.M3U") == .Hls
     assert stream_kind_of_url("https://cdn.example/video.M4V?a=1") == .Direct
     assert stream_kind_of_url("http://cdn.example/live/12345") == .MpegTs
+    assert is_matroska_url("http://cdn.example/movie/7.MKV?token=1") && !is_matroska_url("http://cdn.example/mkv/7.mp4")
 }
 
 test "library favorites, recents cap, playlists dedupe, group counts, fuzzy search, and sample channels" {

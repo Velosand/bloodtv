@@ -2,9 +2,9 @@
 
 # BloodTV
 
-**A 3.4 MB native macOS app, a 5.7 MB Linux `.deb` and a 4.4 MB Android TV IPTV player — powered by a shared [Blood](https://github.com/anomalyco/blood) core.**
+**A 4.4 MB macOS download, a 4.5 MB Windows zip, a 5.7 MB Linux `.deb` and a 4.4 MB Android TV IPTV player — powered by a shared [Blood](https://github.com/anomalyco/blood) core.**
 
-Built in [Blood](https://github.com/anomalyco/blood) with native `AVFoundation` / `Metal` / `NSURLSession` on macOS, Vulkan + libcurl + a single persistent `mpv` on Linux, plus a shared `libbloodtv_core.so` (621 KB ARM64) powering the Android TV Compose + Media3 ExoPlayer APK.
+Built in [Blood](https://github.com/anomalyco/blood) with native `AVFoundation` / `Metal` / `NSURLSession` on macOS, Media Foundation / Direct3D 12 / WinHTTP on Windows, Vulkan + libcurl + a single persistent `mpv` on Linux, plus a shared `libbloodtv_core.so` (621 KB ARM64) powering the Android TV Compose + Media3 ExoPlayer APK.
 
 <p>
   <a href="https://github.com/isbkch/bloodtv/releases/latest"><img src="docs/images/download.svg" width="290" height="46" alt="Download BloodTV for macOS (Apple Silicon)"></a>
@@ -13,9 +13,9 @@ Built in [Blood](https://github.com/anomalyco/blood) with native `AVFoundation` 
 <p><strong>Website: <a href="https://bloodtv.isbkch.me">bloodtv.isbkch.me</a></strong></p>
 
 <p>
-  <a href="https://github.com/isbkch/bloodtv/releases/latest"><img src="docs/images/badges/release.svg" alt="release: v0.7.0"></a>
+  <a href="https://github.com/isbkch/bloodtv/releases/latest"><img src="docs/images/badges/release.svg" alt="release: v0.8.0"></a>
   <img src="docs/images/badges/platform.svg" alt="macOS: 15+ Apple Silicon">
-  <img src="docs/images/badges/size.svg" alt="bundle: 3.4 MB">
+  <img src="docs/images/badges/size.svg" alt="bundle: 8.2 MB">
   <img src="docs/images/badges/dylibs.svg" alt="external dylibs: 0">
   <img src="docs/images/badges/coverage.svg" alt="coverage: 97.8%">
   <a href="https://github.com/anomalyco/blood"><img src="docs/images/badges/blood.svg" alt="made in: Blood 0.0.26"></a>
@@ -34,7 +34,7 @@ Most desktop IPTV apps either wrap a browser in Electron (150–300 MB, sluggish
 
 | | BloodTV | Typical Electron / Web IPTV | Bundled VLC / FFmpeg Apps |
 | :--- | :--- | :--- | :--- |
-| **App bundle size** | **3.4 MB** (incl. `.icns` icon) | 150–300 MB | 50–120 MB |
+| **App bundle size** | **8.2 MB** (incl. `.icns` icon) | 150–300 MB | 50–120 MB |
 | **Third-party dylibs** | **0** (Apple system frameworks only) | Chromium + Node | libvlc / libav* / libmpv |
 | **Video decoding** | Hardware `AVFoundation` + `AVPlayerLayer` | WebView / software mux | Mixed |
 | **UI rendering** | Native Metal GPU (`blood` `ui`) | HTML/CSS/JS DOM | Qt / AppKit |
@@ -44,14 +44,14 @@ Most desktop IPTV apps either wrap a browser in Electron (150–300 MB, sluggish
 
 ### Key Advantages
 
-- **3.4 MB native binary, zero external dependencies:** Links strictly against Apple system frameworks (`AVFoundation`, `AVKit`, `AppKit`, `CFNetwork`, `Foundation`, `MediaPlayer`, `Metal`, `QuartzCore`) with a custom macOS `.icns` icon. No Homebrew packages or bundled codecs required.
+- **4.4 MB download, zero external dependencies:** Links strictly against Apple system frameworks (`AVFoundation`, `AVKit`, `AppKit`, `CFNetwork`, `Foundation`, `MediaPlayer`, `Metal`, `QuartzCore`) with a custom macOS `.icns` icon. No Homebrew packages or bundled codecs required.
 - **Xtream Codes API + Movies (VOD) + M3U/M3U8:** Sign in with your provider's Xtream Codes server, username, and password (`player_api.php`) to load Live TV categories/channels, Movies (VOD), and automatic XMLTV EPG (`xmltv.php`), or open local/remote M3U playlists with full refresh/delete management and paged browsing for 50k+ channel lists.
 - **2D EPG TV Guide Timeline (`G`) + Channel Logos:** Parses plain `.xml` and gzipped `.xml.gz` XMLTV feeds (auto-discovered from `#EXTM3U url-tvg=...` or Xtream `xmltv.php`), rendering both a proportional 3-hour 2D TV Guide grid (`-2h` / `Now` / `+2h`) and Now/Next progress bars in channel rows, player OSD, and macOS Control Center — plus async disk-cached `tvg-logo` thumbnails.
 - **Audio & Subtitle Track Picker (`A` / `C`):** Native `AVMediaSelectionGroup` integration lets you switch audio languages and toggle closed captions / HLS subtitles right from the player OSD.
 - **Floating Picture-in-Picture (`P`) & macOS Media Keys:** Pop any live channel into a floating window over all macOS Spaces while browsing the guide, control playback with hardware media keys / AirPods (`MPRemoteCommandCenter`), and enjoy auto-hiding OSD + stall auto-recovery.
 - **Zero-copy hardware video compositing:** An `AVPlayerLayer`-backed `NSView` sits directly underneath Blood's transparent Metal `UiMetalView` (`window/plane.blood`). macOS composites video frames natively at 60fps with minimal CPU and battery draw while Blood renders translucent OSD controls and the quick-zap mini-guide on top.
 - **AirPlay on macOS:** In the main player’s top bar, click the AirPlay button and choose an Apple TV on the same network. Switch channels without reselecting the TV. Choose your Mac in the same picker to bring playback back.
-- **English, Arabic, and Turkish:** The Mac and Android TV apps follow your system language, with a picker in the side menu to choose another. Arabic mirrors the whole layout. Channel, group, and programme names stay as your provider sends them.
+- **English, Arabic, and Turkish:** The Mac, Windows and Android TV apps follow your system language, with a picker in the side menu to choose another. Arabic mirrors the whole layout. Channel, group, and programme names stay as your provider sends them.
 - **Smart stream routing:**
   - Clean `https://` HLS (`.m3u8`) and MP4 streams go **straight to `AVPlayer`** (`HLS Direct` / `MP4 Direct`).
   - HLS feeds needing custom `User-Agent` / `Referer` headers or plain `http://` route through the **Mac’s HLS proxy** (`HLS Relay`), rewriting nested variant and segment URLs transparently.
@@ -106,22 +106,41 @@ Or install it by hand:
 
 Later versions install from inside the app: choose **Check for Updates** in the sidebar (`Cmd+U`). BloodTV verifies the download's checksum, Developer ID signature, and notarization before replacing itself.
 
+### Windows (10 and 11, 64-bit)
+
+1. Download `BloodTV-0.8.0-windows-x86_64.zip` from [GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest) (4.5 MB).
+2. Right-click it, choose **Extract All**, and run `BloodTV\BloodTV.exe`. There is nothing to install.
+3. The app is not code-signed yet, so Windows SmartScreen may stop the first launch: choose **More info**, then **Run anyway**.
+
+Needs a processor with AVX2, which most PCs since 2013 have. On the "N" editions of Windows, add Microsoft's free Media Feature Pack first (search Settings for **Optional features**).
+
+BloodTV plays video with Windows' own Media Foundation, so the download carries no codecs. What that means for channels:
+
+| | Plays |
+| :--- | :--- |
+| Live channels in H.264 | Yes |
+| Films (MP4, MKV) in H.264 | Yes |
+| Films in HEVC / H.265 | With Microsoft's [HEVC Video Extensions](https://apps.microsoft.com/detail/9NMZLZ57R3T7) ($0.99); BloodTV offers the link when a film needs it |
+| Live channels in HEVC or MPEG-2 | No. Windows does not show them in a live MPEG-TS stream. BloodTV says so for `.ts` channels; an HLS one may play its sound only |
+
+Not on Windows yet: subtitles, media keys, AirPlay, and in-app updates (download the new zip instead). Arabic typed into a text field shows its letters in reverse order there while you type; everything else on screen reads correctly. Library, cache and logos live in `%LOCALAPPDATA%\BloodTV`. Use `Ctrl` wherever this README says `Cmd`.
+
 ### Linux (x86_64, Wayland or X11)
 
-Download `bloodtv_0.7.0_amd64.deb` or `BloodTV-0.7.0-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest).
+Download `bloodtv_0.8.0_amd64.deb` or `BloodTV-0.8.0-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest).
 
 Needs a processor with AVX2, which most PCs since 2013 have.
 
 Debian / Ubuntu (pulls in `mpv`, libcurl and the Vulkan/font libraries):
 
 ```sh
-sudo apt install ./bloodtv_0.7.0_amd64.deb
+sudo apt install ./bloodtv_0.8.0_amd64.deb
 ```
 
 Any other distribution: install `mpv`, libcurl, a Vulkan driver (Mesa), Wayland or X11, xkbcommon, FreeType, HarfBuzz and Fontconfig, then unpack and run:
 
 ```sh
-tar -xzf BloodTV-0.7.0-linux-x86_64.tar.gz
+tar -xzf BloodTV-0.8.0-linux-x86_64.tar.gz
 ./BloodTV/bloodtv
 ```
 
@@ -131,11 +150,11 @@ On Linux the guide, search, EPG and TV Guide are drawn by BloodTV; channels play
 
 Compatible with **Nvidia Shield TV Pro**, **Google TV Streamer**, 64-bit Android TV boxes, and Android tablets/phones (includes `LEANBACK_LAUNCHER` banner, full D-Pad remote navigation, Media3 ExoPlayer native MPEG-TS/HLS/MKV playback, and the 621 KB Blood `libbloodtv_core.so` engine):
 
-1. **[Download `BloodTV-0.7.0-android-tv-arm64.apk` from GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest)** (4.4 MB).
+1. **[Download `BloodTV-0.8.0-android-tv-arm64.apk` from GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest)** (4.4 MB).
 2. Sideload over ADB (or install via a TV file manager):
 
 ```sh
-adb install -r BloodTV-0.7.0-android-tv-arm64.apk
+adb install -r BloodTV-0.8.0-android-tv-arm64.apk
 ```
 
 To build the Android TV APK from source (requires Android SDK, NDK 27+, and JDK 21):
@@ -171,7 +190,7 @@ blood test
 # Run tests + LLVM PGO coverage gate (enforces >= 90% function coverage)
 ./scripts/coverage
 
-# Build & sign the standalone 3.4 MB macOS app bundle (build/BloodTV.app)
+# Build & sign the standalone macOS app bundle (build/BloodTV.app)
 ./scripts/bundle
 
 # Or build a Developer ID signed & Apple-notarized .dmg + .zip release:
@@ -181,6 +200,15 @@ blood test
 
 # Launch BloodTV
 open build/BloodTV.app
+```
+
+### Windows
+
+Needs [LLVM](https://github.com/llvm/llvm-project/releases) (Clang 16+ with `lld-link`), the MSVC C++ Build Tools with a Windows SDK, Blood `0.0.26` for Windows, and Git Bash. Clone with `git clone -c core.autocrlf=false`, then in Git Bash:
+
+```sh
+blood test
+./scripts/bundle_windows                 # build/BloodTV-<ver>-windows-x86_64.zip
 ```
 
 ### Linux
@@ -245,10 +273,10 @@ BloodTV is organized into 8 cleanly separated Blood packages plus the Android TV
 | [`core/`](core/) | Pure logic (zero FFI): M3U/M3U8 parser, Xtream Codes Live/VOD decoders, XMLTV EPG & gzip, fuzzy search, and 188-byte MPEG-TS → Live HLS segmenter |
 | [`core_ffi/`](core_ffi/) | Stateless C-ABI shared library (`libbloodtv_core.so`, 621 KB stripped ARM64) cross-compiled with `blood build --emit cdylib --target aarch64-linux-android` |
 | [`android/`](android/) | Android TV APK (Jetpack Compose 10-foot D-Pad UI + Media3 ExoPlayer + thin C JNI bridge to `libbloodtv_core.so`) |
-| [`sources/`](sources/) | Networking: macOS `NSURLSession`, Linux libcurl (`curl_shim.c`) — one-shot HTTP GET + live chunked streaming with custom headers |
+| [`sources/`](sources/) | Networking: macOS `NSURLSession`, Linux libcurl (`curl_shim.c`), Windows WinHTTP (`winhttp_shim.c`) — one-shot HTTP GET + live chunked streaming with custom headers |
 | [`relay/`](relay/) | Token-protected HTTP server serving live segmented `.m3u8`/`.ts` and proxied HLS playlists to the Mac and AirPlay receivers |
-| [`player/`](player/) | `Player`: macOS `AVFoundation` (`AVPlayer`, `AVPlayerItem`, display sleep prevention); Linux: one persistent `mpv` driven over JSON IPC (`mpv.blood`, `mpv_ipc.blood`) |
-| [`window/`](window/) | AppKit bridge: `AVPlayerLayer` video plane under `UiMetalView`, `NSOpenPanel`, fullscreen toggle; Linux: `zenity`/`kdialog` file pickers, XDG data folder |
+| [`player/`](player/) | `Player`: macOS `AVFoundation` (`AVPlayer`, `AVPlayerItem`, display sleep prevention); Linux: one persistent `mpv` driven over JSON IPC (`mpv.blood`, `mpv_ipc.blood`); Windows: Media Foundation (`win.blood`, `mf_shim.c`) |
+| [`window/`](window/) | AppKit bridge: `AVPlayerLayer` video plane under `UiMetalView`, `NSOpenPanel`, fullscreen toggle; Linux: `zenity`/`kdialog` file pickers, XDG data folder; Windows: Win32 file pickers and the video window (`windows.blood`, `win_shim.c`) |
 | [`app/`](app/) | Application state (`model.blood`), Metal GPU views (`view.blood`), macOS self-update (`update.blood`), main event loop & headless `look` (`run.blood`) |
 | [`program/`](program/) | Thin CLI & app entry point (`main.blood`) |
 

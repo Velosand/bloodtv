@@ -2,7 +2,7 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
-BloodTV is an IPTV player: a native macOS app (Apple Silicon, macOS 15+) and a Linux x86_64 app, both written in [Blood](https://github.com/anomalyco/blood), and an Android TV app (Kotlin/Compose + Media3) that shares the Blood parsing core through a C-ABI library.
+BloodTV is an IPTV player: a native macOS app (Apple Silicon, macOS 15+), a Windows x86_64 app (10 and 11) and a Linux x86_64 app, all written in [Blood](https://github.com/anomalyco/blood), and an Android TV app (Kotlin/Compose + Media3) that shares the Blood parsing core through a C-ABI library.
 
 ## Commands
 
@@ -21,17 +21,18 @@ blood test --list
 ./scripts/build_android          # cross-compiles core_ffi, then builds the release APK into build/
 ./scripts/setup_linux_deps       # Linux only (sudo): Clang >= 19, dev packages, mpv, wgpu-native v29
 ./scripts/bundle_linux           # Linux tarball + .deb into build/
+./scripts/bundle_windows         # Windows only (Git Bash): portable zip into build/
 
 # Render a UI page to PNG without opening a window
 ./build/BloodTV.app/Contents/MacOS/bloodtv look guide out.png [en|ar|tr]
 # pages: guide tvguide player airplay dialog xtream epg float update about language sync series notice narrow
 ```
 
-`build_android` needs the Android SDK 35, NDK 27, CMake 3.22.1 and JDK 21. On Linux, set `BLOOD_CC` to a Clang >= 19 when the system one is older. CI runs `blood check`, `scripts/coverage` and `scripts/bundle` on macOS; `setup_linux_deps`, `blood check`, `scripts/coverage` and `scripts/bundle_linux` on Linux; and `scripts/build_android` on Linux.
+`build_android` needs the Android SDK 35, NDK 27, CMake 3.22.1 and JDK 21. On Linux, set `BLOOD_CC` to a Clang >= 19 when the system one is older. CI runs `blood check`, `scripts/coverage` and `scripts/bundle` on macOS; `setup_linux_deps`, `blood check`, `scripts/coverage` and `scripts/bundle_linux` on Linux; `blood check`, `blood test` and `scripts/bundle_windows` on Windows; and `scripts/build_android` on Linux. On Windows, check the repo out with LF line endings (`core.autocrlf false`).
 
 ## Architecture
 
-Packages, from the bottom up: `core` (pure logic, no capabilities or FFI) → `sources` (NSURLSession; libcurl on Linux), `player` (AVPlayer; mpv on Linux), `window` (AppKit; zenity/kdialog and XDG paths on Linux) → `relay` → `app` → `program` (`main`). Each `package.blood` declares its capabilities and an allowlist of FFI symbols, so a new Objective-C selector or C function must be added there too.
+Packages, from the bottom up: `core` (pure logic, no capabilities or FFI) → `sources` (NSURLSession; libcurl on Linux, WinHTTP on Windows), `player` (AVPlayer; mpv on Linux, Media Foundation on Windows), `window` (AppKit; zenity/kdialog and XDG paths on Linux, Win32 on Windows) → `relay` → `app` → `program` (`main`). Each `package.blood` declares its capabilities and an allowlist of FFI symbols, so a new Objective-C selector or C function must be added there too.
 
 ### App state and effects
 
@@ -45,7 +46,7 @@ Fetching playlists, EPG, logos and updates happens in forked workers. Each has a
 
 `run_gui_with` also accepts a scripted `Vec<Msg>` and a support-directory override, which is how the tests drive the whole loop headlessly.
 
-State lives in `~/Library/Application Support/BloodTV` (Linux: `$XDG_DATA_HOME/BloodTV`, default `~/.local/share/BloodTV`): `library.json` (sources, favorites, resume positions), `cache.db` (SQLite playlist and EPG cache, stale after 6 hours) and `logos/`.
+State lives in `~/Library/Application Support/BloodTV` (Linux: `$XDG_DATA_HOME/BloodTV`, default `~/.local/share/BloodTV`; Windows: `%LOCALAPPDATA%\BloodTV`): `library.json` (sources, favorites, resume positions), `cache.db` (SQLite playlist and EPG cache, stale after 6 hours) and `logos/`.
 
 ### Playback path (macOS)
 
@@ -63,9 +64,19 @@ Video is an `AVPlayerLayer` view inserted below Blood's `UiMetalView` (`window/p
 
 `Player` (`player/player.blood`) hides the platform. On Linux, `.PlayChannel` skips `Relay.prepare`: `MpvPlayer.open` connects to mpv's JSON IPC socket (starting `mpv --idle` through `setsid -f` the first time) and sends `loadfile … replace` with the channel's User-Agent and Referer, so a channel change reuses the running mpv. `StopPlayback` and app exit call `Player.quit`; closing mpv's window surfaces `Failed("mpv closed")`, which returns to the guide. Networking (`sources/`) runs on libcurl through `curl_shim.c`.
 
-### Keeping macOS code out of Linux builds
+### Playback path (Windows)
 
-A Linux build fails if any `@target(os: "macos")` symbol is reachable. Every macOS-only entry point starts with `if !(std.os.target() is .MacOs) { … }`, written inline: Blood does not prune the branch when the check sits in a helper function. Linux-only services (`Curl`, `LinuxShell`) are provided next to their macOS counterparts in every `provide` list.
+Windows uses the relay like macOS does: `Relay.prepare` picks the URL, and `WinPlayer` (`player/win.blood`, `mf_shim.c`) hands it to Media Foundation's media engine. Film files (`.mp4`, `.mkv`, …) are opened directly, over plain HTTP too. The picture goes into a DirectComposition tree of its own under Blood's transparent UI, on the same window.
+
+- Media Foundation shows only H.264 inside live MPEG-TS. `RelayStatus.video_codec` tells `run.blood` what the stream carries, so a channel in HEVC or MPEG-2 gets a message instead of a black picture. Films in HEVC need Microsoft's paid HEVC extension; the error dialog links to it.
+- `winhttp_shim.c` offers the same `bloodtv_curl_*` functions as `curl_shim.c`, so `curl.blood` serves both systems.
+- Blood's Windows toolkit draws every line from left to right and doesn't join Arabic letters. `app/visual.blood` puts the text in display order first, so give all on-screen text to `on_screen()`, `button()` or `wrapping()` in `view.blood`, never to `v.text` as it is. They change nothing on the other systems.
+- Blood opens the floating window without a frame; `settle_float` (`win_shim.c`) places it and lets the mouse move and resize it.
+- Not on Windows: subtitles, media keys, AirPlay and in-app updates.
+
+### Keeping one system's code out of the others' builds
+
+A build fails if a symbol marked `@target(os: …)` for another system is reachable. Every macOS-only entry point starts with `if !(std.os.target() is .MacOs) { … }`, and Windows-only ones do the same with `.Windows`, written inline: Blood does not prune the branch when the check sits in a helper function. Services for other systems (`Curl`, `LinuxShell`, `Mf`, `WinShell`) are provided next to their macOS counterparts in every `provide` list. From a Mac, `blood build bloodtv.main --release --target x86_64-pc-windows-msvc --emit ir -o /tmp/x.ll` shows whether the Windows build still has only Windows code in it.
 
 `relay/sync.blood` is a separate server that is reachable on the LAN. It hands the library backup to Android TV using a pairing code and QR.
 
@@ -81,7 +92,7 @@ A Linux build fails if any `@target(os: "macos")` symbol is reachable. Every mac
 
 ## Project rules
 
-- The macOS app links only Apple system frameworks; CI fails on any other dylib. The Linux binary links only system libraries plus the bundled `libwgpu_native.so` (in `/usr/lib/bloodtv` for the `.deb`).
+- The macOS app links only Apple system frameworks; CI fails on any other dylib. The Linux binary links only system libraries plus the bundled `libwgpu_native.so` (in `/usr/lib/bloodtv` for the `.deb`). `BloodTV.exe` imports only DLLs that ship with Windows, so not the Visual C++ runtime; `scripts/bundle_windows` fails otherwise.
 - Shared IPTV logic (parsing, EPG, search) belongs in `core/`, exposed through `core_ffi/`, so both platforms get it.
 - Every on-screen string exists in English, Arabic and Turkish: on macOS as a `Text` case in `app/text.blood`, on Android in `values/`, `values-ar/` and `values-tr/` (release lint fails on a missing one). The macOS local-network prompt is translated in `scripts/bundle`. Provider content is never translated.
 - Arabic mirrors the layout. On macOS, wrap any text that can break onto a second line in `paragraph()`, or the toolkit clips it. Check new screens with `look <page> <out.png> ar`; `narrow` is the smallest window with long names.

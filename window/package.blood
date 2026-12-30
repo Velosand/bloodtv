@@ -1,7 +1,7 @@
-/// macOS AppKit & MediaPlayer helpers: AVPlayerLayer video plane, NSOpenPanel, fullscreen, and media keys.
+/// Desktop helpers. macOS: AVPlayerLayer video plane, NSOpenPanel, fullscreen, and media keys. Linux and Windows: file dialogs, languages and links.
 Package {
     name: "bloodtv.window"
-    version: "0.7.0"
+    version: "0.8.0"
     caps: [.Env, .Fs, .Process]
     deps: [
         Dep { name: "mackit.base", source: .Git { url: "https://github.com/erik-kroon/mackit.git", tag: "v0.1.0", path: "base" }, allow_ffi: true }
@@ -23,7 +23,9 @@ Package {
             "setPlaybackState:", "setPlayer:", "setPrompt:", "setStyleMask:", "setSubmenu:", "setTarget:", "setTitle:"
             "setWantsLayer:", "sharedApplication", "sharedCommandCenter", "styleMask", "submenu", "subviews", "superview", "title"
             "toggleFullScreen:", "togglePlayPauseCommand", "blood_linux_toggle_fullscreen"
+            "blood_ui_toggle_fullscreen", "blood_win_hwnd_for_host", "bloodtv_win_*"
         ]
         macos: Link { frameworks: ["AppKit", "AVFoundation", "AVKit", "MediaPlayer", "QuartzCore"] }
+        windows: Link { c_sources: ["win_shim.c"], libs: ["comdlg32", "ole32", "shell32", "user32"] }
     }
 }

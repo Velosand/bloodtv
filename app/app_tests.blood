@@ -158,6 +158,8 @@ test "App.hear handles every filter, search, playback, volume, mute, zap, overla
     a.hear(.LoadSamplePlaylist)
     assert a.active_playlist_name == "Built-in Test Streams"
     assert short_label("/") == "Playlist"
+    assert short_label("C:\\Users\\Me\\TV\\my list.m3u") == "my list.m3u"
+    assert short_label("\\\\nas\\tv\\list.m3u") == "list.m3u"
 }
 
 test "headless render_look renders guide, player, dialog, empty, and notice UI states cleanly" {
@@ -187,7 +189,7 @@ test "headless render_look renders guide, player, dialog, empty, and notice UI s
 test "run_playlist_fetcher fetches M3U over loopback and handles errors, plus support_dir and declare_shell" {
     provide { std.sys.Host, std.tasks.PoolTasks, bloodtv.sources.Net, bloodtv.sources.Curl, mackit.base.Cf, mackit.base.Runtime } {
         assert support_dir().contains("BloodTV")
-        if std.os.target() is .Linux { assert !support_dir().contains("Library/Application Support") }
+        if !(std.os.target() is .MacOs) { assert !support_dir().contains("Library/Application Support") }
 
         let a = App.with_samples()
         let sh = ui.app.Shell.new<Win, Msg>()
@@ -258,7 +260,7 @@ test "run_playlist_fetcher fetches M3U over loopback and handles errors, plus su
 }
 
 test "run_gui_with executes full headless window loop with relay, player, EPG, PiP, and persistence" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.player.Mf, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.WinShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
         let dir = std.r#test.TempDir.with_prefix("bloodtv-e2e-")?
         defer { let _ = try dir.close() }
         let epg_file = dir.join("epg.xml")?
@@ -408,7 +410,7 @@ test "v0.3.0 state transitions: Xtream dialog, playlist refresh/remove, TV Guide
 }
 
 test "SQLite channel & EPG cache persists playlists, paged queries, group counts, EPG windows, and instant startup" {
-    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
+    provide { std.sys.Host, std.tasks.PoolTasks, ui.WindowHost, bloodtv.relay.Sock, bloodtv.sources.Net, bloodtv.sources.Curl, bloodtv.player.Av, bloodtv.player.Mf, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.WinShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.Panels, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
         let dir = std.r#test.TempDir.with_prefix("bloodtv-sqlite-cache-")?
         defer { let _ = try dir.close() }
         let db_path = dir.join("cache.db")?
@@ -670,7 +672,7 @@ test "about dialog state, version formatting, app icon renderer, and headless re
 
     assert about_version_label("0.6.0", "1", .En) == "Version 0.6.0 (1)"
     assert about_version_label("0.6.0", "", .En) == "Version 0.6.0"
-    assert about_version_label("", "", .En) == "Version 0.7.0 (beta)"
+    assert about_version_label("", "", .En) == "Version 0.8.0 (beta)"
 
     assert app_icon_rgba(0).is_empty()
     let icon = app_icon_rgba(64)
