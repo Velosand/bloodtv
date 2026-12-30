@@ -22,7 +22,10 @@ Built in [Blood](https://github.com/anomalyco/blood) with native `AVFoundation` 
   <a href="LICENSE"><img src="docs/images/badges/license.svg" alt="license: PolyForm NC 1.0"></a>
 </p>
 
-<img src="docs/images/guide.png" width="880" alt="BloodTV channel guide showing playlists, channel groups, favorites, fuzzy search, and HLS / TS-to-HLS stream badges">
+<picture>
+  <source media="(prefers-reduced-motion: reduce)" srcset="docs/images/hero.png">
+  <img src="docs/images/carousel.svg" width="880" alt="BloodTV feature carousel: a tiny IPTV player for Mac, Windows, Linux and Android TV; a three-hour TV guide; Android TV playback; M3U and Xtream Codes sources; four apps of about 5 MB each; English, Arabic and Turkish">
+</picture>
 
 </div>
 
