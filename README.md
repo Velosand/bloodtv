@@ -2,7 +2,7 @@
 
 # BloodTV
 
-**A 3.4 MB native macOS app, a 4.7 MB Windows zip, a 5.7 MB Linux `.deb` and a 4.4 MB Android TV IPTV player — powered by a shared [Blood](https://github.com/anomalyco/blood) core.**
+**A 4.4 MB native macOS app, a 4.5 MB Windows zip, a 5.7 MB Linux `.deb` and a 4.4 MB Android TV IPTV player — powered by a shared [Blood](https://github.com/anomalyco/blood) core.**
 
 Built in [Blood](https://github.com/anomalyco/blood) with native `AVFoundation` / `Metal` / `NSURLSession` on macOS, Media Foundation / Direct3D 12 / WinHTTP on Windows, Vulkan + libcurl + a single persistent `mpv` on Linux, plus a shared `libbloodtv_core.so` (621 KB ARM64) powering the Android TV Compose + Media3 ExoPlayer APK.
 
@@ -13,7 +13,7 @@ Built in [Blood](https://github.com/anomalyco/blood) with native `AVFoundation` 
 <p><strong>Website: <a href="https://bloodtv.isbkch.me">bloodtv.isbkch.me</a></strong></p>
 
 <p>
-  <a href="https://github.com/isbkch/bloodtv/releases/latest"><img src="docs/images/badges/release.svg" alt="release: v0.7.0"></a>
+  <a href="https://github.com/isbkch/bloodtv/releases/latest"><img src="docs/images/badges/release.svg" alt="release: v0.8.0"></a>
   <img src="docs/images/badges/platform.svg" alt="macOS: 15+ Apple Silicon">
   <img src="docs/images/badges/size.svg" alt="bundle: 3.4 MB">
   <img src="docs/images/badges/dylibs.svg" alt="external dylibs: 0">
@@ -108,7 +108,7 @@ Later versions install from inside the app: choose **Check for Updates** in the 
 
 ### Windows (10 and 11, 64-bit)
 
-1. Download `BloodTV-0.7.0-windows-x86_64.zip` from [GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest) (4.7 MB).
+1. Download `BloodTV-0.8.0-windows-x86_64.zip` from [GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest) (4.5 MB).
 2. Right-click it, choose **Extract All**, and run `BloodTV\BloodTV.exe`. There is nothing to install.
 3. The app is not code-signed yet, so Windows SmartScreen may stop the first launch: choose **More info**, then **Run anyway**.
 
@@ -127,20 +127,20 @@ Not on Windows yet: subtitles, media keys, AirPlay, and in-app updates (download
 
 ### Linux (x86_64, Wayland or X11)
 
-Download `bloodtv_0.7.0_amd64.deb` or `BloodTV-0.7.0-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest).
+Download `bloodtv_0.8.0_amd64.deb` or `BloodTV-0.8.0-linux-x86_64.tar.gz` from [GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest).
 
 Needs a processor with AVX2, which most PCs since 2013 have.
 
 Debian / Ubuntu (pulls in `mpv`, libcurl and the Vulkan/font libraries):
 
 ```sh
-sudo apt install ./bloodtv_0.7.0_amd64.deb
+sudo apt install ./bloodtv_0.8.0_amd64.deb
 ```
 
 Any other distribution: install `mpv`, libcurl, a Vulkan driver (Mesa), Wayland or X11, xkbcommon, FreeType, HarfBuzz and Fontconfig, then unpack and run:
 
 ```sh
-tar -xzf BloodTV-0.7.0-linux-x86_64.tar.gz
+tar -xzf BloodTV-0.8.0-linux-x86_64.tar.gz
 ./BloodTV/bloodtv
 ```
 
@@ -150,11 +150,11 @@ On Linux the guide, search, EPG and TV Guide are drawn by BloodTV; channels play
 
 Compatible with **Nvidia Shield TV Pro**, **Google TV Streamer**, 64-bit Android TV boxes, and Android tablets/phones (includes `LEANBACK_LAUNCHER` banner, full D-Pad remote navigation, Media3 ExoPlayer native MPEG-TS/HLS/MKV playback, and the 621 KB Blood `libbloodtv_core.so` engine):
 
-1. **[Download `BloodTV-0.7.0-android-tv-arm64.apk` from GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest)** (4.4 MB).
+1. **[Download `BloodTV-0.8.0-android-tv-arm64.apk` from GitHub Releases](https://github.com/isbkch/bloodtv/releases/latest)** (4.4 MB).
 2. Sideload over ADB (or install via a TV file manager):
 
 ```sh
-adb install -r BloodTV-0.7.0-android-tv-arm64.apk
+adb install -r BloodTV-0.8.0-android-tv-arm64.apk
 ```
 
 To build the Android TV APK from source (requires Android SDK, NDK 27+, and JDK 21):
@@ -190,7 +190,7 @@ blood test
 # Run tests + LLVM PGO coverage gate (enforces >= 90% function coverage)
 ./scripts/coverage
 
-# Build & sign the standalone 3.4 MB macOS app bundle (build/BloodTV.app)
+# Build & sign the standalone macOS app bundle (build/BloodTV.app)
 ./scripts/bundle
 
 # Or build a Developer ID signed & Apple-notarized .dmg + .zip release:
