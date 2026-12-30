@@ -5,6 +5,8 @@ pub const RELEASE_API_URL: str = "https://api.github.com/repos/isbkch/bloodtv/re
 pub const RELEASE_PAGE_URL: str = "https://github.com/isbkch/bloodtv/releases/latest"
 pub const WEBSITE_URL: str = "https://bloodtv.isbkch.me"
 pub const WEBSITE_LABEL: str = "bloodtv.isbkch.me"
+/// "HEVC Video Extensions" in the Microsoft Store.
+pub const HEVC_STORE_URL: str = "ms-windows-store://pdp/?ProductId=9NMZLZ57R3T7"
 pub const AUTHOR_URL: str = "https://github.com/isbkch"
 pub const AUTHOR_HANDLE: str = "@isbkch"
 priv const ASSET_URL_PREFIX: str = "https://github.com/isbkch/bloodtv/releases/download/"
@@ -177,7 +179,8 @@ priv fn run_updater(
 }
 
 /// Opens an app bundle path (as a new instance) or an `https://` page through Launch Services.
-priv fn open_with_system(target: str, new_instance: bool) -> bool needs { std.sys.Process } {
+priv fn open_with_system(target: str, new_instance: bool) -> bool needs { bloodtv.window.WinShell, std.sys.Process } {
+    if std.os.target() is .Windows { return bloodtv.window.windows_open(target) }
     if !(std.os.target() is .MacOs) { return bloodtv.window.linux_open(target) }
     tool_ok("/usr/bin/open", if new_instance { ["-n", target.clone()] } else { [target.clone()] })
 }

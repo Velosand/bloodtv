@@ -22,6 +22,8 @@ test "linux_languages follows gettext's order" {
 }
 
 test "make_private_dir keeps other users out of the library folder" {
+    // Linux only: on Windows, %LOCALAPPDATA% is private already and folders have no such mode.
+    if std.os.target() is .Windows { return }
     provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("bloodtv-private-")?
         defer { let _ = try dir.close() }

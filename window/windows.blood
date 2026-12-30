@@ -1,0 +1,63 @@
+/// Windows desktop helpers: file dialogs, languages, links and the window handle video is drawn in.
+/// The C side is `win_shim.c`, plus two functions of Blood's own window host.
+namespace bloodtv.window
+
+@target(os: "windows")
+pub shareable extern service WinShell {
+    priv fn pick(kind: u32, title: [u8], mut dst: [u8]) -> u64 = "bloodtv_win_pick"
+    priv fn languages(mut dst: [u8]) -> u64 = "bloodtv_win_languages"
+    priv fn open(target: [u8]) -> u32 = "bloodtv_win_open"
+    priv fn hide_cursor() = "bloodtv_win_hide_cursor"
+    priv fn settle_float(over: u64, hwnd: u64) = "bloodtv_win_settle_float"
+    priv fn hwnd_of(host: u64) -> u64 = "blood_win_hwnd_for_host"
+    priv fn toggle_fullscreen(host: u64) -> u64 = "blood_ui_toggle_fullscreen"
+}
+
+/// Opens an `https://` or `ms-windows-store://` link in its default app.
+pub fn windows_open(target: str) -> bool needs { WinShell } {
+    if !(std.os.target() is .Windows) { return false }
+    WinShell.open(std.bytes.of_str(target)) != 0
+}
+
+/// Shows the system's file dialog for `kind` and answers the chosen path, or `.None` on cancel.
+priv fn windows_pick(kind: PickKind, title: str) -> Option<str> needs { WinShell } {
+    if !(std.os.target() is .Windows) { return .None }
+    let code: u32 = match kind { .Playlist => 0, .ImportBackup => 1, .ExportBackup => 2 }
+    let buf: Vec<u8> = Vec.filled(65536, 0u8)
+    let n = WinShell.pick(code, std.bytes.of_str(title), mut buf)
+    filled_text(buf, n)
+}
+
+priv fn windows_languages() -> Vec<str> needs { WinShell } {
+    if !(std.os.target() is .Windows) { return [] }
+    let buf: Vec<u8> = Vec.filled(1024, 0u8)
+    let n = WinShell.languages(mut buf)
+    split_languages(filled_text(buf, n) ?? "")
+}
+
+/// The codes in `ar-EG;en-US`, in order.
+pub fn split_languages(list: str) -> Vec<str> {
+    list.split(";").filter { code => !code.is_empty() }
+}
+
+/// The first `n` bytes of `buf` as text; `.None` when C wrote nothing or needed more room.
+pub fn filled_text(buf: [u8], n: u64) -> Option<str> {
+    if n == 0 || n > buf.len() { return .None }
+    let text: Option<str> = try std.text.from_utf8_slice(buf[0..n])
+    text
+}
+
+/// The window to show video in, for `bloodtv.player`; 0 on other systems or while it is closed.
+pub fn video_window(host: u64) -> u64 needs { WinShell } {
+    if !(std.os.target() is .Windows) || host == 0 { return 0 }
+    WinShell.hwnd_of(host)
+}
+
+/// Puts the floating window in the bottom right corner of the screen `main` is on, and lets the mouse move
+/// it by its picture and resize it by its edges: Blood opens it in a corner, without a frame.
+pub fn settle_float(main: u64, float: u64) needs { WinShell } {
+    if !(std.os.target() is .Windows) { return }
+    let hwnd = video_window(float)
+    if hwnd == 0 { return }
+    WinShell.settle_float(video_window(main), hwnd)
+}

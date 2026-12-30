@@ -116,6 +116,13 @@ test "map_os_error maps NSURLError codes accurately" {
     assert map_os_error(1202) == .Transport(1202)
 }
 
+test "map_winhttp_error maps WinHTTP codes onto NetError" {
+    assert map_winhttp_error(12002) == NetError.TimedOut          // ERROR_WINHTTP_TIMEOUT
+    assert map_winhttp_error(12007) == NetError.Transport(12007)  // ERROR_WINHTTP_NAME_NOT_RESOLVED
+    assert map_winhttp_error(12017) == NetError.Cancelled         // ERROR_WINHTTP_OPERATION_CANCELLED
+    assert map_winhttp_error(223) == NetError.TooLarge            // ERROR_FILE_TOO_LARGE
+}
+
 test "map_curl_error maps libcurl codes onto NetError" {
     assert map_curl_error(28) == NetError.TimedOut   // CURLE_OPERATION_TIMEDOUT
     assert map_curl_error(6) == NetError.Transport(6) // CURLE_COULDNT_RESOLVE_HOST
@@ -189,6 +196,45 @@ test "stream_url follows a redirect to a slow server instead of failing with the
             std.tasks.Task.join_ok(move srv)
             assert res is .Ok(_)
             assert (try got.to_str()).ok() == .Some("DATA")
+        }
+    }
+}
+
+/// Sends the start of an endless stream, then nothing for a while.
+priv fn serve_live_start(listener: std.os.Fd, quiet_ms: i64) needs { std.sys.Net, std.sys.Clock } {
+    if (try std.sys.Net.accept(listener)) is .Ok(client) {
+        let req = std.bytes.Bytes.with_capacity(2048)
+        let _ = try std.sys.Net.recv_upto(client, mut req, 2048)
+        let _ = try std.sys.Net.send(client, std.bytes.of_str("HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nConnection: close\r\n\r\nLIVE"))
+        std.time.sleep(std.time.millis(quiet_ms))
+        std.sys.Net.close_quiet(move client)
+    }
+}
+
+test "stream_url hands over a live stream's bytes as they arrive" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Net, Curl, mackit.base.Cf, mackit.base.Runtime } {
+        let listener = std.sys.Net.listen(std.sys.SocketAddr.v4(std.sys.Ipv4Addr.LOCALHOST, 0), std.sys.ListenOptions {})?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let raw_fd = listener.borrow().raw_fd()
+        scope {
+            let srv = fork {
+                let fd = std.os.from_raw(raw_fd)
+                serve_live_start(fd, 3000)
+                let _ = std.os.into_raw(move fd)
+            }
+            let began = std.time.wall_ns()
+            let waited_ms: i64 = 0
+            let got = std.bytes.Bytes.new()
+            let res = try stream_url("http://127.0.0.1:${port}/live.ts", "", "", { => true }, { chunk =>
+                got.push_bytes(chunk)
+                waited_ms = (std.time.wall_ns() - began) / 1_000_000
+                false
+            })
+            std.tasks.Task.join_ok(move srv)
+            assert res is .Ok(_)
+            assert (try got.to_str()).ok() == .Some("LIVE")
+            assert waited_ms < 2000
         }
     }
 }

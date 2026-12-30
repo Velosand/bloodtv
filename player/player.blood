@@ -1,14 +1,23 @@
-/// The platform's player behind one type: AVPlayer on macOS, the shared mpv on Linux.
+/// The platform's player behind one type: AVPlayer on macOS, Media Foundation on Windows, the shared
+/// mpv on Linux.
 /// `app/` holds a `Player` and never asks which one it is.
 namespace bloodtv.player
 
 pub struct Player {
     priv mac: Vec<MacPlayer> = []
     priv mpv: Vec<MpvPlayer> = []
+    priv win: Vec<WinPlayer> = []
 }
 
-/// Opens `url`. macOS ignores `cfg`; Linux passes the headers to mpv and uses `cfg` to find it.
-pub fn Player.open(url: str, user_agent: str, referrer: str, volume: f32, muted: bool, cfg: MpvConfig) -> Result<Player, OpenError> needs { std.sys.Host, Av, mackit.base.Cf } {
+/// Opens `url`. Linux passes the headers to mpv and uses `cfg` to find it; elsewhere the relay sends
+/// the headers, and `cfg` is ignored.
+pub fn Player.open(url: str, user_agent: str, referrer: str, volume: f32, muted: bool, cfg: MpvConfig) -> Result<Player, OpenError> needs { std.sys.Host, Av, Mf, mackit.base.Cf } {
+    if std.os.target() is .Windows {
+        return match move WinPlayer.open(url, volume, muted) {
+            .Ok(p) => .Ok(Player { win: [p] })
+            .Err(why) => .Err(why)
+        }
+    }
     if std.os.target() is .MacOs {
         return match move MacPlayer.open(url, volume, muted) {
             .Some(p) => .Ok(Player { mac: [p] })
@@ -21,12 +30,17 @@ pub fn Player.open(url: str, user_agent: str, referrer: str, volume: f32, muted:
     }
 }
 
-/// The AVPlayer to bind to an AVPlayerLayer; `.None` on Linux, where mpv draws its own window.
+/// The AVPlayer to bind to an AVPlayerLayer; `.None` elsewhere.
 pub fn Player.raw(p: Player) -> Option<mackit.base.Ref> {
     if p.mac.is_empty() { .None } else { .Some(p.mac[0].raw()) }
 }
 
-/// macOS: points the AVPlayer that is on an AirPlay device at a new URL. Linux: always false.
+/// Windows: shows the picture in the window `hwnd`, under what BloodTV draws there. Elsewhere: false.
+pub fn Player.show_in(p: Player, hwnd: u64) -> bool needs { Mf } {
+    if p.win.is_empty() { false } else { p.win[0].show_in(hwnd) }
+}
+
+/// macOS: points the AVPlayer that is on an AirPlay device at a new URL. Elsewhere: always false.
 pub fn Player.swap(mut p: Player, url: str) -> bool needs { Av, mackit.base.Cf } {
     if p.mac.is_empty() { false } else { p.mac[0].swap(url) }
 }
@@ -36,84 +50,97 @@ pub fn Player.is_external(p: Player) -> bool needs { Av } {
     if p.mac.is_empty() { false } else { p.mac[0].is_external() }
 }
 
-/// Linux: true once mpv played the stream to its end. macOS: always false.
-pub fn Player.ended(p: Player) -> bool {
-    if p.mpv.is_empty() { false } else { p.mpv[0].ended() }
+/// True once the stream played to its end. macOS: always false.
+pub fn Player.ended(p: Player) -> bool needs { Mf } {
+    if !p.mpv.is_empty() { return p.mpv[0].ended() }
+    !p.win.is_empty() && p.win[0].ended()
 }
 
 pub fn Player.wants_play(p: Player) -> bool {
     if !p.mac.is_empty() { return p.mac[0].wants_play }
     if !p.mpv.is_empty() { return p.mpv[0].wants_play }
+    if !p.win.is_empty() { return p.win[0].wants_play }
     false
 }
 
-pub fn Player.tend(mut p: Player) needs { Av, std.sys.Net } {
+pub fn Player.tend(mut p: Player) needs { Av, Mf, std.sys.Net } {
     if !p.mac.is_empty() { p.mac[0].tend() }
     if !p.mpv.is_empty() { p.mpv[0].tend() }
+    if !p.win.is_empty() { p.win[0].tend() }
 }
 
-pub fn Player.state(p: Player) -> PlayState needs { Av, mackit.base.Cf } {
+pub fn Player.state(p: Player) -> PlayState needs { Av, Mf, mackit.base.Cf } {
     if !p.mac.is_empty() { return p.mac[0].state() }
     if !p.mpv.is_empty() { return p.mpv[0].state() }
+    if !p.win.is_empty() { return p.win[0].state() }
     .Paused
 }
 
-pub fn Player.play(mut p: Player) needs { Av, std.sys.Net } {
+pub fn Player.play(mut p: Player) needs { Av, Mf, std.sys.Net } {
     if !p.mac.is_empty() { p.mac[0].play() }
     if !p.mpv.is_empty() { p.mpv[0].play() }
+    if !p.win.is_empty() { p.win[0].play() }
 }
 
-pub fn Player.pause(mut p: Player) needs { Av, std.sys.Net } {
+pub fn Player.pause(mut p: Player) needs { Av, Mf, std.sys.Net } {
     if !p.mac.is_empty() { p.mac[0].pause() }
     if !p.mpv.is_empty() { p.mpv[0].pause() }
+    if !p.win.is_empty() { p.win[0].pause() }
 }
 
-pub fn Player.set_volume(mut p: Player, volume: f32) needs { Av, std.sys.Net } {
+pub fn Player.set_volume(mut p: Player, volume: f32) needs { Av, Mf, std.sys.Net } {
     if !p.mac.is_empty() { p.mac[0].set_volume(volume) }
     if !p.mpv.is_empty() { p.mpv[0].set_volume(volume) }
+    if !p.win.is_empty() { p.win[0].set_volume(volume) }
 }
 
-pub fn Player.set_muted(mut p: Player, muted: bool) needs { Av, std.sys.Net } {
+pub fn Player.set_muted(mut p: Player, muted: bool) needs { Av, Mf, std.sys.Net } {
     if !p.mac.is_empty() { p.mac[0].set_muted(muted) }
     if !p.mpv.is_empty() { p.mpv[0].set_muted(muted) }
+    if !p.win.is_empty() { p.win[0].set_muted(muted) }
 }
 
-/// Linux: keeps mpv's window on top (the stand-in for picture-in-picture). macOS: no-op.
+/// Linux: keeps mpv's window on top (the stand-in for picture-in-picture). Elsewhere: no-op.
 pub fn Player.set_on_top(mut p: Player, on: bool) needs { std.sys.Net } {
     if !p.mpv.is_empty() { p.mpv[0].set_on_top(on) }
 }
 
-/// Linux: toggles mpv's fullscreen. macOS: no-op (the app window goes fullscreen instead).
+/// Linux: toggles mpv's fullscreen. Elsewhere: no-op (the app window goes fullscreen instead).
 pub fn Player.toggle_fullscreen(mut p: Player) needs { std.sys.Net } {
     if !p.mpv.is_empty() { p.mpv[0].toggle_fullscreen() }
 }
 
-pub fn Player.position_seconds(p: Player) -> f64 needs { Av } {
+pub fn Player.position_seconds(p: Player) -> f64 needs { Av, Mf } {
     if !p.mac.is_empty() { return p.mac[0].position_seconds() }
     if !p.mpv.is_empty() { return p.mpv[0].position_seconds() }
+    if !p.win.is_empty() { return p.win[0].position_seconds() }
     0.0
 }
 
-pub fn Player.duration_seconds(p: Player) -> f64 needs { Av } {
+pub fn Player.duration_seconds(p: Player) -> f64 needs { Av, Mf } {
     if !p.mac.is_empty() { return p.mac[0].duration_seconds() }
     if !p.mpv.is_empty() { return p.mpv[0].duration_seconds() }
+    if !p.win.is_empty() { return p.win[0].duration_seconds() }
     0.0
 }
 
-pub fn Player.seek(mut p: Player, seconds: f64) needs { Av, std.sys.Net } {
+pub fn Player.seek(mut p: Player, seconds: f64) needs { Av, Mf, std.sys.Net } {
     if !p.mac.is_empty() { p.mac[0].seek(seconds) }
     if !p.mpv.is_empty() { p.mpv[0].seek(seconds) }
+    if !p.win.is_empty() { p.win[0].seek(seconds) }
 }
 
-pub fn Player.tracks(p: Player) -> TrackList needs { Av, mackit.base.Cf } {
+pub fn Player.tracks(p: Player) -> TrackList needs { Av, Mf, mackit.base.Cf } {
     if !p.mac.is_empty() { return p.mac[0].tracks() }
     if !p.mpv.is_empty() { return p.mpv[0].tracks() }
+    if !p.win.is_empty() { return p.win[0].tracks() }
     TrackList {}
 }
 
-pub fn Player.select_audio(mut p: Player, idx: u64) needs { Av, mackit.base.Cf, std.sys.Net } {
+pub fn Player.select_audio(mut p: Player, idx: u64) needs { Av, Mf, mackit.base.Cf, std.sys.Net } {
     if !p.mac.is_empty() { p.mac[0].select_audio(idx) }
     if !p.mpv.is_empty() { p.mpv[0].select_audio(idx) }
+    if !p.win.is_empty() { p.win[0].select_audio(idx) }
 }
 
 pub fn Player.select_subtitle(mut p: Player, idx: Option<u64>) needs { Av, mackit.base.Cf, std.sys.Net } {
@@ -127,7 +154,8 @@ pub fn Player.quit(mut p: Player) needs { std.sys.Net, std.sys.Clock } {
     if !p.mpv.is_empty() { p.mpv[0].quit() }
 }
 
-pub fn Player.close(mut p: Player) needs { Av, mackit.base.Cf, std.sys.Net } {
+pub fn Player.close(mut p: Player) needs { Av, Mf, mackit.base.Cf, std.sys.Net } {
     if !p.mac.is_empty() { p.mac[0].close() }
     if !p.mpv.is_empty() { p.mpv[0].close() }
+    if !p.win.is_empty() { p.win[0].close() }
 }

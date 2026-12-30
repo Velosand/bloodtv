@@ -88,18 +88,67 @@ test "cached guide rows and sidebar items never go stale" {
 
 test "platform copy names the right player, modifier key and updater" {
     let mac = std.os.target() is .MacOs
+    let (os, engine) = match std.os.target() { .MacOs => ("macOS", "AVFoundation"), .Windows => ("Windows", "Media Foundation"), _ => ("Linux", "mpv") }
     assert shows_update_button() == mac
     for l in [Lang.En, .Ar, .Tr] {
-        assert Text.Engine.say(l).contains(if mac { "AVFoundation" } else { "mpv" })
+        assert Text.Engine.say(l).contains(engine)
         assert Text.KeyHints.say(l).contains(if mac { "Cmd+O" } else { "Ctrl+O" })
         assert !Text.KeyHints.say(l).contains(if mac { "Ctrl" } else { "Cmd" })
-        assert Text.AboutLine1.say(l).contains(if mac { "macOS" } else { "Linux" })
-        assert Text.AboutLine3.say(l).contains(if mac { "AVFoundation" } else { "mpv" })
+        assert Text.AboutLine1.say(l).contains(os)
+        assert Text.AboutLine3.say(l).contains(engine)
     }
 }
 
-test "a TLS failure reads the same on both platforms and names its own error code" {
-    let untrusted = Text.PlaylistFailed(.Transport(if std.os.target() is .MacOs { 1202 } else { 60 })).say(.En)
+test "a TLS failure reads the same on every platform and names its own error code" {
+    let (code, id): (u64, str) = match std.os.target() { .MacOs => (1202, "NSURLError -1202"), .Windows => (12038, "WinHTTP 12038"), _ => (60, "curl error 60") }
+    let untrusted = Text.PlaylistFailed(.Transport(code)).say(.En)
     assert untrusted.contains("Untrusted TLS certificate")
-    assert untrusted.contains(if std.os.target() is .MacOs { "NSURLError -1202" } else { "curl error 60" })
+    assert untrusted.contains(id)
+}
+
+/// Every string the main window draws for `a`.
+priv fn text_on_screen(a: App) -> str {
+    let v = ui.View.empty<Msg>(1280.0, 800.0)
+    v.begin()
+    draw(a, mut v)
+    v.finish_build()
+    let all: Option<str> = try std.text.from_utf8_slice(v.decl.bytes.view_of())
+    all ?? ""
+}
+
+test "a film Windows cannot decode offers the Microsoft Store, a live channel does not" {
+    assert live_codec_unsupported(.Some(bloodtv.core.STREAM_TYPE_HEVC)) == .Some("HEVC")
+    assert live_codec_unsupported(.Some(bloodtv.core.STREAM_TYPE_MPEG2_VIDEO)) == .Some("MPEG-2")
+    assert live_codec_unsupported(.Some(bloodtv.core.STREAM_TYPE_H264)) is .None
+    assert live_codec_unsupported(.None) is .None
+
+    let a = App.with_samples()
+    let w = Watching { channel: a.channels[0].clone(), visible_index: 0, play_url: "", route_badge: "MKV Direct", stage: .Failed, error: .Some(.FilmNeedsDecoder) }
+    a.watching = .Some(w.clone())
+    assert text_on_screen(a).contains("Open Microsoft Store")
+    w.error = .Some(.LivePictureUnsupported("HEVC"))
+    a.watching = .Some(w)
+    let live = text_on_screen(a)
+    assert live.contains("can't show HEVC video") && !live.contains("Microsoft Store")
+}
+
+test "P brings a floating picture back from the main window, and does nothing there without one" {
+    let a = App.with_samples()
+    assert !answers_p(a)
+    a.watching = .Some(Watching { channel: a.channels[0].clone(), visible_index: 0, play_url: "", route_badge: "HLS", stage: .Live })
+    a.floating = true
+    assert answers_p(a)
+}
+
+/// Whether the main window turns the key P into `.ToggleFloat` while it shows the guide.
+priv fn answers_p(a: App) -> bool {
+    let v = ui.View.empty<Msg>(1280.0, 800.0)
+    v.begin()
+    draw(a, mut v)
+    v.finish_build()
+    let found = false
+    for k in v.decl.keys {
+        if k.key == (ui.KeyIn.Char { ch: 'p' }) && v.msgs[k.msg.to_u64()] == .ToggleFloat { found = true }
+    }
+    found
 }

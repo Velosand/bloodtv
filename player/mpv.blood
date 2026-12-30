@@ -22,6 +22,8 @@ pub enum OpenError {
     BadUrl
     MpvMissing
     MpvFailed
+    /// A Windows N edition without the Media Feature Pack.
+    MediaPackMissing
 }
 
 /// The state once mpv's window was closed or the process ended.

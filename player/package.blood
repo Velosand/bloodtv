@@ -1,4 +1,4 @@
-/// Video playback: AVFoundation on macOS, one long-lived mpv over JSON IPC on Linux.
+/// Video playback: AVFoundation on macOS, Media Foundation on Windows, one long-lived mpv over JSON IPC on Linux.
 Package {
     name: "bloodtv.player"
     version: "0.7.0"
@@ -17,8 +17,9 @@ Package {
             "processInfo", "CFRunLoopRunInMode"
             "asset", "mediaSelectionGroupForMediaCharacteristic:", "options", "count", "objectAtIndex:"
             "displayName", "currentMediaSelection", "selectedMediaOptionInMediaSelectionGroup:"
-            "selectMediaOption:inMediaSelectionGroup:"
+            "selectMediaOption:inMediaSelectionGroup:", "bloodtv_mf_*"
         ]
         macos: Link { frameworks: ["AVFoundation", "CoreFoundation", "CoreMedia", "Foundation"] }
+        windows: Link { c_sources: ["mf_shim.c"], libs: ["d3d11", "dcomp", "dxgi", "mfuuid", "ole32", "oleaut32", "user32"] }
     }
 }

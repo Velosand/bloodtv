@@ -1,0 +1,159 @@
+/// Windows playback through Media Foundation, the engine that comes with Windows. The C side is
+/// `mf_shim.c`; it also shows the picture in the window it is given, under BloodTV's own controls.
+namespace bloodtv.player
+
+@target(os: "windows")
+pub shareable extern service Mf {
+    priv fn available() -> u64 = "bloodtv_mf_available"
+    priv fn open(url: [u8], volume: f32, muted: u32) -> u64 = "bloodtv_mf_open"
+    priv fn show(h: u64, hwnd: u64) -> u64 = "bloodtv_mf_show"
+    priv fn tend(h: u64) = "bloodtv_mf_tend"
+    priv fn state(h: u64) -> u64 = "bloodtv_mf_state"
+    priv fn no_decoder(h: u64) -> u32 = "bloodtv_mf_no_decoder"
+    priv fn reason(h: u64, mut dst: [u8]) -> u64 = "bloodtv_mf_reason"
+    priv fn play(h: u64) = "bloodtv_mf_play"
+    priv fn pause(h: u64) = "bloodtv_mf_pause"
+    priv fn volume(h: u64, level: f32) = "bloodtv_mf_volume"
+    priv fn mute(h: u64, on: u32) = "bloodtv_mf_mute"
+    priv fn position(h: u64) -> f64 = "bloodtv_mf_position"
+    priv fn duration(h: u64) -> f64 = "bloodtv_mf_duration"
+    priv fn seek(h: u64, seconds: f64) = "bloodtv_mf_seek"
+    priv fn audio_count(h: u64) -> u64 = "bloodtv_mf_audio_count"
+    priv fn audio_label(h: u64, idx: u64, mut dst: [u8]) -> u64 = "bloodtv_mf_audio_label"
+    priv fn audio_selected(h: u64, idx: u64) -> u32 = "bloodtv_mf_audio_selected"
+    priv fn select_audio(h: u64, idx: u64) = "bloodtv_mf_select_audio"
+    priv fn close(h: u64) = "bloodtv_mf_close"
+}
+
+pub struct WinPlayer {
+    priv h: u64
+    pub wants_play: bool = true
+    priv closed: bool = false
+}
+
+/// Opens a live or VOD URL. Nothing is shown until `show_in`.
+pub fn WinPlayer.open(url: str, volume: f32, muted: bool) -> Result<WinPlayer, OpenError> needs { Mf } {
+    if !(std.os.target() is .Windows) { return .Err(.BadUrl) }
+    if !url.starts_with("http://") && !url.starts_with("https://") && !url.starts_with("file://") { return .Err(.BadUrl) }
+    if Mf.available() == 0 { return .Err(.MediaPackMissing) }
+    let h = Mf.open(std.bytes.of_str(url), volume, if muted { 1 } else { 0 })
+    if h == 0 { .Err(.BadUrl) } else { .Ok(WinPlayer { h }) }
+}
+
+/// Shows the picture in the window `hwnd`, leaving the one it was in; 0 only leaves.
+pub fn WinPlayer.show_in(p: WinPlayer, hwnd: u64) -> bool needs { Mf } {
+    if !(std.os.target() is .Windows) { return false }
+    !p.closed && Mf.show(p.h, hwnd) != 0
+}
+
+/// Fits the picture to its window; called on every turn of the window loop.
+pub fn WinPlayer.tend(p: WinPlayer) needs { Mf } {
+    if !(std.os.target() is .Windows) { return }
+    if !p.closed { Mf.tend(p.h) }
+}
+
+pub fn WinPlayer.state(p: WinPlayer) -> PlayState needs { Mf } {
+    if !(std.os.target() is .Windows) { return .Paused }
+    if p.closed { return .Paused }
+    let state = Mf.state(p.h)
+    if state != MF_FAILED { return win_play_state(state, p.wants_play) }
+    if Mf.no_decoder(p.h) != 0 { return .NoDecoder }
+    let buf: Vec<u8> = Vec.filled(2048, 0u8)
+    let n = Mf.reason(p.h, mut buf)
+    .Failed(shim_text(buf, n))
+}
+
+/// `bloodtv_mf_state` once the engine gave up.
+priv const MF_FAILED: u64 = 4
+
+/// `bloodtv_mf_state` → `PlayState`, for a stream that has not failed.
+pub fn win_play_state(state: u64, wants_play: bool) -> PlayState {
+    match state {
+        0 => .Loading
+        1 => .Playing
+        2 => .Buffering
+        _ => if wants_play && state == 3 { .Buffering } else { .Paused }
+    }
+}
+
+/// The first `n` bytes a C function left in `buf`; `.None` when it left nothing or needed more room.
+pub fn shim_text(buf: [u8], n: u64) -> Option<str> {
+    if n == 0 || n > buf.len() { return .None }
+    let text: Option<str> = try std.text.from_utf8_slice(buf[0..n])
+    text
+}
+
+pub fn WinPlayer.ended(p: WinPlayer) -> bool needs { Mf } {
+    if !(std.os.target() is .Windows) { return false }
+    !p.closed && Mf.state(p.h) == 5
+}
+
+pub fn WinPlayer.play(mut p: WinPlayer) needs { Mf } {
+    if !(std.os.target() is .Windows) { return }
+    if p.closed { return }
+    p.wants_play = true
+    Mf.play(p.h)
+}
+
+pub fn WinPlayer.pause(mut p: WinPlayer) needs { Mf } {
+    if !(std.os.target() is .Windows) { return }
+    if p.closed { return }
+    p.wants_play = false
+    Mf.pause(p.h)
+}
+
+pub fn WinPlayer.set_volume(p: WinPlayer, volume: f32) needs { Mf } {
+    if !(std.os.target() is .Windows) { return }
+    if !p.closed { Mf.volume(p.h, volume) }
+}
+
+pub fn WinPlayer.set_muted(p: WinPlayer, muted: bool) needs { Mf } {
+    if !(std.os.target() is .Windows) { return }
+    if !p.closed { Mf.mute(p.h, if muted { 1 } else { 0 }) }
+}
+
+pub fn WinPlayer.position_seconds(p: WinPlayer) -> f64 needs { Mf } {
+    if !(std.os.target() is .Windows) { return 0.0 }
+    if p.closed { 0.0 } else { Mf.position(p.h) }
+}
+
+/// 0 for a live stream.
+pub fn WinPlayer.duration_seconds(p: WinPlayer) -> f64 needs { Mf } {
+    if !(std.os.target() is .Windows) { return 0.0 }
+    if p.closed { 0.0 } else { Mf.duration(p.h) }
+}
+
+pub fn WinPlayer.seek(p: WinPlayer, seconds: f64) needs { Mf } {
+    if !(std.os.target() is .Windows) { return }
+    if !p.closed && seconds >= 0.0 { Mf.seek(p.h, seconds) }
+}
+
+/// The audio tracks, by language or name. Media Foundation has no subtitles for these streams.
+pub fn WinPlayer.tracks(p: WinPlayer) -> TrackList needs { Mf } {
+    if !(std.os.target() is .Windows) { return TrackList {} }
+    let out = TrackList {}
+    if p.closed { return out }
+    let buf: Vec<u8> = Vec.filled(512, 0u8)
+    for i in 0..Mf.audio_count(p.h) {
+        let n = Mf.audio_label(p.h, i, mut buf)
+        out.audio.push(TrackOption {
+            index: i
+            label: shim_text(buf, n) ?? ""
+            selected: Mf.audio_selected(p.h, i) != 0
+        })
+    }
+    out
+}
+
+pub fn WinPlayer.select_audio(p: WinPlayer, idx: u64) needs { Mf } {
+    if !(std.os.target() is .Windows) { return }
+    if !p.closed { Mf.select_audio(p.h, idx) }
+}
+
+pub fn WinPlayer.close(mut p: WinPlayer) needs { Mf } {
+    if !(std.os.target() is .Windows) { return }
+    if p.closed { return }
+    p.closed = true
+    p.wants_play = false
+    Mf.close(p.h)
+}

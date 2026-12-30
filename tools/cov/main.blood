@@ -7,8 +7,8 @@ pub fn main() -> u8 needs { std.sys.Host } {
         ui.WindowHost,
         bloodtv.relay.Sock,
         bloodtv.sources.Net, bloodtv.sources.Curl,
-        bloodtv.player.Av,
-        bloodtv.window.AppKit, bloodtv.window.LinuxShell,
+        bloodtv.player.Av, bloodtv.player.Mf,
+        bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.WinShell,
         bloodtv.window.AppMenuHost,
         bloodtv.window.Layers,
         bloodtv.window.Panels,
@@ -23,6 +23,7 @@ pub fn main() -> u8 needs { std.sys.Host } {
         run_player_suite()
         run_mpv_ipc_suite()
         run_mpv_suite()
+        run_windows_suite()
         run_linux_window_suite()
         run_window_suite()
         run_app_suite()
@@ -491,7 +492,7 @@ priv fn run_mpv_against_stand_in() needs { std.sys.Host } {
 }
 
 /// Linux mpv player and the platform Player; the live part needs mpv on PATH.
-priv fn run_mpv_suite() needs { std.sys.Host, bloodtv.player.Av, mackit.base.Cf } {
+priv fn run_mpv_suite() needs { std.sys.Host, bloodtv.player.Av, bloodtv.player.Mf, mackit.base.Cf } {
     let cfg = bloodtv.player.MpvConfig { headless: true, socket_path: "/tmp/bloodtv-cov-${std.sys.Process.pid()}.sock" }
     let _ = bloodtv.player.mpv_socket_path(bloodtv.player.MpvConfig {})
     let _ = bloodtv.player.mpv_may_open("av://lavfi:x", false)
@@ -522,6 +523,22 @@ priv fn run_mpv_suite() needs { std.sys.Host, bloodtv.player.Av, mackit.base.Cf 
         p.quit()
         p.close()
     }
+}
+
+/// The parts of the Windows app that are the same code everywhere. Its FFI wrappers answer at once here.
+priv fn run_windows_suite() needs { bloodtv.player.Mf, bloodtv.window.WinShell } {
+    for code in [12002u32, 12017, 223, 12029] { let _ = bloodtv.sources.map_winhttp_error(code) }
+    for state in 0..6u64 { let _ = bloodtv.player.win_play_state(state, true) }
+    let _ = bloodtv.player.shim_text([65u8, 0u8], 1)
+    let _ = bloodtv.player.shim_text([255u8], 1)
+    let _ = bloodtv.window.filled_text([65u8, 0u8], 1)
+    let _ = bloodtv.window.split_languages("ar-EG;en-US")
+    let _ = bloodtv.window.windows_open("")
+    let _ = bloodtv.window.video_window(0)
+    bloodtv.window.settle_float(0, 0)
+    let _ = bloodtv.core.is_matroska_url("http://h/film.MKV?x=1")
+    for t in [bloodtv.core.STREAM_TYPE_HEVC, bloodtv.core.STREAM_TYPE_MPEG2_VIDEO, bloodtv.core.STREAM_TYPE_H264] { let _ = bloodtv.live_codec_unsupported(.Some(t)) }
+    let _ = bloodtv.player.WinPlayer.open("ftp://x", 1.0, false)
 }
 
 /// Linux file pickers, XDG data folder and per-platform UI copy.
@@ -574,7 +591,7 @@ priv fn run_player_suite() needs { bloodtv.player.Av, mackit.base.Cf } {
     }
 }
 
-priv fn run_window_suite() needs { std.sys.Env, ui.WindowHost, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
+priv fn run_window_suite() needs { std.sys.Env, ui.WindowHost, bloodtv.player.Av, bloodtv.window.AppKit, bloodtv.window.LinuxShell, bloodtv.window.WinShell, bloodtv.window.AppMenuHost, bloodtv.window.Layers, bloodtv.window.MediaDeck, mackit.base.Cf, mackit.base.Runtime } {
     assert !bloodtv.window.is_fullscreen(0)
     bloodtv.window.toggle_fullscreen(0)
     bloodtv.window.configure_about_window(0)
@@ -718,6 +735,10 @@ priv fn run_app_suite() needs { bloodtv.Runtime } {
     let _ = bloodtv.format_duration_mmss(125.0)
     a.hear(.LoadSamplePlaylist)
     let _ = bloodtv.short_label("/")
+    let _ = bloodtv.short_label("C:\\TV\\list.m3u")
+    let _ = bloodtv.on_screen("سلام")
+    let _ = bloodtv.display_order("\u{200F}(أخبار) 24: \u{2068}Match\u{2069} پی")
+    let _ = bloodtv.display_lines("قناة الأخبار العالمية", 12.0, { w => w.len().to_f32() })
 
     // Exercise update states, dialog text, and install refusals (the swap itself is covered by `blood test`)
     let upd = bloodtv.core.UpdateInfo { version: "0.6.1", zip_url: "https://gh/a.zip" }
