@@ -85,40 +85,55 @@ pub fn app_icon_rgba(size: u64) -> Vec<u8> {
             let g = 36.0 - 26.0 * t
             let b = 63.0 - 25.0 * t
 
-            // The screen: a 616 x 452 rounded rectangle, corner radius 120
+            // The mouth is the screen: a 616 x 452 rounded rectangle, corner radius 120, deep red below
             let qx = (u - 512.0).abs() - 188.0
             let qy = (v - 512.0).abs() - 106.0
             let corner = std.f64.hypot(std.f64.max(qx, 0.0), std.f64.max(qy, 0.0))
             let screen = icon_cover(corner + std.f64.min(std.f64.max(qx, qy), 0.0) - 120.0, unit)
-            r += (18.0 - r) * screen
-            g += (5.0 - g) * screen
-            b += (9.0 - b) * screen
+            let mt = std.f64.clamp((v - 286.0) / 452.0, 0.0, 1.0)
+            let mr = 8.0 + 50.0 * mt
+            let mg = 2.0 + 5.0 * mt
+            let mb = 4.0 + 15.0 * mt
 
-            // Two fangs hanging from the screen's top edge: each is where two circles overlap,
-            // 184 wide at y = 286 and pointed at y = 536
-            let fx = ((u - 512.0).abs() - 144.0).abs()
-            let fy = v - 286.0
-            let fang = icon_cover(std.f64.hypot(fx + 293.674, fy) - 385.674, unit) * icon_cover(0.0 - fy, unit)
-            let ft = std.f64.clamp(fy / 250.0, 0.0, 1.0)
-            r += (255.0 - 14.0 * ft - r) * fang
-            g += (255.0 - 29.0 * ft - g) * fang
-            b += (255.0 - 41.0 * ft - b) * fang
+            // Two fangs, each where two circles overlap: 192 wide at y = 250, behind the screen's
+            // top edge, and pointed at y = 626
+            let fx = if u < 512.0 { u - 378.0 } else { u - 646.0 }
+            let fang = icon_cover(std.f64.hypot(fx.abs() + 688.333, v - 250.0) - 784.333, unit)
+            if fang > 0.0 {
+                // Bone, in the shadow of the edge at the top
+                let (fr, fg, fb): (f64, f64, f64) = if v < 333.0 {
+                    let k = std.f64.max(0.0, (v - 286.0) / 47.0)
+                    (60.0 + 120.0 * k, 40.0 + 130.0 * k, 44.0 + 126.0 * k)
+                } else if v < 390.0 {
+                    let k = (v - 333.0) / 57.0
+                    (180.0 + 70.0 * k, 170.0 + 74.0 * k, 170.0 + 70.0 * k)
+                } else {
+                    let k = std.f64.min(1.0, (v - 390.0) / 236.0)
+                    (250.0 - 9.0 * k, 244.0 - 18.0 * k, 240.0 - 26.0 * k)
+                }
 
-            // A drop below the right fang: a circle of radius 50 at (656, 650), pointed at y = 562
-            let dx = (u - 656.0).abs()
-            let dy = 650.0 - v
-            let side = dy * 0.822900 - dx * 0.568182
-            let edge = if side < 0.0 {
-                std.f64.hypot(dx, dy) - 50.0
-            } else if side > 72.4152 {
-                std.f64.hypot(dx, dy - 88.0)
-            } else {
-                dx * 0.822900 + dy * 0.568182 - 50.0
+                // Blood below a wavy line through (-120, 454), (-44, 412), (2, 476), (46, 430), (120, 454)
+                let (x0, y0, w, h): (f64, f64, f64, f64) = if fx < -44.0 {
+                    (-120.0, 454.0, 76.0, -42.0)
+                } else if fx < 2.0 {
+                    (-44.0, 412.0, 46.0, 64.0)
+                } else if fx < 46.0 {
+                    (2.0, 476.0, 44.0, -46.0)
+                } else {
+                    (46.0, 430.0, 74.0, 24.0)
+                }
+                let wt = std.f64.clamp((fx - x0) / w, 0.0, 1.0)
+                let line = y0 + h * wt * wt * (3.0 - 2.0 * wt)
+                let slope = h * 6.0 * wt * (1.0 - wt) / w
+                let blood = icon_cover((line - v) / std.f64.hypot(1.0, slope), unit)
+                let bt = std.f64.clamp((v - 434.0) / 180.0, 0.0, 1.0)
+                mr += (fr + (255.0 - 38.0 * bt - fr) * blood - mr) * fang
+                mg += (fg + (48.0 - 33.0 * bt - fg) * blood - mg) * fang
+                mb += (fb + (73.0 - 27.0 * bt - fb) * blood - mb) * fang
             }
-            let drop = icon_cover(edge, unit)
-            r += (255.0 - r) * drop
-            g += (48.0 - g) * drop
-            b += (73.0 - b) * drop
+            r += (mr - r) * screen
+            g += (mg - g) * screen
+            b += (mb - b) * screen
 
             out.push(std.f64.clamp(r, 0.0, 255.0).to_u8())
             out.push(std.f64.clamp(g, 0.0, 255.0).to_u8())
