@@ -2,7 +2,7 @@
 
 # BloodTV
 
-**A 4.4 MB native macOS app, a 4.5 MB Windows zip, a 5.7 MB Linux `.deb` and a 4.4 MB Android TV IPTV player — powered by a shared [Blood](https://github.com/anomalyco/blood) core.**
+**A 4.4 MB macOS download, a 4.5 MB Windows zip, a 5.7 MB Linux `.deb` and a 4.4 MB Android TV IPTV player — powered by a shared [Blood](https://github.com/anomalyco/blood) core.**
 
 Built in [Blood](https://github.com/anomalyco/blood) with native `AVFoundation` / `Metal` / `NSURLSession` on macOS, Media Foundation / Direct3D 12 / WinHTTP on Windows, Vulkan + libcurl + a single persistent `mpv` on Linux, plus a shared `libbloodtv_core.so` (621 KB ARM64) powering the Android TV Compose + Media3 ExoPlayer APK.
 
@@ -15,7 +15,7 @@ Built in [Blood](https://github.com/anomalyco/blood) with native `AVFoundation` 
 <p>
   <a href="https://github.com/isbkch/bloodtv/releases/latest"><img src="docs/images/badges/release.svg" alt="release: v0.8.0"></a>
   <img src="docs/images/badges/platform.svg" alt="macOS: 15+ Apple Silicon">
-  <img src="docs/images/badges/size.svg" alt="bundle: 3.4 MB">
+  <img src="docs/images/badges/size.svg" alt="bundle: 8.2 MB">
   <img src="docs/images/badges/dylibs.svg" alt="external dylibs: 0">
   <img src="docs/images/badges/coverage.svg" alt="coverage: 97.8%">
   <a href="https://github.com/anomalyco/blood"><img src="docs/images/badges/blood.svg" alt="made in: Blood 0.0.26"></a>
@@ -34,7 +34,7 @@ Most desktop IPTV apps either wrap a browser in Electron (150–300 MB, sluggish
 
 | | BloodTV | Typical Electron / Web IPTV | Bundled VLC / FFmpeg Apps |
 | :--- | :--- | :--- | :--- |
-| **App bundle size** | **3.4 MB** (incl. `.icns` icon) | 150–300 MB | 50–120 MB |
+| **App bundle size** | **8.2 MB** (incl. `.icns` icon) | 150–300 MB | 50–120 MB |
 | **Third-party dylibs** | **0** (Apple system frameworks only) | Chromium + Node | libvlc / libav* / libmpv |
 | **Video decoding** | Hardware `AVFoundation` + `AVPlayerLayer` | WebView / software mux | Mixed |
 | **UI rendering** | Native Metal GPU (`blood` `ui`) | HTML/CSS/JS DOM | Qt / AppKit |
@@ -44,7 +44,7 @@ Most desktop IPTV apps either wrap a browser in Electron (150–300 MB, sluggish
 
 ### Key Advantages
 
-- **3.4 MB native binary, zero external dependencies:** Links strictly against Apple system frameworks (`AVFoundation`, `AVKit`, `AppKit`, `CFNetwork`, `Foundation`, `MediaPlayer`, `Metal`, `QuartzCore`) with a custom macOS `.icns` icon. No Homebrew packages or bundled codecs required.
+- **4.4 MB download, zero external dependencies:** Links strictly against Apple system frameworks (`AVFoundation`, `AVKit`, `AppKit`, `CFNetwork`, `Foundation`, `MediaPlayer`, `Metal`, `QuartzCore`) with a custom macOS `.icns` icon. No Homebrew packages or bundled codecs required.
 - **Xtream Codes API + Movies (VOD) + M3U/M3U8:** Sign in with your provider's Xtream Codes server, username, and password (`player_api.php`) to load Live TV categories/channels, Movies (VOD), and automatic XMLTV EPG (`xmltv.php`), or open local/remote M3U playlists with full refresh/delete management and paged browsing for 50k+ channel lists.
 - **2D EPG TV Guide Timeline (`G`) + Channel Logos:** Parses plain `.xml` and gzipped `.xml.gz` XMLTV feeds (auto-discovered from `#EXTM3U url-tvg=...` or Xtream `xmltv.php`), rendering both a proportional 3-hour 2D TV Guide grid (`-2h` / `Now` / `+2h`) and Now/Next progress bars in channel rows, player OSD, and macOS Control Center — plus async disk-cached `tvg-logo` thumbnails.
 - **Audio & Subtitle Track Picker (`A` / `C`):** Native `AVMediaSelectionGroup` integration lets you switch audio languages and toggle closed captions / HLS subtitles right from the player OSD.
