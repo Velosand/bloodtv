@@ -60,82 +60,78 @@ pub fn demo_logo_rgba(seed_rgb: u32) -> Vec<u8> {
     out
 }
 
-/// Renders the BloodTV crimson-on-obsidian macOS squircle app icon into an RGBA8 buffer
-/// (matching `scripts/make_icon`), used in the About dialog and headless previews.
+/// Renders the app icon, a TV screen with fangs, into an RGBA8 buffer for the About dialog and the
+/// Linux packages. It draws the same shapes as `scripts/make_icon`, on a 1024-unit grid.
 pub fn app_icon_rgba(size: u64) -> Vec<u8> {
     let out: Vec<u8> = Vec.with_capacity(size * size * 4)
     if size == 0 { return out }
-    let sf = size.to_f64()
-    let half = sf * 0.5
-    let r_box = sf * 0.402
-
-    let ax = -0.22
-    let ay = -0.34
-    let bx = -0.22
-    let by = 0.34
-    let cx = 0.42
-    let cy = 0.0
+    let unit = 1024.0 / size.to_f64()
 
     for y in 0..size {
-        let ny = (y.to_f64() + 0.5 - half) / half
+        let v = (y.to_f64() + 0.5) * unit
         for x in 0..size {
-            let nx = (x.to_f64() + 0.5 - half) / half
-            let sx = (nx * half).abs() / r_box
-            let sy = (ny * half).abs() / r_box
-            let d = (sx.pow(5.0) + sy.pow(5.0)).pow(0.2)
-            let aa = std.f64.clamp((1.0 - d) * (sf * 0.18), 0.0, 1.0)
-            if aa <= 0.0 {
+            let u = (x.to_f64() + 0.5) * unit
+            // macOS squircle: a superellipse 412 units in radius
+            let sq = (((u - 512.0).abs() / 412.0).pow(5.0) + ((v - 512.0).abs() / 412.0).pow(5.0)).pow(0.2)
+            let alpha = icon_cover((sq - 1.0) * 412.0, unit)
+            if alpha <= 0.0 {
                 out.push(0); out.push(0); out.push(0); out.push(0)
                 continue
             }
 
-            let glow = std.f64.max(0.0, 1.0 - std.f64.hypot(nx - 0.05, ny + 0.05) * 1.05)
-            let vert = 1.0 - (ny + 1.0) * 0.5
-            let bg_r = 16.0 + 18.0 * vert + glow * 42.0
-            let bg_g = 15.0 + 10.0 * vert + glow * 8.0
-            let bg_b = 22.0 + 14.0 * vert + glow * 16.0
+            // Red field, lighter at the top
+            let t = std.f64.clamp((v - 100.0) / 824.0, 0.0, 1.0)
+            let r = 240.0 - 64.0 * t
+            let g = 36.0 - 26.0 * t
+            let b = 63.0 - 25.0 * t
 
-            let rim = std.f64.clamp((d - 0.945) * 28.0, 0.0, 1.0) * (1.0 - std.f64.max(0.0, (d - 0.99) * 80.0))
-            bg_r += rim * 46.0
-            bg_g += rim * 24.0
-            bg_b += rim * 32.0
+            // The screen: a 616 x 452 rounded rectangle, corner radius 120
+            let qx = (u - 512.0).abs() - 188.0
+            let qy = (v - 512.0).abs() - 106.0
+            let corner = std.f64.hypot(std.f64.max(qx, 0.0), std.f64.max(qy, 0.0))
+            let screen = icon_cover(corner + std.f64.min(std.f64.max(qx, qy), 0.0) - 120.0, unit)
+            r += (18.0 - r) * screen
+            g += (5.0 - g) * screen
+            b += (9.0 - b) * screen
 
-            let rad = std.f64.hypot(nx + 0.06, ny)
-            let ang = std.f64.atan2(ny, nx + 0.06)
-            if ang.abs() < 0.72 {
-                let d1 = (rad - 0.52).abs()
-                if d1 < 0.032 {
-                    let k = std.f64.max(0.0, 1.0 - d1 / 0.032) * 0.55
-                    bg_r = bg_r * (1.0 - k) + 230.0 * k
-                    bg_g = bg_g * (1.0 - k) + 56.0 * k
-                    bg_b = bg_b * (1.0 - k) + 88.0 * k
-                }
-                let d2 = (rad - 0.68).abs()
-                if d2 < 0.032 {
-                    let k = std.f64.max(0.0, 1.0 - d2 / 0.032) * 0.55
-                    bg_r = bg_r * (1.0 - k) + 230.0 * k
-                    bg_g = bg_g * (1.0 - k) + 56.0 * k
-                    bg_b = bg_b * (1.0 - k) + 88.0 * k
-                }
+            // Two fangs hanging from the screen's top edge: each is where two circles overlap,
+            // 184 wide at y = 286 and pointed at y = 536
+            let fx = ((u - 512.0).abs() - 144.0).abs()
+            let fy = v - 286.0
+            let fang = icon_cover(std.f64.hypot(fx + 293.674, fy) - 385.674, unit) * icon_cover(0.0 - fy, unit)
+            let ft = std.f64.clamp(fy / 250.0, 0.0, 1.0)
+            r += (255.0 - 14.0 * ft - r) * fang
+            g += (255.0 - 29.0 * ft - g) * fang
+            b += (255.0 - 41.0 * ft - b) * fang
+
+            // A drop below the right fang: a circle of radius 50 at (656, 650), pointed at y = 562
+            let dx = (u - 656.0).abs()
+            let dy = 650.0 - v
+            let side = dy * 0.822900 - dx * 0.568182
+            let edge = if side < 0.0 {
+                std.f64.hypot(dx, dy) - 50.0
+            } else if side > 72.4152 {
+                std.f64.hypot(dx, dy - 88.0)
+            } else {
+                dx * 0.822900 + dy * 0.568182 - 50.0
             }
+            let drop = icon_cover(edge, unit)
+            r += (255.0 - r) * drop
+            g += (48.0 - g) * drop
+            b += (73.0 - b) * drop
 
-            let e1 = (nx - ax) * (by - ay) - (ny - ay) * (bx - ax)
-            let e2 = (nx - bx) * (cy - by) - (ny - by) * (cx - bx)
-            let e3 = (nx - cx) * (ay - cy) - (ny - cy) * (ax - cx)
-            if (e1 >= 0.0 && e2 >= 0.0 && e3 >= 0.0) || (e1 <= 0.0 && e2 <= 0.0 && e3 <= 0.0) {
-                let t = std.f64.clamp((nx + 0.25) / 0.70, 0.0, 1.0)
-                bg_r = 200.0 + 38.0 * t
-                bg_g = 28.0 + 28.0 * (1.0 - ny.abs())
-                bg_b = 62.0 + 26.0 * t
-            }
-
-            out.push(std.f64.clamp(bg_r, 0.0, 255.0).to_u8())
-            out.push(std.f64.clamp(bg_g, 0.0, 255.0).to_u8())
-            out.push(std.f64.clamp(bg_b, 0.0, 255.0).to_u8())
-            out.push(std.f64.clamp(aa * 255.0, 0.0, 255.0).to_u8())
+            out.push(std.f64.clamp(r, 0.0, 255.0).to_u8())
+            out.push(std.f64.clamp(g, 0.0, 255.0).to_u8())
+            out.push(std.f64.clamp(b, 0.0, 255.0).to_u8())
+            out.push(std.f64.clamp(alpha * 255.0, 0.0, 255.0).to_u8())
         }
     }
     out
+}
+
+/// Share of a pixel `unit` wide that lies inside a shape whose edge is `dist` away (negative is inside).
+priv fn icon_cover(dist: f64, unit: f64) -> f64 {
+    std.f64.clamp(0.5 - dist / unit, 0.0, 1.0)
 }
 
 /// The app icon (`app_icon_rgba`) as a PNG, for the Linux `.desktop` icon; `.None` for size 0.

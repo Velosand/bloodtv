@@ -1,13 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- The app icon's screen with fangs: same shapes as scripts/make_icon, on its 1024-unit grid -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-    <path
-        android:fillColor="#DC2626"
-        android:pathData="M30,26h48c7.7,0 14,6.3 14,14v28c0,7.7 -6.3,14 -14,14h-48c-7.7,0 -14,-6.3 -14,-14v-28c0,-7.7 6.3,-14 14,-14z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M45,40l26,14l-26,14z" />
+    <group
+        android:scaleX="0.0874"
+        android:scaleY="0.0874"
+        android:translateX="9.25"
+        android:translateY="9.25">
+        <path
+            android:fillColor="#120509"
+            android:pathData="M324,286H700A120,120 0 0 1 820,406V618A120,120 0 0 1 700,738H324A120,120 0 0 1 204,618V406A120,120 0 0 1 324,286Z" />
+        <path
+            android:fillColor="#FBF2EB"
+            android:pathData="M276,286H460A385.674,385.674 0 0 1 368,536A385.674,385.674 0 0 1 276,286Z" />
+        <path
+            android:fillColor="#FBF2EB"
+            android:pathData="M564,286H748A385.674,385.674 0 0 1 656,536A385.674,385.674 0 0 1 564,286Z" />
+        <path
+            android:fillColor="#FF3049"
+            android:pathData="M656,562L697.1,621.6A50,50 0 1 1 614.9,621.6Z" />
+    </group>
 </vector>
