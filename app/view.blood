@@ -3,7 +3,7 @@ namespace bloodtv
 
 pub const SIDEBAR_W: f32 = 256.0
 
-// Dark cinema palette (inspired by Bloodstream)
+// Dark cinema palette
 priv fn c_bg() -> ui.Color { ui.Color.from_rgb(0x0D0D10, 1.0) }
 priv fn c_sidebar() -> ui.Color { ui.Color.from_rgb(0x131318, 1.0) }
 priv fn c_card() -> ui.Color { ui.Color.from_rgb(0x1A1A22, 1.0) }

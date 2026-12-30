@@ -30,7 +30,7 @@ Built in [Blood](https://github.com/anomalyco/blood) with native `AVFoundation` 
 
 ## Why BloodTV?
 
-Most desktop IPTV apps either wrap a browser in Electron (150–300 MB, sluggish on huge playlists) or bundle heavyweight media stacks like FFmpeg/VLC (50–120 MB of dylibs). **BloodTV** takes a radically leaner, macOS-native approach inspired by [Bloodstream](https://github.com/erik-kroon/bloodstream):
+Most desktop IPTV apps either wrap a browser in Electron (150–300 MB, sluggish on huge playlists) or bundle heavyweight media stacks like FFmpeg/VLC (50–120 MB of dylibs). **BloodTV** takes a radically leaner, macOS-native approach:
 
 | | BloodTV | Typical Electron / Web IPTV | Bundled VLC / FFmpeg Apps |
 | :--- | :--- | :--- | :--- |
