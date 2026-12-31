@@ -2,7 +2,7 @@
 <resources>
     <string name="add_source">+ Źródło</string>
     <string name="epg">EPG</string>
-    <string name="sync_from_mac">Synchronizacja z Makiem / Kopia zapasowa</string>
+    <string name="sync_from_mac">Synchronizacja / Kopia</string>
     <string name="all_channels">Wszystkie kanały</string>
     <string name="favorites">Ulubione</string>
     <string name="movies">Filmy (VOD)</string>
